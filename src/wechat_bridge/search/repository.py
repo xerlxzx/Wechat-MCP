@@ -15,9 +15,13 @@ from ..core.errors import BridgeError
 from ..core.limits import DEFAULT_RECORDS, MAX_RECORDS, MAX_CONTEXT_NEIGHBORS, MAX_QUERY_CHARACTERS
 from ..core.validate import require_int_range
 from .cursor import binding, encode_cursor, decode_cursor
-from .tokenize import normalize, match_expression, source_offset
+from .tokenize import normalize, match_expression, source_offset, terms_of_normalized
 
 MAX_QUERY_BYTES = 8 * 1024 * 1024
+# Complete generations are immutable, so their FTS rowid span is cached per repository.
+MAX_CACHED_SPANS = 16
+# Broad searches with more FTS candidates than this rank in two phases.
+TWO_PHASE_MIN_CANDIDATES = 4096
 AVAILABILITY_SQL = """CASE
 WHEN json_extract(r.data,'$.mapping_provenance')='conflicting' THEN 'identity_mismatch'
 WHEN json_extract(r.data,'$.mapping_provenance') NOT IN ('resource_hardlink','resource_layout','explicit_resource') THEN 'unsupported_format'
@@ -99,6 +103,25 @@ class QueryRepository:
             if db.execute('PRAGMA user_version').fetchone()[0] != 2:
                 raise BridgeError('search_not_ready')
         self._key = load_identity_key(config)
+        self._spans = {}
+
+    def _search_span(self, db, generation, kind):
+        """Lowest and highest FTS rowid of one complete generation and kind.
+
+        Every row carries z<generation> and k<kind> tokens, so matching them reads
+        a posting list as long as the whole generation. A rowid range plus the
+        exact generation and kind columns selects the same rows, and FTS5 seeks
+        the range instead. Returns (1, 0), an empty range, when there are no rows.
+        """
+        key = (generation, kind)
+        if key not in self._spans:
+            expression = f'"z{generation}" AND "k{kind}"'
+            span = [db.execute('SELECT rowid FROM record_search WHERE tokens MATCH ? ORDER BY rowid ' + order + ' LIMIT 1',
+                               (expression,)).fetchone() for order in ('ASC', 'DESC')]
+            if len(self._spans) >= MAX_CACHED_SPANS:
+                self._spans.pop(next(iter(self._spans)))
+            self._spans[key] = (span[0][0], span[1][0]) if span[0] and span[1] else (1, 0)
+        return self._spans[key]
 
     @contextmanager
     def _snapshot(self, *, token=None, bound=None, generation=None):
@@ -131,10 +154,28 @@ class QueryRepository:
             raise BridgeError('content_too_large')
         return json.loads(row[0])
 
+    @staticmethod
+    def _records(db, generation, kind, record_ids):
+        # One IN query per page instead of one SELECT per hit; at most 201 IDs.
+        found = {}
+        ids = list(dict.fromkeys(record_ids))
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            found.update(db.execute(f'SELECT record_id,data FROM {kind} WHERE generation=? AND record_id IN ('
+                                    + ','.join('?' for _ in chunk) + ')', (generation, *chunk)).fetchall())
+        return found
+
     def _items(self, db, generation, kind, hits, *, query=None):
         items, total = [], 0
+        rows = self._records(db, generation, kind, [hit['record_id'] for hit in hits])
         for hit in hits:
-            record = self._record(db, generation, kind, hit['record_id'])
+            # Same order of checks and codes as _record, one hit at a time.
+            data = rows.get(hit['record_id'])
+            if data is None:
+                raise BridgeError(kind.rstrip('s') + '_not_found')
+            if len(data.encode()) > MAX_QUERY_BYTES:
+                raise BridgeError('content_too_large')
+            record = json.loads(data)
             total += len(json.dumps(record, ensure_ascii=False).encode())
             if total > MAX_QUERY_BYTES:
                 raise BridgeError('content_too_large')
@@ -247,12 +288,41 @@ class QueryRepository:
                 if value is not None:
                     where += [f'm.timestamp IS NOT NULL AND m.time_sort{operator}?']; params += [value]
             if normalized is not None:
-                _, expression = match_expression(normalized, generation, 'messages')
+                # Same candidates as match_expression, with the generation and kind
+                # tokens replaced by a rowid range and the exact columns.
+                tokens = terms_of_normalized(normalized)
+                expression = ' AND '.join('"' + t + '"' for t in ([t for t in tokens if t.startswith('b')] or tokens))
+                low, high = self._search_span(db, generation, 'messages')
+                candidates = ('FROM record_search f WHERE f.tokens MATCH ? AND f.rowid BETWEEN ? AND ? '
+                              'AND f.generation=? AND f.kind=? AND instr(f.normalized,?)>0')
+                candidate_args = [expression, low, high, generation, 'messages', normalized]
                 query_sql = ('SELECT m.record_id AS record_id,m.time_sort AS time_sort,instr(f.normalized,?) AS position,length(f.normalized) AS length '
-                             'FROM record_search f JOIN messages m ON m.generation=f.generation AND m.record_id=f.record_id WHERE tokens MATCH ? AND instr(f.normalized,?)>0 AND ' + ' AND '.join(where))
-                args = [normalized, expression, normalized, *params]
+                             'FROM record_search f JOIN messages m ON m.generation=f.generation AND m.record_id=f.record_id '
+                             'WHERE f.tokens MATCH ? AND f.rowid BETWEEN ? AND ? AND f.generation=? AND f.kind=? AND instr(f.normalized,?)>0 AND '
+                             + ' AND '.join(where))
+                args = [normalized, *candidate_args, *params]
                 order = 'position ASC,length ASC,time_sort DESC,record_id ASC'
                 after = '((position,length)>(?,?) OR ((position,length)=(?,?) AND (time_sort<? OR (time_sort=? AND record_id>?))))'
+                if len(where) == 1 and db.execute(
+                        'SELECT count(*) FROM (SELECT 1 FROM record_search WHERE tokens MATCH ? AND rowid BETWEEN ? AND ? LIMIT ?)',
+                        (expression, low, high, TWO_PHASE_MIN_CANDIDATES + 1)).fetchone()[0] > TWO_PHASE_MIN_CANDIDATES:
+                    # The bounded count reads posting lists only, no row content. Below
+                    # the gate the extra FTS pass costs more than the join it saves.
+                    # Two-phase top-K without other filters: find the (position, length)
+                    # of the (limit+1)-th candidate from the FTS table alone, then join
+                    # only candidates at or below it. Rows above it cannot be on this
+                    # page, so the page is unchanged. With a cursor the threshold comes
+                    # from rows strictly after the cursor's (position, length): a subset
+                    # of the page's rows, so its threshold is never too strict.
+                    threshold_sql = 'SELECT instr(f.normalized,?) AS position,length(f.normalized) AS length ' + candidates
+                    threshold_args = [normalized, *candidate_args]
+                    if last:
+                        threshold_sql += ' AND (instr(f.normalized,?),length(f.normalized))>(?,?)'
+                        threshold_args += [normalized, last[0], last[1]]
+                    threshold = db.execute(threshold_sql + ' ORDER BY position,length LIMIT 1 OFFSET ?', (*threshold_args, limit)).fetchone()
+                    if threshold is not None:
+                        query_sql += ' AND (instr(f.normalized,?),length(f.normalized))<=(?,?)'
+                        args += [normalized, threshold[0], threshold[1]]
             else:
                 query_sql = 'SELECT m.record_id,m.time_sort FROM messages m WHERE ' + ' AND '.join(where)
                 args, order, after = params, 'time_sort ASC,record_id ASC', '(time_sort,record_id)>(?,?)'
