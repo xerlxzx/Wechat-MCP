@@ -532,15 +532,20 @@ To turn it on:
 3. Optional: limit sends to some chats. Open `config.json` in the state
    directory and add `"send_allowed_conversations": ["conversation_..."]` with
    the conversation IDs you allow. Edit the file yourself. No command or tool
-   writes this list.
+   writes this list. If the key is there but its value is not a list of
+   conversation IDs, the bridge refuses every send. Remove the key, or set it
+   to `[]`, to allow every chat.
 4. Add `--enable-send` after `serve` in your MCP client's configuration, then
    start a new agent session.
+5. Before a send, leave the Chats tab open in WeChat. The bridge does not
+   switch tabs for you.
 
 Each send names the chat by its conversation ID and its full display name. The
-bridge refuses when another contact or chat has the same name, when WeChat is
-signed in to a different account, or when the chat is not on your list. It
-brings WeChat to the front, opens the chat, fills the message box and clicks
-Send. It types no keystrokes and does not use the clipboard. Do not type in
+bridge refuses when any other contact or chat has that name as its display
+name, remark or nickname, even a contact you have never chatted with. It also
+refuses when WeChat is signed in to a different account, or when the chat is
+not on your list. It brings WeChat to the front, opens the chat, fills the
+message box and clicks Send. It types no keystrokes and does not use the clipboard. Do not type in
 other apps while a send runs.
 
 The reply is `sent` when the chat shows the new message. It is `unconfirmed`
@@ -554,6 +559,19 @@ You can also send from a terminal:
 It shows the recipient and the text, and sends only after you type `send`.
 [docs/mcp.md](docs/mcp.md#sending-messages-optional) has the limits and every
 refusal code.
+
+Known limits of sending:
+
+- Sending has never been tried on a real WeChat. Every test uses stand-ins for
+  WeChat and for the helper.
+- The helper finds the open chat by its title label in WeChat's Accessibility
+  tree. If your WeChat build hides that label, the helper refuses every send.
+- A send brings WeChat to the front and moves the mouse. Keys you type in
+  another app at that moment can land in WeChat.
+- A program that controls a pseudo-terminal can type the `send` or `unblock`
+  answer for the terminal commands.
+- The check that WeChat holds the configured account has not been tested
+  against a running WeChat.
 
 ## Troubleshooting
 

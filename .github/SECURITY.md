@@ -121,8 +121,9 @@ needs `--enable-send` and a word typed at the controlling terminal.
 
 These checks apply to every send: the client's permission prompt, the tool
 description and server instructions, an optional allowlist in `config.json`
-that no tool or command writes, a live recipient check that refuses a display
-name used by more than one contact or chat, a check that the running WeChat
+that no tool or command writes and that refuses every send when malformed, a
+live recipient check that refuses a name that any other contact or chat uses as
+its display name, remark or nickname, a check that the running WeChat
 holds the configured account, and rate limits. After an unconfirmed send the
 chat stays blocked until a person runs `send-unblock` at a terminal. None of
 this stops a model that follows injected text while the user approves each
@@ -133,11 +134,20 @@ client. That permission controls the interface of every app, not only WeChat.
 The bridge builds the helper with `/usr/bin/xcrun swiftc` into a private folder
 and checks its digest before each run. A process that runs as your user can
 still change the bridge's own Python code, so these checks do not defend
-against such a process. The account check and the Accessibility identifiers
-have not been tested against a live WeChat.
+against such a process.
 
 ## Known limitations
 
+- Sending has never been tried on a real WeChat. Every test uses stand-ins for
+  WeChat and for the helper.
+- The helper finds the open chat by its title label in WeChat's Accessibility
+  tree. If your WeChat build hides that label, the helper refuses every send.
+- A send brings WeChat to the front and moves the mouse. Keys you type in
+  another app at that moment can land in WeChat.
+- A program that controls a pseudo-terminal can type the `send` or `unblock`
+  answer for the terminal commands.
+- The check that WeChat holds the configured account has not been tested
+  against a running WeChat.
 - **Setup leaves a disabled app copy, and older setups may leave key copies.**
   Key capture writes `setup/<plan>/captured.json` and
   `setup/<plan>/candidates.json` under the private state directory. Setup now

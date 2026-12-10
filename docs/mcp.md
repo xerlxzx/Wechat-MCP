@@ -236,7 +236,10 @@ To turn it on:
    Settings > Privacy & Security > Accessibility).
 3. Optional: add `"send_allowed_conversations": ["conversation_..."]` to
    `config.json` in the state directory. The user edits this list by hand. No
-   tool or command writes it.
+   tool or command writes it, and `discover` never rewrites an existing
+   `config.json`. A missing key or `[]` allows every chat. Any other value
+   (null, a string, an item that is not a conversation ID) refuses every send
+   with `invalid_send_allowlist`.
 4. Add `--enable-send` after `serve` in the client configuration, for example
    `"args": ["--state-dir", "...", "serve", "--enable-send"]`.
 5. Start a new agent session.
@@ -268,15 +271,18 @@ to `retry_later`.
 The bridge checks in this order and stops at the first failure:
 
 1. The text, the ID and the optional allowlist.
-2. The recipient, read live from the databases. Exactly one contact or chat
-   may use the display name, and `recipient_name` must equal it.
+2. The recipient, read live from the databases. `recipient_name` must equal
+   its display name, and no other contact or chat may have that name as its
+   display name, remark or nickname. This also covers contacts with no chat,
+   which never show in WeChat's chat list.
 3. For `send-message` only: the person types `send` at the terminal.
 4. The send lock, the block list and the limits: one send every 3 seconds, 30
    per hour, and the same text to the same chat once in 10 minutes.
 5. Accessibility permission, exactly one running WeChat, and that WeChat holds
    the configured account's databases open (checked with `/usr/sbin/lsof`).
-6. WeChat comes to the front and the helper opens the chat. It refuses when two
-   rows in the chat list show the name. Then the title, the chat kind and an
+6. WeChat comes to the front and the helper opens the chat. The chat list must
+   already be on screen: the helper never presses a tab or other control it
+   cannot identify. It refuses when two rows in the chat list show the name. Then the title, the chat kind and an
    empty message box are checked.
 7. The helper fills the message box and the bridge reads it back. The bridge
    blocks the chat and writes the attempt to the log, then the helper checks
@@ -326,10 +332,10 @@ check fails, it builds the helper again.
 | `send_confirmation_unavailable` | No controlling terminal for the confirmation | `ask_user` |
 | `send_cancelled` | The person did not type the confirmation word | `stop_and_report` |
 | `invalid_text` | Empty, longer than 2000 characters, a control character, or invalid UTF-8 on stdin | `fix_request` |
-| `invalid_send_allowlist` | `send_allowed_conversations` is not a list of conversation IDs | `ask_user` |
+| `invalid_send_allowlist` | `send_allowed_conversations` is present but is not a list of conversation IDs | `ask_user` |
 | `refused_recipient_not_allowed` | The list is set and does not hold this chat | `ask_user` |
 | `refused_recipient_unnamed` | The chat has no display name, or its kind is unknown | `ask_user` |
-| `refused_recipient_ambiguous` | Another contact or chat uses the same display name | `ask_user` |
+| `refused_recipient_ambiguous` | Another contact or chat has the name as its display name, remark or nickname | `ask_user` |
 | `refused_recipient_mismatch` | `recipient_name` differs from the display name | `fix_request` |
 | `refused_conversation_blocked` | An earlier send to this chat is unconfirmed | `ask_user` |
 | `throttled`, `duplicate_send` | A limit in step 4 | `stop_and_report` |
@@ -340,16 +346,26 @@ check fails, it builds the helper again.
 | `refused_wrong_account` | The running WeChat does not hold the configured account | `ask_user` |
 | `refused_account_unverified` | The account check could not read WeChat's open files | `stop_and_report` |
 | `refused_wechat_not_frontmost`, `refused_target_obscured`, `refused_no_window` | WeChat lost the front, a window covers it, or it has no window | `ask_user` |
-| `refused_chat_pane_unavailable`, `refused_chat_not_in_list`, `refused_row_not_visible`, `refused_chat_ambiguous` | The chat list is missing, the chat is not in it, or two rows show the name | `ask_user` |
+| `refused_chat_list_not_showing` | The chat list is not on screen. The helper never presses a tab it cannot identify, so it does not switch tabs | `ask_user` |
+| `refused_chat_not_in_list`, `refused_row_not_visible`, `refused_chat_ambiguous` | The chat is not in the list, cannot be scrolled into view, or two rows show the name | `ask_user` |
 | `refused_draft_present` | The message box already holds text | `ask_user` |
 | `refused_wrong_chat`, `refused_composer_mismatch`, `refused_state_changed` | The window changed between checks | `stop_and_report` |
 | `refused_send_control_not_found`, `refused_ui_unavailable` | The helper could not find or read a control | `stop_and_report` |
 | `send_helper_unavailable` | `/usr/bin/xcrun swiftc` is missing or the build failed | `install_requirements` |
 | `send_helper_untrusted` | The helper folder or binary failed its checks after a rebuild | `stop_and_report` |
 
-The Accessibility identifiers the helper reads come from WeChat 4.1 and have
-not been tested on a live WeChat in this project. The account check is also
-untested against a live WeChat.
+### Known limits
+
+- Sending has never been tried on a real WeChat. Every test uses stand-ins for
+  WeChat and for the helper.
+- The helper finds the open chat by its title label in WeChat's Accessibility
+  tree. If your WeChat build hides that label, the helper refuses every send.
+- A send brings WeChat to the front and moves the mouse. Keys you type in
+  another app at that moment can land in WeChat.
+- A program that controls a pseudo-terminal can type the `send` or `unblock`
+  answer for the terminal commands.
+- The check that WeChat holds the configured account has not been tested
+  against a running WeChat.
 
 ## Paging
 
