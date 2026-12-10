@@ -39,7 +39,8 @@ In scope:
   act on the account
 - Leaks of keys, the identity secret, message content, identifiers or private
   paths into logs, errors, diagnostics, tracked files or the wheel
-- Escapes from the MCP surface: arbitrary SQL, shell, path or network access,
+- Escapes from the MCP surface: a write, `ATTACH`, extension load or temporary
+  object through the `sql` tool, shell, path or network access,
   path traversal or symlink following in media resolution, bypass of size, count
   or time bounds, cursor forgery or cross-generation confusion
 - State-directory permission, atomicity or symlink-handling flaws

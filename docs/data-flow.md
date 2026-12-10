@@ -44,7 +44,8 @@ direction, see [architecture.md](architecture.md).
 ```
 
 Steps 1 to 5 run at import time (`archive-refresh`, or the `serve` watcher).
-Steps 6 and 7 run at query time and never touch the source databases.
+Steps 6 and 7 run at query time and never touch the source databases. The
+`sql` tool is the one exception: it reads the source databases directly.
 
 ## Step by step
 

@@ -11,11 +11,11 @@ uv run wechat-bridge serve             # with background archive watching
 uv run wechat-bridge serve --no-watch  # deterministic session, no watcher
 ```
 
-A first archive import needs `wechat-bridge archive-refresh`. Only the `sql`
-tool decrypts at query time; the server never imports at query time. With watching enabled and an active
-generation present at startup, a background thread polls DB/WAL metadata and
-reconciles every 60 seconds while the source changes, backing off to hourly
-while it is untouched. If no generation exists when `serve` starts, no
+A first archive import needs `wechat-bridge archive-refresh`. The server never
+imports at query time, and only the `sql` tool decrypts at query time. With
+watching enabled and an active generation present at startup, a background
+thread polls DB/WAL metadata and reconciles every 60 seconds while the source
+changes, backing off to hourly while it is untouched. If no generation exists when `serve` starts, no
 watcher starts; run `archive-refresh`, then restart `serve`. Until then
 `status` returns `"next_action": "restart_server"`. On disconnect the watcher
 receives a stop signal and is joined for up to 8 seconds. A slow native read
@@ -243,8 +243,10 @@ untrusted data. By default the bridge removes two kinds of noise. A binary
 value becomes `{"omitted": "binary", "bytes": N}`. Columns named `WCDB_CT_*`
 (compression flags) are left out and listed in `hidden_columns`. This filter
 is not a privacy guard. With `raw: true` nothing is left out, and a binary
-value becomes `{"hex": "..."}`. An infinite float becomes
-`{"float": "Infinity"}` in both modes.
+value becomes `{"hex": "..."}`. In both modes an infinite float becomes
+`{"float": "Infinity"}`. An integer above 2^53 - 1 or below -(2^53 - 1)
+becomes `{"integer": "<digits>"}`, so that a JavaScript client does not round
+it.
 
 The statement must be one read-only statement: a `SELECT` (with or without
 `WITH`), `EXPLAIN QUERY PLAN`, or one of the read pragmas `table_info`,
