@@ -29,7 +29,7 @@ def state(tmp_path, **extra):
 
 # Allowlist ---------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize('extra', [{}, {'send_allowed_conversations': []}, {'send_allowed_conversations': None}])
+@pytest.mark.parametrize('extra', [{}, {'send_allowed_conversations': []}])
 def test_no_list_or_an_empty_list_allows_every_conversation(tmp_path, extra):
     config = state(tmp_path, **extra)
     allowlist.check_allowed(config, CONV)
@@ -43,12 +43,15 @@ def test_a_set_list_refuses_other_conversations(tmp_path):
     assert allowlist.allowlist_status(config) == {'allowlist': 'set', 'allowed_conversation_count': 1}
 
 
-@pytest.mark.parametrize('value', ['conversation_' + 'a' * 64, [CONV, 5], ['contact_' + 'a' * 64], {'a': 1},
-                                   [CONV.upper()], [CONV] * 1001])
+@pytest.mark.parametrize('value', [None, True, 0, '', 'conversation_' + 'a' * 64, [CONV, 5], [CONV, None], [''],
+                                   ['contact_' + 'a' * 64], {'a': 1}, [CONV.upper()], [CONV + ' '], [[CONV]],
+                                   [CONV] * 1001])
 def test_a_malformed_list_refuses_every_send(tmp_path, value):
     config = state(tmp_path, send_allowed_conversations=value)
     assert code(lambda: allowlist.check_allowed(config, CONV)) == 'invalid_send_allowlist'
     assert allowlist.allowlist_status(config)['allowlist'] == 'invalid'
+    # Fail closed: no conversation passes, not even one that appears in the malformed value.
+    assert code(lambda: allowlist.check_allowed(config, OTHER)) == 'invalid_send_allowlist'
 
 
 def test_a_malformed_list_leaves_load_config_working(tmp_path, source_root):
@@ -69,6 +72,20 @@ def test_create_config_never_rewrites_an_existing_config_with_a_list(tmp_path, s
     create_config(tmp_path / 'state', source_root, repo_root=tmp_path / 'repo')
     create_config(tmp_path / 'state', repo_root=tmp_path / 'repo')
     assert path.read_bytes() == before
+
+
+def test_discover_never_rewrites_an_existing_config_with_a_list(tmp_path, source_root, capsys):
+    from wechat_bridge.cli import main
+    from wechat_bridge.core.config import create_config
+    config = create_config(tmp_path / 'state', source_root, repo_root=tmp_path / 'repo')
+    path = config.state_dir / 'config.json'
+    write_private_json(path, json.loads(path.read_text()) | {'send_allowed_conversations': [CONV]})
+    before = path.read_bytes()
+    assert main(['--state-dir', str(config.state_dir), 'discover']) == 0
+    capsys.readouterr()
+    assert path.read_bytes() == before
+    allowlist.check_allowed(config, CONV)
+    assert code(lambda: allowlist.check_allowed(config, OTHER)) == 'refused_recipient_not_allowed'
 
 
 def test_no_code_path_writes_the_allowlist():

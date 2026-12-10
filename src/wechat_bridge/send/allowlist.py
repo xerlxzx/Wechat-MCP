@@ -1,7 +1,8 @@
 """The optional, user-edited send allowlist in config.json. This module only reads it; nothing in the package writes it.
 
-`send_allowed_conversations` is a list of conversation IDs. Missing or empty means no restriction. A value of
-any other shape refuses every send (fail closed) and leaves the read tools working.
+`send_allowed_conversations` is a list of conversation IDs. A missing key or an empty list means no restriction.
+A key that is present with any other value (null, a string, a number, an object, a list with a non-string item or
+a malformed ID, or more than MAX_ENTRIES items) refuses every send (fail closed) and leaves the read tools working.
 """
 import re
 
@@ -19,9 +20,9 @@ def allowed_conversations(config) -> frozenset | None:
         data = read_private_json(config.state_dir / "config.json")
     except BridgeError:
         raise BridgeError("invalid_send_allowlist") from None
-    value = data.get(KEY)
-    if value is None:
+    if KEY not in data:
         return None
+    value = data[KEY]
     if (not isinstance(value, list) or len(value) > MAX_ENTRIES
             or not all(isinstance(v, str) and CONVERSATION_ID.fullmatch(v) for v in value)):
         raise BridgeError("invalid_send_allowlist")
