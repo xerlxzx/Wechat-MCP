@@ -27,15 +27,16 @@ ADAPTER_VERSION = "wechat-4.1.15-4.2.0-270102-270135-270348-v3"
 # 270135 (auto-update, 14 Oct 2026) was accepted on evidence that every required
 # table and column is identical to 270102. 4.2.0 build 270348 is accepted
 # provisionally: its required schemas match after 4.2.0 wrote to them, but
-# original images, files and setup are unverified; see docs/compatibility.md. Each build is bound to its exact version
-# string, and a mixed pair is rejected.
+# original images, files and setup are unverified; see docs/compatibility.md.
+# Each build is bound to its exact version string, and a mixed pair is rejected.
 SUPPORTED_RELEASES = {"270102": "4.1.15", "270135": "4.1.15", "270348": "4.2.0"}
 SUPPORTED_BUILDS = frozenset(SUPPORTED_RELEASES)
 # A build missing from SUPPORTED_RELEASES is accepted provisionally only when its
 # version is 4.x.y, the strict checks in select_adapter pass with parse_status
-# ok, and every interpreted table shape already appears in the schemas recorded
-# by the last successful open. The check runs on every open; nothing records a
-# build as accepted. Any failure on that path is unsupported_build.
+# ok, every table name in the required databases and every interpreted table
+# shape already appear in the schemas recorded by the last successful open. The
+# check runs on every open; nothing records a build as accepted. Setup and
+# schema failures on that path become unsupported_build (PROVISIONAL_REFUSALS).
 PROVISIONAL_VERSION = re.compile(r"4\.[0-9]{1,4}\.[0-9]{1,4}")
 PROVISIONAL_BUILD = re.compile(r"[0-9]{1,12}")
 PROVISIONAL_SUFFIX = "+provisional"
@@ -129,26 +130,30 @@ def select_adapter(build: str, schemas: tuple[SchemaDescriptor, ...], *, provisi
     return adapter
 
 
-def _interpreted_shapes(schemas) -> set:
-    """Shapes of the interpreted tables in private schema dicts, with shard paths and message tables normalized."""
+def _schema_signature(schemas) -> set:
+    """Table names of the required databases plus interpreted table shapes, from private schema dicts.
+
+    Shard paths and message-table names are normalized, so a new shard or chat with known shapes adds nothing.
+    """
     shapes = set()
     for schema in schemas:
         path = "message/message_<n>.db" if MESSAGE_SHARD.fullmatch(schema["relative_path"]) else schema["relative_path"]
         for table in schema["tables"]:
             name = "Msg_<hash>" if MSG_TABLE.fullmatch(table["name"]) else table["name"]
+            shapes.add(json.dumps(["table", path, name]))
             if name in INTERPRETED_TABLES.get(path, ()):
                 shapes.add(json.dumps([path, name, [list(c) for c in table["columns"]], list(table["primary_key"]),
                                        table["rowid_alias"], table["has_rowid"]]))
     return shapes
 
 
-def _recorded_shapes(config: Config) -> set:
-    """Interpreted table shapes from the last successful open; raises unsupported_build if absent or malformed."""
+def _recorded_signature(config: Config) -> set:
+    """Schema signature from the last successful open; raises unsupported_build if absent, unreadable or malformed."""
     try:
         recorded = read_private_json(config.state_dir / "adapter-schemas.json")
         if recorded.get("version") != 1 or not isinstance(recorded.get("schemas"), list):
             raise BridgeError("unsupported_build")
-        shapes = _interpreted_shapes(recorded["schemas"])
+        shapes = _schema_signature(recorded["schemas"])
     except BridgeError:
         raise BridgeError("unsupported_build") from None
     except (KeyError, TypeError, ValueError, AttributeError):
@@ -182,7 +187,7 @@ def open_adapter(config: Config, *, build: str | None = None):
         return _open_adapter(config, build)
     if not PROVISIONAL_VERSION.fullmatch(version) or not PROVISIONAL_BUILD.fullmatch(build):
         raise BridgeError("unsupported_build")
-    recorded = _recorded_shapes(config)
+    recorded = _recorded_signature(config)
     try:
         return _open_adapter(config, build, provisional_version=version, recorded=recorded)
     except BridgeError as error:
@@ -208,7 +213,7 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
             with open_source(db, key.raw_key, config=config, profile=key.profile) as reader:
                 schemas.append(inspect_schema(reader))
     adapter = select_adapter(build, tuple(schemas), provisional_version=provisional_version)
-    if provisional_version is not None and not _interpreted_shapes([s.private_dict() for s in schemas]) <= recorded:
+    if provisional_version is not None and not _schema_signature([s.private_dict() for s in schemas]) <= recorded:
         raise BridgeError("unsupported_build")
     adapter.config, adapter.inventory, adapter.coverage = config, inventory, coverage
     adapter._keys = entries

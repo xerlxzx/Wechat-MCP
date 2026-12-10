@@ -50,10 +50,24 @@ records a build as accepted:
 - The saved keys verify, and the required-mapping and rowid checks in
   `select_adapter` pass with `parse_status` `ok`. Any column the adapter does
   not know refuses the build.
+- Every table name in the required databases already appears in the recorded
+  schemas, so a build that adds a table (for example, to move messages) is
+  refused instead of reporting a stale archive as `ok`. Message tables match
+  by pattern, so a new chat adds nothing.
 - Every interpreted table (contacts, chat rooms and members, sessions, message
   resources, hard links, and each shard's `Name2Id` and message tables) has a
   shape (columns, declared types, primary key, rowid alias) that already
-  appears in the recorded schemas. New message shards with known shapes pass.
+  appears in the recorded schemas.
+
+A new message shard has no saved key, because keys bind to the account, the
+path and the database salt. On an unlisted build it is refused with
+`unsupported_build`. The bridge keeps serving the last complete archive. The
+only way to add the key is setup, which is not validated on an unlisted build,
+so wait for a project update that lists the build and checks setup on it.
+
+The gate does not see a new database outside the required set (the four fixed
+databases and the message shards). If a build moved messages into such a
+database, the archive would stop growing without an error.
 
 On this path, missing keys, incomplete key coverage and any schema mismatch
 are reported as `unsupported_build`, so an unlisted build never leads to setup.

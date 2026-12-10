@@ -177,3 +177,92 @@ def test_key_coverage_gap_on_unlisted_build_is_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(wechat_4_1, "verify_keys", lambda *a, **k: SimpleNamespace(ready=False))
     with pytest.raises(BridgeError, match="unsupported_build"):
         wechat_4_1.open_adapter(cfg)
+
+
+def test_new_shard_without_key_on_unlisted_build_is_refused(tmp_path, monkeypatch):
+    from tests.support.schemas import SCHEMAS
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = baseline_case(tmp_path)
+    with Engine(source(cfg, "message/message_2.db")) as writer:
+        writer.run(SCHEMAS["message/message_1.db"])
+    installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
+    with pytest.raises(BridgeError, match="unsupported_build"):
+        open_adapter(cfg)
+
+
+def test_added_table_in_required_database_is_refused(tmp_path, monkeypatch):
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = baseline_case(tmp_path)
+    with Engine(source(cfg, "contact/contact.db")) as writer:
+        writer.run("CREATE TABLE contact_v2(id INTEGER PRIMARY KEY, username TEXT)")
+    assert open_adapter(cfg, build="270102").build == "270102"
+    cfg2 = baseline_case(tmp_path / "other")
+    write_private_json(cfg.state_dir / "adapter-schemas.json", read_private_json(cfg2.state_dir / "adapter-schemas.json"))
+    installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
+    with pytest.raises(BridgeError, match="unsupported_build"):
+        open_adapter(cfg)
+
+
+def test_added_table_after_provisional_acceptance_is_refused(tmp_path, monkeypatch):
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = baseline_case(tmp_path)
+    installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
+    assert open_adapter(cfg).build == UNKNOWN_BUILD
+    with Engine(source(cfg, "message/message_0.db")) as writer:
+        writer.run("CREATE TABLE MsgArchive(local_id INTEGER PRIMARY KEY, message_content TEXT)")
+    with pytest.raises(BridgeError, match="unsupported_build"):
+        open_adapter(cfg)
+
+
+def test_refused_open_leaves_recorded_schema_unchanged(tmp_path, monkeypatch):
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = baseline_case(tmp_path)
+    path = cfg.state_dir / "adapter-schemas.json"
+    before = path.read_bytes()
+    with Engine(source(cfg, "contact/contact.db")) as writer:
+        writer.run("ALTER TABLE contact ADD COLUMN alias TEXT")
+    installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
+    with pytest.raises(BridgeError, match="unsupported_build"):
+        open_adapter(cfg)
+    assert path.read_bytes() == before
+
+
+def test_consecutive_provisional_opens_are_accepted(tmp_path, monkeypatch):
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = baseline_case(tmp_path)
+    installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
+    assert open_adapter(cfg).build == UNKNOWN_BUILD
+    assert open_adapter(cfg).build == UNKNOWN_BUILD
+
+
+@pytest.mark.parametrize("version,build", [(UNKNOWN_VERSION, "２８０００１"), (UNKNOWN_VERSION, "280001\n"),
+                                           ("4.３.0", UNKNOWN_BUILD), ("4.3.0\n", UNKNOWN_BUILD)])
+def test_unicode_digits_and_newlines_are_refused(tmp_path, monkeypatch, version, build):
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = baseline_case(tmp_path)
+    installed_build(monkeypatch, tmp_path, build, version)
+    with pytest.raises(BridgeError, match="unsupported_build"):
+        open_adapter(cfg)
+
+
+def test_oversized_recorded_schema_is_refused(tmp_path, monkeypatch):
+    import os
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = baseline_case(tmp_path)
+    path = cfg.state_dir / "adapter-schemas.json"
+    path.unlink()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        stream.write('{"version": 1, "schemas": [], "pad": "' + "x" * (8 * 1024 * 1024) + '"}')
+    installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
+    with pytest.raises(BridgeError, match="unsupported_build"):
+        open_adapter(cfg)
+
+
+def test_group_readable_recorded_schema_is_refused(tmp_path, monkeypatch):
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = baseline_case(tmp_path)
+    (cfg.state_dir / "adapter-schemas.json").chmod(0o640)
+    installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
+    with pytest.raises(BridgeError, match="unsupported_build"):
+        open_adapter(cfg)

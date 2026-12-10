@@ -29,8 +29,8 @@ shard, so it differs between accounts (see [compatibility.md](compatibility.md))
 | Situation | Action |
 | --- | --- |
 | `wechat-bridge verify-keys` exits 0 with `"ready": true` | Do not run setup. Go to [After setup](#after-setup). |
-| `setup_required` (no `keys.json`) | Run setup. |
-| `key_coverage_incomplete` or `verify-keys` exits 2 | Run `verify-keys` once more. If a required database still has no verified key (WeChat created a new message shard, for example), run setup. |
+| `setup_required` (no `keys.json`) | Run setup, on WeChat 4.1.15 only. Setup is not validated on 4.2.0. |
+| `key_coverage_incomplete` or `verify-keys` exits 2 | Run `verify-keys` once more. If a required database still has no verified key (WeChat created a new message shard, for example), run setup on 4.1.15. On 4.2.0, do not run setup: the bridge keeps the last complete archive until a project update validates setup there. |
 | `unsupported_build` | Do not run setup. The installed build is not supported yet. Setup cannot fix this. |
 
 ## Prerequisites
