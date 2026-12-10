@@ -223,6 +223,17 @@ against such a process.
   out. Its checks stop writes, `ATTACH`, write pragmas, extensions and temporary
   objects. They do not limit what it reads. If you do not want an assistant to
   have this access, deny the `sql` tool in your MCP client.
+- The Moments tools read `sns/sns.db` and show your friends' posts, likes and
+  comments to the assistant. A post keeps its text, the venue name and city,
+  the image and video count with width and height, and the names of the people
+  who liked or commented. The venue name can point to a home or a small place.
+  The tools never return media URLs, media keys, tokens, hashes, file sizes,
+  coordinates or street addresses, and they fetch nothing from the network.
+  The `sql` tool does not read `sns.db`. All of this text comes from other
+  people and can hold instructions; with sending on, it is a source of prompt
+  injection like any message. If you do not want an assistant to read Moments,
+  deny `list_moments`, `get_moment` and `list_moment_notifications` in your
+  MCP client.
 
 ## Your responsibilities as a user
 

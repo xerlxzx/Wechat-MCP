@@ -611,6 +611,7 @@ Known limits of sending:
 | Error `setup_required` | The key file is missing. Run step 5, on WeChat 4.1.15 builds 270102 or 270135 only. On any other build, setup refuses with `setup_build_unvalidated` |
 | Error `key_coverage_incomplete` | A core database or every message shard has no verified key. Run `verify-keys`, then step 5 if it still fails. When only some message shards lack a key, the tools read the others and each result holds `"key_coverage_incomplete": true` |
 | Error `text_index_unavailable` from a search | Search cannot read WeChat's text index. Read `reason` and follow `next_action`; `not_present` means WeChat has not created its index yet. Reading conversations still works |
+| Error `moments_unavailable` from a Moments tool | The bridge cannot read WeChat's Moments database. Read `reason` and follow `next_action`; `not_present` means WeChat has not created it yet (open Moments once in WeChat on this Mac). The other tools still work |
 | A page has `"scan_incomplete": true` | The scan stopped near the time limit of one call. Ask again with its `next_cursor`; nothing is lost |
 | Assistant says it has no `wechat_bridge` tools | Run `claude mcp list` or `codex mcp list`, and start a new session |
 | A new message is missing | WeChat may not have saved it yet. Ask again in a few seconds |
@@ -722,7 +723,9 @@ Output is JSON. Exit codes: `0` ok, `2` blocked, not ready or any
 
 `status`, `list_conversations`, `list_contacts`, `get_group`,
 `search_messages`, `get_messages`, `get_context`, `list_attachments`,
-`list_missing_attachments`, `get_attachment`, `sql`, and the experimental
+`list_missing_attachments`, `get_attachment`, `sql`, `list_moments`,
+`get_moment`, `list_moment_notifications` (Moments posts and notifications,
+read from `sns/sns.db`), and the experimental
 `download_from_cdn` (DANGER: untested, off by default, see the caution in
 [Privacy and safety](#privacy-and-safety)). With `serve --enable-send`, one
 more tool, `send_message`, sends text messages; see
