@@ -1,4 +1,4 @@
-"""The CDN option end to end on a synthetic account: source XML seam, service, CLI and MCP tool.
+"""The CDN option end to end on the live synthetic account: service, CLI and MCP tool.
 
 No test reaches the network: DNS and connects fail closed, and the request itself is a fake.
 """
@@ -12,13 +12,15 @@ import pytest
 from mcp import Client
 
 from tests.support.encrypted import Engine
-from tests.support.proof import proof_case
+from tests.support.golden import golden_case
 from tests.support.schemas import TABLE
 from tests.unit.test_cdn import KEY, URL, encrypt
 from wechat_bridge.attachments import cdn
 from wechat_bridge.core.errors import BridgeError
 
 JPEG = b"\xff\xd8\xff\xe0synthetic cdn image"
+# Send times of the golden image (local_id 3) and file (local_id 4) messages.
+IMAGE_SENT, FILE_SENT = "2023-11-14T22:15:00+00:00", "2023-11-14T22:16:40+00:00"
 
 
 @pytest.fixture(autouse=True)
@@ -31,11 +33,15 @@ def no_network(monkeypatch):
 
 
 def cdn_case(tmp_path, monkeypatch, *, enabled=True):
-    """A synthetic account read live: no archive exists, and the image message holds CDN fields."""
+    """The frozen live account (tests/support/golden.py) read at call time, with no archive.
+
+    The group image message at local_id 3 gets CDN fields behind its sender prefix, as WeChat stores it.
+    """
+    from types import SimpleNamespace
     from wechat_bridge.core.config import write_private_json
     from wechat_bridge.mcp.service import ToolService
-    case = proof_case(tmp_path)
-    xml = (f'<msg><img aeskey="{KEY.hex()}" cdnbigimgurl="{URL}" hdlength="{len(JPEG)}" '
+    case = SimpleNamespace(config=golden_case(tmp_path, monkeypatch))
+    xml = (f'fictional-alice:\n<msg><img aeskey="{KEY.hex()}" cdnbigimgurl="{URL}" hdlength="{len(JPEG)}" '
            f'md5="{hashlib.md5(JPEG).hexdigest()}" /></msg>')
     with Engine(case.config.account_root / "db_storage/message/message_0.db") as writer:
         writer.run(f"UPDATE {TABLE} SET message_content='{xml}' WHERE local_id=3")
@@ -49,7 +55,12 @@ def cdn_case(tmp_path, monkeypatch, *, enabled=True):
     monkeypatch.setattr(cdn, "fetch", fake_fetch)
     service = ToolService(case.config)
     assert not (case.config.state_dir / "archive.sqlite3").exists()
-    ids = {item["kind"]: item["attachment_id"] for item in service.queries.list_attachments()["items"]}
+    ids = {}
+    for item in service.queries.list_attachments(representation="original")["items"]:
+        sent = service.queries.get_context(item["message_id"], before=0, after=0)["message"]["utc_timestamp"]
+        if (item["kind"], sent) in (("image", IMAGE_SENT), ("file", FILE_SENT)):
+            ids[item["kind"]] = item["attachment_id"]
+    assert set(ids) == {"image", "file"}
     return case, service, ids, requests
 
 
