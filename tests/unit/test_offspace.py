@@ -290,6 +290,23 @@ def test_a_new_window_for_another_chat_is_not_confirmed():
     assert error_of(lambda: run(ax)) == {"error": "ui_automation_unverified", "reason": "open_not_confirmed"}
 
 
+def test_a_row_that_changes_before_the_press_is_refused_and_nothing_is_pressed(monkeypatch):
+    ax = FakeAX({50: main_window(*standard_rows())})
+    original = offspace._Session.leading_text
+    reads = []
+
+    def changing(session, element):
+        text = original(session, element)
+        if element.label == "target":
+            reads.append(text)
+            if len(reads) > 1:
+                return "Synthetic Bob"  # The list moved: this row now shows another chat.
+        return text
+    monkeypatch.setattr(offspace._Session, "leading_text", changing)
+    assert error_of(lambda: run(ax)) == {"error": "ui_automation_unverified", "reason": "chat_not_in_recent_list"}
+    assert len(reads) == 2 and ax.presses == []
+
+
 def test_the_main_window_header_never_confirms():
     # The chat pane of the main window may show the name; only a separate chat window confirms.
     window = main_window(*standard_rows())
