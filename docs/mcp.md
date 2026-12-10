@@ -170,18 +170,46 @@ The bridge never downloads anything. `list_missing_attachments` tells the user
 where each missing original is (conversation, sender, time and excerpt), and
 WeChat downloads it when the user opens it. The next refresh then finds it.
 
-An optional helper can take the user to the conversation:
+An optional, experimental helper can take the user to the conversation:
 `wechat-bridge reveal <message_id>`. It is off by default; turn it on with
-`wechat-bridge ui-automation on` (and off with `off`). It needs macOS
-Accessibility permission for the app that runs the command (System Settings >
-Privacy & Security > Accessibility). It brings WeChat to the front, presses
-Cmd+F, checks that the focused control is WeChat's search field, puts the
-conversation name there and presses Return. It never types message text and
-never touches the message box. On success it reports `search_submitted`:
-WeChat does not expose which conversation opened, so the user checks the
-name. If any check fails it stops with a fixed code
-(see [troubleshooting.md](troubleshooting.md#mcp-tool-errors)). The helper is
-CLI only; no MCP tool drives the user interface.
+`wechat-bridge ui-automation on [--mode background|focus]` (and off with
+`off`; `status` shows the state and mode). It needs macOS Accessibility
+permission for the app that runs the command (System Settings > Privacy &
+Security > Accessibility). It has two paths.
+
+WeChat 4.2 status: the `background` path does not work with WeChat 4.2,
+because 4.2 does not expose its search field to Accessibility; it stops with
+`ui_automation_unverified` and reason `search_field_not_found`. The `focus`
+path is untested on 4.2. A background path that works with 4.2 is planned.
+
+- `background` (the default) sends no keystrokes and never brings WeChat to
+  the front, so it does not interrupt work in another app. It finds WeChat's
+  search field in the Accessibility tree of a WeChat window on the current
+  Space, sets the conversation name, checks the value, then opens the match
+  with an Accessibility action: `AXConfirm` on the field, or `AXPress` on the
+  one result whose label equals the name. The field is chosen only by its
+  placeholder, description or title (never by its text) and must be empty. A
+  result must sit in a list, match the name exactly (case included) and be
+  new since the search started, so a message bubble is never pressed. A WeChat window on another Space or
+  minimized is not reachable: the helper stops with
+  `wechat_window_unavailable` and reason `window_not_on_current_space`.
+  This includes a full-screen terminal or editor, because a full-screen app
+  is its own Space.
+- `focus` brings WeChat to the front, presses Cmd+F, checks that the focused
+  control is WeChat's search field, puts the name there and presses Return.
+  It checks that WeChat is still frontmost before each key.
+
+Neither path types message text or touches the message box. On success the
+helper reports `search_submitted`, the `path` that ran and the `action`
+(`confirm`, `press` or `return`). WeChat does not expose which conversation
+opened, so the user checks the name. If any check fails it stops with a fixed
+code and reason (see [troubleshooting.md](troubleshooting.md#mcp-tool-errors)).
+The helper is CLI only; no MCP tool drives the user interface.
+
+Diagnostic: `wechat-bridge ui-automation probe` (helper on) is read-only. It
+counts the Accessibility roles and action names in WeChat window 1 and reports
+whether a window is on the current Space. It performs no action, sets no value,
+sends no key, and prints no labels, values or text.
 
 ## Paging
 

@@ -55,7 +55,9 @@ def dynamic_codes():
     from wechat_bridge.setup.lldb_capture import EXIT_CODES
     from wechat_bridge.setup.system import CAPTURE_EXIT_STATUS
     from wechat_bridge.ui_automation import OUTCOMES
-    return set(EXIT_CODES) | set(CAPTURE_EXIT_STATUS.values()) | set(OUTCOMES.values())
+    # OUTCOMES maps a script result to (code, reason); only the code needs an action.
+    outcome_codes = {value[0] if isinstance(value, tuple) else value for value in OUTCOMES.values()}
+    return set(EXIT_CODES) | set(CAPTURE_EXIT_STATUS.values()) | outcome_codes
 
 
 def test_every_reachable_code_has_an_explicit_action():

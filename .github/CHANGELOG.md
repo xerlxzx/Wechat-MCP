@@ -48,12 +48,24 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   `image_decoding.unsupported` now names `WXGF_alpha` and `WXGF_animated`
   instead of `WXGF` and `HEVC`.
 - CLI commands `reveal <message_id>` and `ui-automation on|off|status`: an
-  optional macOS Accessibility helper, off by default, that opens a
-  conversation in WeChat. It types only the conversation name into WeChat's
+  optional, experimental macOS Accessibility helper, off by default, that opens a
+  conversation in WeChat. Known limit: the default `background` path does not
+  work with WeChat 4.2, which does not expose its search field to
+  Accessibility (`search_field_not_found`); the `focus` path is untested on
+  4.2; a background path for 4.2 is planned. It types only the conversation name into WeChat's
   verified search field, presses Return, and sends no other input. When a
   check fails it stops with `ui_automation_unverified` and a fixed `reason`
-  (`not_frontmost`, `search_field_not_found`, `search_field_not_verified` or
-  `search_value_not_set`).
+  (`not_frontmost`, `search_field_not_found`, `search_field_not_verified`,
+  `search_value_not_set`, `search_field_ambiguous`, `search_field_not_empty`,
+  `result_ambiguous` or `no_ax_action`). The default `background` path (`ui-automation on --mode
+  background|focus`) sends no keystrokes and never brings WeChat forward: it
+  sets the search field and opens the match through Accessibility actions,
+  and stops with `wechat_window_unavailable` (reason
+  `window_not_on_current_space`) when no WeChat window is on the current
+  Space. `reveal` output names the `path` and `action`; `status` shows
+  `ui_automation.mode`. `ui-automation probe` is a read-only diagnostic that
+  prints only counts of Accessibility roles and action names for WeChat
+  window 1.
 - Optional extra `heif` (`uv sync --locked --extra heif`). The pillow-heif
   binary wheels are GPLv2 because they bundle x265; the MIT core does not
   need them. See `THIRD_PARTY_NOTICES.md`.

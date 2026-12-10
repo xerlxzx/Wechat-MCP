@@ -100,8 +100,9 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--manifest", type=Path)
     reveal = subs.add_parser("reveal", help="open the conversation of a message in WeChat (helper must be on)")
     reveal.add_argument("message_id")
-    automation = subs.add_parser("ui-automation", help="turn the optional WeChat-opening helper on or off")
-    automation.add_argument("state", choices=("on", "off", "status"))
+    automation = subs.add_parser("ui-automation", help="turn the optional WeChat-opening helper on or off, or probe it")
+    automation.add_argument("state", choices=("on", "off", "status", "probe"))
+    automation.add_argument("--mode", choices=("background", "focus"), default="background")
     setup = subs.add_parser("setup", help="one-time key capture and its recovery")
     setup_subs = setup.add_subparsers(dest="setup_command", required=True, metavar="step")
     setup_subs.add_parser("prepare", help="write a one-hour setup plan; touches no app")
@@ -199,10 +200,14 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(result))
                 return 0 if result["status"] in ("verified", "recovered") and result.get("recovery_status", "recovered") == "recovered" else 2
         elif args.command == "ui-automation":
-            from .ui_automation import set_ui_automation, ui_automation_enabled
+            from .ui_automation import probe, set_ui_automation, ui_automation_status
             cfg = load_config(args.state_dir)
-            result = ({"ui_automation": {"enabled": ui_automation_enabled(cfg)}} if args.state == "status"
-                      else set_ui_automation(cfg, args.state == "on"))
+            if args.state == "probe":
+                result = {"probe": probe(cfg)}
+            elif args.state == "status":
+                result = {"ui_automation": ui_automation_status(cfg)}
+            else:
+                result = set_ui_automation(cfg, args.state == "on", args.mode)
         elif args.command == "reveal":
             from .ui_automation import reveal
             result = reveal(load_config(args.state_dir), args.message_id)

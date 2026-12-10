@@ -27,10 +27,10 @@ class Runner:
         return SimpleNamespace(returncode=self.returncode, stdout=self.stdout + "\n", stderr=self.stderr)
 
 
-def enabled_case(tmp_path):
+def enabled_case(tmp_path, mode="focus"):
     from wechat_bridge.ui_automation import set_ui_automation
     case, service = service_case(tmp_path)
-    set_ui_automation(case.config, True)
+    set_ui_automation(case.config, True, mode)
     message = service.queries.search_messages("Known message")["items"][0]
     return case, message["message_id"]
 
@@ -56,6 +56,59 @@ def test_off_by_default_and_toggle_is_private(tmp_path):
     assert ui_automation_enabled(case.config) is False
 
 
+def test_state_without_a_mode_uses_the_background_path(tmp_path):
+    from wechat_bridge.core.config import write_private_json
+    from wechat_bridge.ui_automation import STATE_FILE, set_ui_automation, ui_automation_status
+    case, _ = service_case(tmp_path)
+    write_private_json(case.config.state_dir / STATE_FILE, {"version": 1, "enabled": True})
+    assert ui_automation_status(case.config) == {"enabled": True, "mode": "background"}
+    with pytest.raises(BridgeError, match="^invalid_arguments$"):
+        set_ui_automation(case.config, True, "keystrokes")
+
+
+def test_background_path_never_activates_wechat_or_sends_keys(tmp_path):
+    from wechat_bridge.ui_automation import BACKGROUND_SCRIPT, reveal
+    text = "\n".join(BACKGROUND_SCRIPT)
+    assert "keystroke" not in text and "key code" not in text and "frontmost" not in text and "activate" not in text
+    # The value is set and checked before any action, and a result is pressed only on an exact, unique label.
+    assert text.index('is not chatName then return "search_value_not_set"') < text.index('perform action "AXConfirm"')
+    assert text.index('if (count of rows) > 1 then return "result_ambiguous"') < text.index('perform action "AXPress"')
+    assert "return (my labels(k)) contains {wanted}" in text
+    # The field is chosen by its name labels only, never by its current text, and must start empty.
+    field_check = text[text.index('if kind is "field" then'):text.index('# A result must sit') if '# A result must sit' in text else text.index('if not inList')]
+    assert "my names(k)" in field_check and "my labels(k)" not in field_check and "AXComboBox" not in field_check
+    assert text.index('return "search_field_not_empty"') < text.index("set value of target to chatName")
+    # Results: inside a list, exact case, and never one that existed before the search.
+    assert "if not inList then return false" in text and "considering case" in text
+    assert text.index("set baseline to") < text.index("set value of target to chatName")
+    assert "if baseline does not contain {my signature(contents of r)}" in text
+    case, message_id = enabled_case(tmp_path, "background")
+    for outcome, action in (("ok_confirm", "confirm"), ("ok_press", "press")):
+        runner = Runner(outcome)
+        result = reveal(case.config, message_id, runner=runner)
+        assert (result["path"], result["action"], result["status"]) == ("background", action, "search_submitted")
+        # No `open -b`: the background path never brings WeChat forward.
+        assert [c[0][0] for c in runner.calls] == ["/usr/bin/osascript"]
+        assert runner.calls[0][0][-2:] == ["--", "Fictional group"]
+
+
+@pytest.mark.parametrize("outcome,expected", [
+    ("window_not_on_current_space", {"error": "wechat_window_unavailable", "reason": "window_not_on_current_space"}),
+    ("search_field_ambiguous", {"error": "ui_automation_unverified", "reason": "search_field_ambiguous"}),
+    ("search_field_not_empty", {"error": "ui_automation_unverified", "reason": "search_field_not_empty"}),
+    ("result_ambiguous", {"error": "ui_automation_unverified", "reason": "result_ambiguous"}),
+    ("no_ax_action", {"error": "ui_automation_unverified", "reason": "no_ax_action"}),
+    ("search_field_not_found", {"error": "ui_automation_unverified", "reason": "search_field_not_found"}),
+    ("accessibility_permission", {"error": "ui_automation_permission_missing"}),
+])
+def test_background_failures_have_fixed_codes_and_reasons(tmp_path, outcome, expected):
+    from wechat_bridge.ui_automation import reveal
+    case, message_id = enabled_case(tmp_path, "background")
+    with pytest.raises(BridgeError) as caught:
+        reveal(case.config, message_id, runner=Runner(outcome))
+    assert caught.value.public_dict() == expected
+
+
 def test_corrupt_toggle_file_means_off(tmp_path):
     from wechat_bridge.core.config import write_private_json
     from wechat_bridge.ui_automation import STATE_FILE, ui_automation_enabled
@@ -70,6 +123,7 @@ def test_reveal_opens_the_conversation_and_passes_the_name_as_an_argument(tmp_pa
     runner = Runner()
     result = reveal(case.config, message_id, runner=runner)
     assert result["status"] == "search_submitted" and result["conversation_name"] == "Fictional group"
+    assert (result["path"], result["action"]) == ("focus", "return")
     (open_command, _), (script_command, options) = runner.calls
     assert open_command == ["/usr/bin/open", "-b", "com.tencent.xinWeChat"]
     assert script_command[0] == "/usr/bin/osascript" and script_command[-2:] == ["--", "Fictional group"]
@@ -85,17 +139,18 @@ def test_a_name_that_looks_like_an_option_stays_data():
     assert _run(script, hostile, subprocess.run) == hostile
 
 
-def test_script_compiles(tmp_path):
-    from wechat_bridge.ui_automation import SCRIPT
+@pytest.mark.parametrize("name", ["FOCUS_SCRIPT", "BACKGROUND_SCRIPT", "PROBE_SCRIPT"])
+def test_script_compiles(tmp_path, name):
+    from wechat_bridge import ui_automation
     command = ["/usr/bin/osacompile", "-o", str(tmp_path / "reveal.scpt")]
-    for line in SCRIPT:
+    for line in getattr(ui_automation, name):
         command += ["-e", line]
     result = subprocess.run(command, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
 
 
 def test_script_checks_the_search_field_before_any_input():
-    from wechat_bridge.ui_automation import SCRIPT
+    from wechat_bridge.ui_automation import FOCUS_SCRIPT as SCRIPT
     text = "\n".join(SCRIPT)
     check = text.index('label does not contain "Search"')
     assert text.index("set value of target") > check and text.index("key code 36") > check
@@ -167,10 +222,75 @@ def test_cli_toggle_and_disabled_reveal(tmp_path, capsys):
     message_id = service.queries.search_messages("Known message")["items"][0]["message_id"]
     state = ["--state-dir", str(case.config.state_dir)]
     assert main(state + ["ui-automation", "status"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"ui_automation": {"enabled": False}}
+    assert json.loads(capsys.readouterr().out) == {"ui_automation": {"enabled": False, "mode": "background"}}
     assert main(state + ["reveal", message_id]) == 2
     assert json.loads(capsys.readouterr().out) == {"error": "ui_automation_disabled", "next_action": "ask_user"}
     assert main(state + ["ui-automation", "on"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"ui_automation": {"enabled": True}}
+    assert json.loads(capsys.readouterr().out) == {"ui_automation": {"enabled": True, "mode": "background"}}
+    assert main(state + ["ui-automation", "on", "--mode", "focus"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"ui_automation": {"enabled": True, "mode": "focus"}}
     assert main(state + ["ui-automation", "off"]) == 0
     capsys.readouterr()
+
+
+def strings_in(value):
+    """Every string in a JSON-like value, keys included."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            yield from strings_in(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from strings_in(item)
+    elif isinstance(value, str):
+        yield value
+
+
+def test_probe_output_holds_only_role_and_action_names(tmp_path):
+    import re
+    from wechat_bridge.ui_automation import probe
+    case, _ = enabled_case(tmp_path, "background")
+    leaky = "\n".join(["windows:2", "R:AXWindow", "R:AXGroup", "R:AXGroup", "A:AXPress", "R:AXButton",
+                       "R:Fictional group", "A:AXPress now", "R:AX secret", "A:AXRaise\textra", "plain message text",
+                       "R:AXStaticText", "A:" + "AX" + "x" * 60])
+    result = probe(case.config, runner=Runner(leaky))
+    assert result == {"window_on_current_space": True, "windows": 2, "elements": 5,
+                      "roles": {"AXButton": 1, "AXGroup": 2, "AXStaticText": 1, "AXWindow": 1},
+                      "actions": {"AXPress": 1}, "dropped_lines": 6}
+    keys = {"window_on_current_space", "windows", "elements", "roles", "actions", "dropped_lines"}
+    for text in strings_in(result):
+        assert text in keys or re.fullmatch(r"AX[A-Za-z]{1,48}", text), text
+    assert "Fictional" not in json.dumps(result) and "message" not in json.dumps(result)
+
+
+def test_probe_counts_are_exact(tmp_path):
+    from wechat_bridge.ui_automation import probe
+    case, _ = enabled_case(tmp_path, "background")
+    result = probe(case.config, runner=Runner("windows:1\nR:AXWindow\nR:AXGroup\nR:AXGroup\nA:AXPress\nR:secret"))
+    assert result == {"window_on_current_space": True, "windows": 1, "elements": 3,
+                      "roles": {"AXGroup": 2, "AXWindow": 1}, "actions": {"AXPress": 1}, "dropped_lines": 1}
+
+
+def test_probe_without_a_window_on_this_space(tmp_path):
+    from wechat_bridge.ui_automation import probe
+    case, _ = enabled_case(tmp_path, "background")
+    result = probe(case.config, runner=Runner("windows:0"))
+    assert result["window_on_current_space"] is False and result["roles"] == {} and result["elements"] == 0
+
+
+def test_probe_is_off_with_the_switch_and_maps_permission(tmp_path):
+    from wechat_bridge.ui_automation import probe, set_ui_automation
+    case, _ = enabled_case(tmp_path, "background")
+    assert code_of(lambda: probe(case.config, runner=Runner("accessibility_permission"))) == "ui_automation_permission_missing"
+    set_ui_automation(case.config, False)
+    runner = Runner("windows:1")
+    assert code_of(lambda: probe(case.config, runner=runner)) == "ui_automation_disabled" and runner.calls == []
+
+
+def test_probe_script_is_read_only():
+    from wechat_bridge.ui_automation import PROBE_SCRIPT
+    text = "\n".join(PROBE_SCRIPT)
+    for forbidden in ("perform action", "set value", "keystroke", "key code", "frontmost", "activate",
+                      "description", "title", "value of", "AXPlaceholderValue", "static text", "name of k"):
+        assert forbidden not in text, forbidden
+    assert text.count("name of every action") == 1 and "role of (contents of k)" in text
