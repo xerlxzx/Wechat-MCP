@@ -128,3 +128,23 @@ def test_mcp_tool_downloads_when_the_person_turned_it_on(tmp_path, monkeypatch):
             assert URL not in text and KEY.hex() not in text and str(case.config.state_dir) not in text
     asyncio.run(scenario())
     assert len(requests) == 1  # the second call stopped before the network
+
+
+def test_service_download_runs_through_the_real_fetch(tmp_path, monkeypatch):
+    """The real source seam and the real fetch; only DNS, connect and TLS are faked at the socket layer."""
+    import ssl
+    from tests.unit.test_cdn import HOST, PUBLIC, Connect, Context, answers, http
+    real_fetch = cdn.fetch
+    case, service, ids, requests = cdn_case(tmp_path, monkeypatch)
+    monkeypatch.setattr(cdn, "fetch", real_fetch)  # the real fetch; only the socket layer below is fake
+    connect, context = Connect(http(encrypt(JPEG)), step=7), Context()
+    monkeypatch.setattr(socket, "getaddrinfo", answers(PUBLIC))
+    monkeypatch.setattr(socket, "create_connection", connect)
+    monkeypatch.setattr(socket.socket, "connect", lambda *a, **k: (_ for _ in ()).throw(AssertionError("real connect")))
+    monkeypatch.setattr(ssl, "create_default_context", lambda: context)
+    result = service.cdn_download(ids["image"])
+    path = case.config.state_dir / cdn.DOWNLOAD_DIR / result["file_name"]
+    assert path.read_bytes() == JPEG and stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert result["verification_basis"] == "md5_and_size" and requests == []
+    assert connect.calls == [((PUBLIC, 443), cdn.CONNECT_TIMEOUT)] and context.names == [HOST]
+    assert connect.sockets[0].closed
