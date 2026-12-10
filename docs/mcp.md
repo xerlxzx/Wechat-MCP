@@ -232,10 +232,12 @@ chats at the side of the main window. The steps:
    is the conversation name, or starts with the name and a line break or tab.
    Case counts. More than one match stops the helper; it does not guess.
 6. It presses that row once with `AXPress`. It never presses again.
-7. It waits up to 3 seconds for a new WeChat window whose header is the
+7. It waits up to 3 seconds for one more chat window whose header is the
    conversation name. A group chat header can show the member count after the
    name, as in `Name (12)`. If the chat already had its own window, that
-   window counts.
+   window counts. If WeChat does not answer the press in time, the helper
+   still waits for the window, and stops with `press_not_confirmed` when none
+   shows the name.
 
 On success it reports `status` `conversation_opened`, `confirmed` true,
 `path` `offspace`, `action` `press`, `new_window` (false when the chat already
@@ -256,7 +258,8 @@ Limits:
   `ui_automation_unverified` and reason `chat_not_in_recent_list`. Open that
   chat by hand.
 - Keep the Chats tab selected in the WeChat main window. The helper reads the
-  list in the main window as it is.
+  list in the main window as it is. On another tab it can press a row of that
+  tab's list, and then stops with `open_not_confirmed`.
 - Row texts and window headers are compared in memory only. They never appear
   in a result, an error or a log.
 - The path uses `_AXUIElementCreateWithRemoteToken`, a private macOS function.
@@ -271,7 +274,9 @@ sends no key, and prints no labels, values or text.
 `wechat-bridge ui-automation probe --offspace` does the same for every
 standard WeChat window that the `offspace` path finds, on any Space. For each
 window it also counts the lists, the pressable rows, the rows with a line break
-and whether the window holds the recent-chat list. It prints no text.
+and whether the window holds the recent-chat list. It also counts which
+space, line break and control characters the row texts hold, as code points
+such as `U+000A`. It prints no text.
 
 ## Paging
 
