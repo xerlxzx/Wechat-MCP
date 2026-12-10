@@ -1,4 +1,7 @@
-"""Authenticated cursors reveal no query text and bind its complete contract."""
+"""Authenticated cursors reveal no query text and bind its complete contract.
+
+Live cursors (v2) adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
+"""
 import base64
 import hashlib
 import hmac

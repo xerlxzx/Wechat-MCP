@@ -3,6 +3,8 @@
 Every query runs inside a call budget (core/budget.py). A query that meets a locked or replaced source
 database is retried at most twice with a short backoff, each time on a freshly opened adapter, while
 enough of the budget remains.
+
+The switch of the tools to live reads is adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
 """
 from functools import cached_property, wraps
 import random
@@ -141,8 +143,6 @@ class ToolService:
                        'image_decoding': self._image_decoding(),
                        'ui_automation': ui_automation_status(self.config)}
 
-    @staticmethod
-    def _image_decoding() -> dict:
     def _legacy_archive(self):
         """True when a v0.2.0 archive with a published generation exists; None when it cannot be read."""
         if not (self.config.state_dir / 'archive.sqlite3').exists():
@@ -153,6 +153,8 @@ class ToolService:
         except (BridgeError, OSError):
             return None
 
+    @staticmethod
+    def _image_decoding() -> dict:
         decoders = available_decoders()
         supported = ['JPEG', 'PNG', 'WEBP', 'legacy_XOR', 'V1_DAT', 'V2_DAT'] + (['WXGF'] if decoders else [])
         unsupported = ['animated', 'WXGF_alpha', 'WXGF_animated'] + ([] if decoders else ['WXGF'])
