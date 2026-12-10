@@ -321,17 +321,29 @@ def test_attachment_index_progress_survives_call_timeouts_across_shards(tmp_path
           " VALUES(90,1,9,3009,3,1700000900,NULL); INSERT INTO MessageResourceDetail(resource_id,message_id,type,size,status,packed_info)"
           " VALUES(901,90,131073,5,0,NULL)")
     expected, _ = pages(repository.list_attachments, limit=50)
+    assert len(expected) > 2
+    from wechat_bridge.search import live
+    real = live.stable_id
+
+    def timeout_in_second_shard(kind, components, key):
+        # Shard 0 holds only text in its direct table, so this is the image in shard 1.
+        if kind == "attachment" and components[2:4] == (DIRECT_TABLE, "1"):
+            raise BridgeError("call_timeout")
+        return real(kind, components, key)
     cold = LiveRepository(cfg, adapter_factory=factory)
-    call = budget_per_call(monkeypatch, 3)  # shard 0 (two tables) and one table of shard 1 per call
-    with pytest.raises(BridgeError):
-        call(lambda: cold.list_attachments(limit=50))
+    monkeypatch.setattr(live, "stable_id", timeout_in_second_shard)
+    assert code(lambda: cold.list_attachments(limit=50)).code == "call_timeout"
+    first = cold._caches["attachments:message/message_0.db"]
     pending = cold._caches["rebuild:attachments:message/message_1.db"]
     read = len(pending.local_of)
-    assert read and "attachments:message/message_0.db" in cold._caches
-    result, error = until_done(call, lambda: cold.list_attachments(limit=50))
-    assert error is None and without_times(result["items"]) == without_times(expected) and result["next_cursor"] is None
-    # The second call went on with the same rows: nothing read twice, nothing dropped.
+    assert read == 1 and len(pending.ids) == 3  # row 9: two markers and one resource ID
+    monkeypatch.setattr(live, "stable_id", real)
+    result = cold.list_attachments(limit=50)
+    assert without_times(result["items"]) == without_times(expected) and result["next_cursor"] is None
+    # The second call went on with the same rows: shard 0 was not built again, shard 1 read only what was left.
+    assert cold._caches["attachments:message/message_0.db"] is first
     assert cold._caches["attachments:message/message_1.db"] is pending and len(pending.local_of) == read + 1
+    call = budget_per_call(monkeypatch, 3)
     other = LiveRepository(cfg, adapter_factory=factory)
     for item in expected:
         ref, error = until_done(call, lambda: other.attachment_ref(item["attachment_id"]))
