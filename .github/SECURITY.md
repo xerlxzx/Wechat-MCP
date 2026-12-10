@@ -117,9 +117,11 @@ tracks the open hardening items.
   resolved.
 - **State at rest is plaintext.** Keys, the identity secret and the archive
   are readable by any process that runs as your user.
-- **Retrieved content carries no per-item trust marker.** A message can contain
-  text that tries to steer your assistant. Run clients without write or network
-  tools when you can (finding H-5).
+- **Retrieved content can try to steer your assistant.** A message can contain
+  text written as instructions. Each returned record carries
+  `"content_trust": "untrusted_external"`, but a client must act on that
+  marker for it to help. Run clients without write or network tools when you
+  can (finding H-5).
 
 ## Your responsibilities as a user
 

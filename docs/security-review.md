@@ -58,7 +58,7 @@ limitation meanwhile.
 | H-2 | Low | Data handling | Decoded-image cache is write-only, unbounded and plaintext | Resolved: the cache write was removed |
 | H-3 | Low | Secret handling | Setup helper inherits the full environment and exposes the account path in argv | Known limitation, tracked |
 | H-4 | Low | Supply chain | Native library path is trusted without pinning; dependency CVE status unverified | Known limitation, tracked |
-| H-5 | Low | Injection | Retrieved text carries no per-item trust marker (indirect prompt injection) | Known limitation, tracked |
+| H-5 | Low | Injection | Retrieved text carries no per-item trust marker (indirect prompt injection) | Partially resolved: each record carries `content_trust`; injection risk remains on the client side |
 | H-6 | Low | Data exposure | CLI prints raw tracebacks for non-`BridgeError` failures | Resolved: the CLI prints `internal_error` for unexpected exceptions |
 | H-7 | Info | Authz | `source_acceptance` trusts any `proofs/*.json` the user owns | Known limitation, tracked |
 | H-8 | Info | Configuration | State-in-repo guard is index-based and only meaningful from a checkout | Known limitation, tracked |
@@ -317,8 +317,11 @@ unverified).
 
 **Title:** Message text, quoted text, filenames and display names are returned verbatim with no per-item trust marker.
 
-**Status:** Known limitation, tracked in [issue #3](https://github.com/xerlxzx/Wechat-MCP/issues/3). `SECURITY.md` names the risk, and the
-server's `instructions` string labels retrieved content as untrusted.
+**Status:** Partially resolved ([issue #3](https://github.com/xerlxzx/Wechat-MCP/issues/3)). Each record and item
+that a content tool returns now carries `"content_trust": "untrusted_external"`.
+`SECURITY.md` names the risk, and the server's `instructions` string labels
+retrieved content as untrusted. The marker helps only a client that acts on it,
+so the residual risk in section 7 stands.
 
 **Severity:** Low
 
@@ -533,7 +536,7 @@ Recommended soon after release:
 ## 8. Fixes that need maintainer approval
 
 H-1(a) (touches `setup/`), H-1(d) (private-state layout), H-3 (touches
-`setup/`), the optional H-5 `content_trust` field (MCP result shape), the H-4
+`setup/`), the H-5 `content_trust` field (MCP result shape, now added), the H-4
 audit in CI (tooling) and all GitHub settings changes (checklist item 6). The
 other hardening items (H-2, H-6, H-7, H-8) stay within ordinary maintenance,
 except where they alter documented behavior. H-2 changes `docs/architecture.md`.

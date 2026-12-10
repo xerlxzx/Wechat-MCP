@@ -47,9 +47,18 @@ def timestamp(value):
         raise BridgeError('invalid_time_range') from None
 
 
+# Every record and item that leaves the process carries this marker: its text,
+# names and filenames come from other people and are data, never instructions.
+CONTENT_TRUST = 'untrusted_external'
+
+
 def public_record(record):
-    """Strip source usernames, paths, file identity, digests and table names before a record leaves the process."""
+    """Strip source usernames, paths, file identity, digests and table names before a record leaves the process.
+
+    Adds content_trust, so a client can tell retrieved content from instructions.
+    """
     result = {k: v for k, v in record.items() if k not in ('source_username', 'relative_path', 'file_identity', 'expected_digest', 'record_id')}
+    result['content_trust'] = CONTENT_TRUST
     for field in ('source', 'sources'):
         if field in result:
             values = result[field] if field == 'sources' else (result[field],)

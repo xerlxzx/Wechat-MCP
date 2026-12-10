@@ -12,7 +12,7 @@ from ..core.config import Config
 from ..core.errors import BridgeError
 from ..core.limits import DEFAULT_RECORDS, MAX_CONTEXT_NEIGHBORS
 from .cursor import binding, encode_cursor, decode_cursor
-from .query import MAX_QUERY_BYTES, attachment_availability, public_record, query_text, timestamp, valid_id, valid_limit
+from .query import CONTENT_TRUST, MAX_QUERY_BYTES, attachment_availability, public_record, query_text, timestamp, valid_id, valid_limit
 from .tokenize import normalize, match_expression, source_offset, terms_of_normalized
 
 # Complete generations are immutable, so their FTS rowid span is cached per repository.
@@ -359,7 +359,7 @@ class QueryRepository:
                 conversation = lookup('conversations', message['conversation_id']) or {}
                 sender = lookup('contacts', message.get('sender_id'))
                 text = message.get('text') or ''
-                item = {'attachment': attachment,
+                item = {'content_trust': CONTENT_TRUST, 'attachment': attachment,
                         'message': {'message_id': message['message_id'], 'utc_timestamp': message.get('utc_timestamp'),
                                     'type': message.get('type'), 'excerpt': text[:240], 'excerpt_is_partial': len(text) > 240},
                         'conversation': {'conversation_id': message['conversation_id'], 'kind': conversation.get('kind'),

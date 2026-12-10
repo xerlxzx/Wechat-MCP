@@ -32,7 +32,7 @@ from ..core.config import Config
 from ..core.errors import BridgeError
 from ..core.limits import DEFAULT_RECORDS, MAX_CONTEXT_NEIGHBORS
 from .cursor import binding, decode_live_cursor, encode_live_cursor
-from .query import MAX_QUERY_BYTES, attachment_availability, public_record, query_text, timestamp, valid_id, valid_limit
+from .query import CONTENT_TRUST, MAX_QUERY_BYTES, attachment_availability, public_record, query_text, timestamp, valid_id, valid_limit
 from .tokenize import normalize, source_offset
 
 MESSAGE_TYPES = ('text', 'image', 'file', 'reply', 'unsupported', 'voice', 'video', 'system')
@@ -859,7 +859,7 @@ class LiveRepository:
                 conversation = people['by_id'].get(message.conversation_id) or {}
                 sender = contacts['by_id'].get(message.sender_id) if message.sender_id else None
                 text = message.text or ''
-                items.append({'attachment': self._attachment_item(ref),
+                items.append({'content_trust': CONTENT_TRUST, 'attachment': self._attachment_item(ref),
                               'message': {'message_id': message.message_id, 'utc_timestamp': message.utc_timestamp, 'type': message.type,
                                           'excerpt': text[:240], 'excerpt_is_partial': len(text) > 240},
                               'conversation': {'conversation_id': message.conversation_id, 'kind': conversation.get('kind'),
