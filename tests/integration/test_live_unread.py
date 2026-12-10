@@ -1,12 +1,18 @@
-"""Unread counts and recency on conversations and display names on messages (synthetic data only)."""
+"""Unread counts and recency on conversations, display names on messages, and recent_messages (synthetic data only)."""
 import asyncio
+import base64
+import hashlib
+import json
+import re
 
 import pytest
 
-from tests.integration.test_live_repository import COLUMNS, code, conversation, live_case, pages, write
+from tests.integration.test_live_repository import COLUMNS, OPAQUE, code, conversation, live_case, pages, write
+from tests.integration.test_shard_key_gap import drop_key
 from tests.support.schemas import TABLE
 from wechat_bridge.adapters.wechat_4_1 import MAX_NAME_CHARACTERS, Wechat41Adapter, session_activity
 
+START = "2023-11-14T22:13:20Z"  # 1700000000, the first dated synthetic message
 ACTIVITY = ("ALTER TABLE SessionTable ADD COLUMN unread_count INTEGER;"
             "ALTER TABLE SessionTable ADD COLUMN last_timestamp INTEGER;")
 
@@ -125,6 +131,7 @@ def test_a_new_message_rereads_session_activity_but_not_contacts(tmp_path, monke
         write(cfg, "message/message_0.db", f"INSERT INTO {TABLE}({COLUMNS}) VALUES({100 + unread},{9000 + unread},1,1,{1700000900 + unread},"
                                            f"'fictional-alice:\nNew {unread}',0)")
         assert by_kind(repository.list_conversations()["items"])["group"]["unread_count"] == unread
+        assert repository.recent_messages(START)["items"][0]["text"] == f"New {unread}"
     assert reads == {"contacts": 1, "activity": 4}
 
 
@@ -154,6 +161,8 @@ def test_every_message_result_carries_sender_and_conversation_display_names(tmp_
     context = repository.get_context(hit["message_id"], before=1, after=1)
     assert context["message"]["conversation_display_name"] == "Fictional group"
     assert all("sender_display_name" in i and "conversation_display_name" in i for i in context["items"])
+    recent = repository.recent_messages(START)["items"]
+    assert {i["conversation_display_name"] for i in recent} == {"Fictional group", "Same name"}
 
 
 def test_a_sender_without_a_contact_row_has_no_display_name(tmp_path, monkeypatch):
@@ -162,6 +171,161 @@ def test_a_sender_without_a_contact_row_has_no_display_name(tmp_path, monkeypatc
     items = repository.get_messages(conversation(repository, "group"))["items"]
     bob = [i for i in items if i["sender_id"] and i["sender_display_name"] is None]
     assert bob and all(i["conversation_display_name"] == "Fictional group" for i in bob)
+
+
+# ---- recent_messages ----------------------------------------------------------------------------------------------
+
+def test_recent_messages_spans_every_conversation_newest_first(tmp_path, monkeypatch):
+    _, repository = live_case(tmp_path, monkeypatch)
+    result = repository.recent_messages(START)
+    items = result["items"]
+    times = [i["utc_timestamp"] for i in items]
+    assert times == sorted(times, reverse=True) and len(items) == 10
+    assert {i["conversation_id"] for i in items} == {conversation(repository, k) for k in ("group", "direct")}
+    assert all(i["content_trust"] == "untrusted_external" and i["utc_timestamp"] for i in items)
+    assert result["source"] == "live" and result["scan_incomplete"] is False and result["next_cursor"] is None
+    ascending = repository.recent_messages(START, order="asc")["items"]
+    assert [i["message_id"] for i in ascending] == [i["message_id"] for i in items][::-1]
+
+
+def test_recent_messages_filters_by_end_type_and_sender(tmp_path, monkeypatch):
+    _, repository = live_case(tmp_path, monkeypatch)
+    window = repository.recent_messages(START, end="2023-11-14T22:14:59Z")["items"]
+    assert {i["utc_timestamp"] for i in window} == {"2023-11-14T22:13:20+00:00", "2023-11-14T22:14:10+00:00"}
+    texts = repository.recent_messages(START, type="text")["items"]
+    assert texts and all(i["type"] == "text" for i in texts)
+    sender = texts[0]["sender_id"]
+    assert all(i["sender_id"] == sender for i in repository.recent_messages(START, sender_id=sender)["items"])
+    assert repository.recent_messages("2030-01-01T00:00:00Z")["items"] == []
+
+
+def test_recent_messages_pages_equal_one_full_page(tmp_path, monkeypatch):
+    _, repository = live_case(tmp_path, monkeypatch)
+    full = [i["message_id"] for i in repository.recent_messages(START, limit=200)["items"]]
+    for order in ("desc", "asc"):
+        items, results = pages(repository.recent_messages, START, order=order, limit=1)
+        expected = full if order == "desc" else full[::-1]
+        assert [i["message_id"] for i in items] == expected and len(results) == len(full)
+
+
+def test_recent_messages_argument_errors(tmp_path, monkeypatch):
+    _, repository = live_case(tmp_path, monkeypatch)
+    assert code(lambda: repository.recent_messages(None)).code == "start_required"
+    assert code(lambda: repository.recent_messages(START, order="newest")).code == "invalid_order"
+    for start, end in (("2023-11-14T22:13:20", None), ("yesterday", None), (START, "2023-11-14T00:00:00Z"), ("x" * 65, None)):
+        assert code(lambda: repository.recent_messages(start, end=end)).code == "invalid_time_range"
+    assert code(lambda: repository.recent_messages(START, type="sticker")).code == "invalid_filter"
+    assert code(lambda: repository.recent_messages(START, sender_id="contact_x")).code == "invalid_id"
+    token = repository.recent_messages(START, limit=1)["next_cursor"]
+    assert code(lambda: repository.recent_messages(START, limit=1, order="asc", cursor=token)).code == "invalid_cursor"
+    from wechat_bridge.core.next_action import for_error
+    assert {for_error(c) for c in ("start_required", "invalid_order", "invalid_sort")} == {"fix_request"}
+
+
+def test_recent_messages_cursors_hold_no_table_names_or_source_hashes(tmp_path, monkeypatch):
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    with_activity(cfg)
+    results = pages(repository.recent_messages, START, limit=1)[1] + pages(repository.list_conversations, sort="recent", limit=1)[1]
+    tokens = [r["next_cursor"] for r in results if r["next_cursor"]]
+    assert len(tokens) > 5
+    for token in tokens:
+        data = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))[:-32].decode()
+        payload = json.loads(data)
+        assert all(type(v) is int or OPAQUE.fullmatch(v) for v in payload["last"])
+        # Only opaque IDs may hold hex: no Msg_ table, no other 32-hex value.
+        assert "Msg_" not in data and not re.search(r"[0-9a-f]{32}", OPAQUE.sub("", data).replace(payload["b"], ""))
+
+
+def many_conversations(cfg, count, per):
+    """count synthetic direct chats in message_1.db, each with per text messages one second apart."""
+    statements, sessions = [], []
+    for n in range(count):
+        name = f"fictional-many-{n}"
+        table = "Msg_" + hashlib.md5(name.encode()).hexdigest()
+        statements.append(f"CREATE TABLE {table}(local_id INTEGER PRIMARY KEY, server_id INTEGER, local_type INTEGER, sort_seq INTEGER,"
+                          " real_sender_id INTEGER, create_time INTEGER, message_content TEXT, compress_content TEXT,"
+                          " packed_info_data BLOB, WCDB_CT_message_content INTEGER)")
+        statements.append(f"INSERT INTO {table}({COLUMNS}) VALUES" + ",".join(
+            f"({i + 1},{n * 1000 + i},1,1,{1700100000 + n * per + i},'many {n} {i}',0)" for i in range(per)))
+        sessions.append(f"('{name}',0)")
+    write(cfg, "message/message_1.db", ";".join(statements))
+    write(cfg, "session/session.db", "INSERT INTO SessionTable(username,type) VALUES" + ",".join(sessions))
+
+
+def test_recent_messages_work_limit_gives_partial_pages_that_page_on(tmp_path, monkeypatch):
+    from wechat_bridge.search import live
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    many_conversations(cfg, 20, 5)
+    full = [i["message_id"] for i in repository.recent_messages(START, limit=200)["items"]]
+    assert len(full) == 110
+    decoded = []
+    real = live.LiveRepository._decode
+
+    def counting(self, adapter, people, keys):
+        decoded.append(len(keys))
+        return real(self, adapter, people, keys)
+    monkeypatch.setattr(live.LiveRepository, "_decode", counting)
+    monkeypatch.setattr(live, "MAX_RECENT_KEYS", 7)
+    first = repository.recent_messages(START, limit=200)
+    assert first["scan_incomplete"] is True and first["next_cursor"] and len(first["items"]) < 110
+    assert sum(decoded) <= 7 + 200
+    items, results = pages(repository.recent_messages, START, limit=200)
+    assert [i["message_id"] for i in items] == full
+    assert all(r["scan_incomplete"] for r in results[:-1]) and results[-1]["scan_incomplete"] is False
+
+
+def test_recent_messages_near_the_deadline_returns_partial_pages(tmp_path, monkeypatch):
+    from wechat_bridge.search import live
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    many_conversations(cfg, 5, 3)
+    full = [i["message_id"] for i in repository.recent_messages(START, limit=200)["items"]]
+    assert full
+    monkeypatch.setattr(live.budget, "soft_expired", lambda: True)
+    # No dated message is unsupported, so every decoded batch is dropped: each page is partial and moves on.
+    items, results = pages(repository.recent_messages, START, type="unsupported", limit=3)
+    assert items == [] and len(results) > 3
+    assert all(r["scan_incomplete"] for r in results[:-1]) and results[-1]["next_cursor"] is None
+
+
+def test_recent_messages_through_the_service_flags_a_skipped_shard(tmp_path, monkeypatch):
+    from wechat_bridge.mcp.service import ToolService
+    cfg, _ = live_case(tmp_path, monkeypatch)
+    service = ToolService(cfg)
+    full = service.queries.recent_messages(START)
+    assert "key_coverage_incomplete" not in full
+    drop_key(cfg, "message/message_1.db")
+    partial = service.queries.recent_messages(START)
+    assert partial["key_coverage_incomplete"] is True and 0 < len(partial["items"]) < len(full["items"])
+    # The direct chat lives in message_0.db, which stays readable.
+    assert {i["conversation_display_name"] for i in partial["items"]} == {"Fictional group", "Same name"}
+
+
+def test_mcp_tools_expose_the_new_arguments_and_mark_content(tmp_path, monkeypatch):
+    from mcp import Client
+    from wechat_bridge.mcp.server import create_server
+    cfg, _ = live_case(tmp_path, monkeypatch)
+    with_activity(cfg)
+
+    async def scenario():
+        async with Client(create_server(cfg, watch=False)) as client:
+            schemas = {t.name: t.input_schema for t in (await client.list_tools()).tools}
+            recent = schemas["recent_messages"]
+            assert recent["required"] == ["start"] and recent["properties"]["start"]["maxLength"] == 64
+            assert set(recent["properties"]) == {"start", "end", "type", "sender_id", "order", "limit", "cursor"}
+            assert {"unread_only", "sort"} <= set(schemas["list_conversations"]["properties"])
+            result = await client.call_tool("recent_messages", {"start": START, "limit": 2})
+            data = result.structured_content
+            assert not result.is_error and len(data["items"]) == 2 and data["next_cursor"]
+            assert all(i["content_trust"] == "untrusted_external" and "conversation_display_name" in i for i in data["items"])
+            listed = (await client.call_tool("list_conversations", {"unread_only": True, "sort": "recent"})).structured_content
+            assert [i["unread_count"] for i in listed["items"]] == [3]
+            for arguments, expected in (({}, "invalid_arguments"), ({"start": START, "order": "up"}, "invalid_order"),
+                                        ({"start": "2023-11-14"}, "invalid_time_range")):
+                error = (await client.call_tool("recent_messages", arguments)).structured_content
+                assert error["error"] == expected and error["next_action"] == "fix_request"
+            error = (await client.call_tool("list_conversations", {"unread_only": "yes"})).structured_content
+            assert error["error"] == "invalid_arguments"
+    asyncio.run(scenario())
 
 
 def test_mcp_missing_column_error_carries_reason_and_next_action(tmp_path, monkeypatch):

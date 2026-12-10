@@ -102,9 +102,11 @@ def _budget(items):
             raise BridgeError('content_too_large')
 
 
-# ---- unread counts and recency -----------------------------------------------------------------
+# ---- unread counts, recency and recent_messages -----------------------------------------------------------------
 # Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
 
+# Message keys that one recent_messages call walks at most; then the page is partial (scan_incomplete).
+MAX_RECENT_KEYS = 20000
 # Session activity of a conversation without a SessionTable row: no unread count, no time, sorts last.
 NO_ACTIVITY = (None, None, NO_TIME, ())
 
@@ -700,11 +702,12 @@ class LiveRepository:
                              lambda: adapter.shard_names(schema))
         return tuple(sorted(r for r, username in names.items() if adapter.identities.contact_id(username) == sender_id))
 
-    def _scan(self, adapter, people, tables, *, limit, accept, descending=False, last=None, sender_id=None, **filters):
+    def _scan(self, adapter, people, tables, *, limit, accept, descending=False, last=None, sender_id=None, max_keys=None, **filters):
         """Walk merged message keys, decode in batches and keep accepted messages until limit + 1.
 
         Returns (selected [(key, Message)], scan point or None). The scan point is the [sort, message_id]
-        of the last key decoded when the soft budget ran out first; the page is then partial.
+        of the last key decoded when the soft budget ran out first, or when max_keys keys were walked; the
+        page is then partial.
         """
         streams = []
         for schema, table in tables:
@@ -720,14 +723,17 @@ class LiveRepository:
                     selected.append((key, message))
             batch.clear()
         start, after_id = (last[0], last[1]) if last else (None, None)
+        walked = 0
         for sort, group in self._groups(adapter, streams, descending=descending, start=start, after_id=after_id, **filters):
             for message_id, database_id, table, local_id in group:
                 batch.append((sort, message_id, database_id, table, local_id))
-                if len(batch) >= limit + 1 - len(selected):
+                walked += 1
+                spent = max_keys is not None and walked >= max_keys
+                if len(batch) >= limit + 1 - len(selected) or spent:
                     flush()
                     if len(selected) > limit:
                         return selected, None
-                    if budget.soft_expired():
+                    if budget.soft_expired() or spent:
                         return selected, [sort, message_id]
         if batch:
             flush()
@@ -1193,7 +1199,7 @@ class LiveRepository:
                 self._people(adapter)  # Sets adapter._conversations, which adapter.conversation() then reads.
             return run_sql(adapter, query, database=database, conversation_id=conversation_id, raw=raw)
 
-    # ---- unread counts and recency ---------------------------------------------------------------
+    # ---- unread counts, recency and recent_messages ---------------------------------------------------------------
 
     def _activity(self, adapter, *, unread_only=False, recent=False):
         """(missing columns, {username: (unread_count, last_timestamp, sort, codes)}) of SessionTable.
@@ -1207,6 +1213,37 @@ class LiveRepository:
             if needed and column in missing:
                 raise BridgeError('session_activity_unavailable', reason=column + '_missing')
         return missing, activity
+
+    def recent_messages(self, start: str | None, *, end: str | None = None, type: str | None = None, sender_id: str | None = None,
+                        order: str = 'desc', limit: int = DEFAULT_RECORDS, cursor: str | None = None) -> dict:
+        """Messages of every conversation from start (required, with a timezone) to an optional end, newest first.
+
+        order='asc' gives oldest first. Order: time, then message ID. One call walks at most MAX_RECENT_KEYS
+        message keys and stops near the call deadline; the page is then partial, with scan_incomplete and a
+        cursor at the scan point. Raises start_required, invalid_order, invalid_time_range, invalid_filter,
+        invalid_id, invalid_limit or invalid_cursor.
+        """
+        if start is None:
+            raise BridgeError('start_required')
+        if order not in ('asc', 'desc'):
+            raise BridgeError('invalid_order')
+        valid_limit(limit)
+        _, lower, upper = self._filters(None, None, sender_id, start, end, type)
+        bound = binding('recent', {'sender_id': sender_id, 'start': lower, 'end': upper, 'type': type, 'order': order}, limit)
+        last = self._cursor(cursor, bound)
+        with self._source() as adapter:
+            contacts, people = self._people(adapter)
+            tables = [(s, t) for s, t in adapter.all_message_tables() if t in people['tables']]
+            selected, scan_point = self._scan(adapter, people, tables, limit=limit, accept=self._accept(type, sender_id, lower, upper),
+                                              descending=order == 'desc', last=last, sender_id=sender_id, lower=lower, upper=upper,
+                                              type_sql=RAW_TYPE_SQL.get(type), max_keys=MAX_RECENT_KEYS)
+            items = self._message_items([m for _, m in selected[:limit]], names=(contacts['by_id'], people['by_id']))
+            if scan_point is not None:
+                token = self._token(bound, scan_point)
+            else:
+                token = self._token(bound, [selected[limit - 1][0][0], selected[limit - 1][0][1]]) if len(selected) > limit else None
+            return self._result(items, next_cursor=token, scan_incomplete=scan_point is not None,
+                                local_history_status='available_local_scope')
 
     # ---- status -------------------------------------------------------------------------------------------------
 

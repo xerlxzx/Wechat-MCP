@@ -36,6 +36,8 @@ AttachmentId = Annotated[str, Field(strict=True, pattern=r'^attachment_[0-9a-f]{
 SqlQuery = Annotated[str, Field(strict=True, min_length=1, max_length=MAX_SQL_CHARACTERS)]
 DatabasePath = Annotated[str, Field(strict=True, min_length=1, max_length=256)]
 StrictFlag = Annotated[bool, Field(strict=True)]
+# An ISO-8601 time with a timezone; at most 64 characters, as search/query.py timestamp() accepts.
+TimeText = Annotated[str, Field(strict=True, min_length=1, max_length=64)]
 
 
 def _instructions(enable_send):
@@ -244,6 +246,12 @@ def create_server(config, *, watch=True, state_dir=None, enable_send=False, send
         """Read a local chronological timeline, preserving unsupported messages and unknown senders."""
         return _invoke(lambda: service.queries.get_messages(conversation_id, sender_id=sender_id, start=start, end=end,
                        type=type, limit=limit, cursor=cursor))
+
+    @tool
+    def recent_messages(start: TimeText, end: TimeText | None = None, type: str | None = None, sender_id: ContactId | None = None,
+                        order: str = 'desc', limit: RecordLimit = DEFAULT_RECORDS, cursor: str | None = None) -> CallToolResult:
+        """Messages of every conversation from start (required, ISO-8601 with timezone) to an optional end, newest first, or oldest first with order='asc'. Each message carries sender_display_name and conversation_display_name. A page with scan_incomplete true is partial: call again with its next_cursor."""
+        return _invoke(lambda: service.queries.recent_messages(start, end=end, type=type, sender_id=sender_id, order=order, limit=limit, cursor=cursor))
 
     @tool
     def get_context(message_id: MessageId, before: Neighbors = 10, after: Neighbors = 10, generation: Generation | None = None) -> CallToolResult:

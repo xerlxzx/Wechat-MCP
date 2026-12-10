@@ -127,9 +127,9 @@ _SEND_GROUPS = {
 
 ERROR_ACTIONS = {code: action for groups in (_GROUPS, _SEND_GROUPS) for action, codes in groups.items() for code in codes}
 
-# Unread counts and recency (search/live.py).
+# Unread counts, recency and recent_messages (search/live.py).
 ERROR_ACTIONS.update({code: action for action, codes in {
-    "fix_request": ("invalid_sort",),
+    "fix_request": ("invalid_sort", "invalid_order", "start_required"),
     # This build's SessionTable lacks unread_count or last_timestamp; reason names the column.
     "wait_for_project_update": ("session_activity_unavailable",),
 }.items() for code in codes})

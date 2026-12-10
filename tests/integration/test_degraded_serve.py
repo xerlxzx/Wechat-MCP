@@ -19,6 +19,7 @@ CALLS = [('list_conversations', {}), ('list_contacts', {}), ('get_group', {'conv
          ('get_context', {'message_id': 'message_' + ZERO}), ('list_attachments', {}),
          ('list_missing_attachments', {}), ('get_attachment', {'attachment_id': 'attachment_' + ZERO}),
          ('sql', {'query': 'SELECT 1', 'database': 'contact/contact.db'})]
+CALLS += [('recent_messages', {'start': '2023-11-14T00:00:00Z'})]
 
 
 def schemas(tools):
