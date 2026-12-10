@@ -37,7 +37,7 @@ def test_default_server_never_loads_the_send_package(tmp_path):
                '    async with Client(create_server(None, state_dir=__import__("pathlib").Path(sys.argv[1]), watch=False)) as c:\n'
                '        names = {t.name for t in (await c.list_tools()).tools}\n'
                '        status = (await c.call_tool("status", {})).structured_content\n'
-               '        assert "send_message" not in names and len(names) == 10, names\n'
+               f'        assert sorted(names) == {sorted(TOOLS)!r}, names\n'
                '        assert status["read_only"] is True and status["send"] == {"enabled": False}, status\n'
                'asyncio.run(main())\n'
                'assert not [m for m in sys.modules if m.startswith("wechat_bridge.send")]\n')
