@@ -49,7 +49,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   instead of `WXGF` and `HEVC`.
 - CLI commands `reveal <message_id>` and `ui-automation on|off|status`: an
   optional, experimental macOS Accessibility helper, off by default, that opens a
-  conversation in WeChat. It types only the conversation name into WeChat's
+  conversation in WeChat. Known limit: the default `background` path does not
+  work with WeChat 4.2, which does not expose its search field to
+  Accessibility (`search_field_not_found`); the `focus` path is untested on
+  4.2; a background path for 4.2 is planned. It types only the conversation name into WeChat's
   verified search field, presses Return, and sends no other input. When a
   check fails it stops with `ui_automation_unverified` and a fixed `reason`
   (`not_frontmost`, `search_field_not_found`, `search_field_not_verified`,

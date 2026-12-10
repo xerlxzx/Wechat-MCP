@@ -144,7 +144,12 @@ An optional, experimental helper can take the user to the conversation:
 `wechat-bridge ui-automation on [--mode background|focus]` (and off with
 `off`; `status` shows the state and mode). It needs macOS Accessibility
 permission for the app that runs the command (System Settings > Privacy &
-Security > Accessibility). It has two paths:
+Security > Accessibility). It has two paths.
+
+WeChat 4.2 status: the `background` path does not work with WeChat 4.2,
+because 4.2 does not expose its search field to Accessibility; it stops with
+`ui_automation_unverified` and reason `search_field_not_found`. The `focus`
+path is untested on 4.2. A background path that works with 4.2 is planned.
 
 - `background` (the default) sends no keystrokes and never brings WeChat to
   the front, so it does not interrupt work in another app. It finds WeChat's
