@@ -1,0 +1,169 @@
+"""The optional Accessibility helper: off by default, verified before input, one fixed code per failure."""
+import json
+import stat
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from tests.integration.test_mcp_service import service_case
+from wechat_bridge.core.errors import BridgeError
+
+
+class Runner:
+    """Stand-in for subprocess.run that records commands and replays one osascript outcome."""
+    def __init__(self, stdout="ok", *, returncode=0, stderr="", raises=None, open_raises=None):
+        self.calls, self.stdout, self.returncode, self.stderr = [], stdout, returncode, stderr
+        self.raises, self.open_raises = raises, open_raises
+
+    def __call__(self, command, **kwargs):
+        self.calls.append((command, kwargs))
+        if command[0] == "/usr/bin/open":
+            if self.open_raises:
+                raise self.open_raises
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if self.raises:
+            raise self.raises
+        return SimpleNamespace(returncode=self.returncode, stdout=self.stdout + "\n", stderr=self.stderr)
+
+
+def enabled_case(tmp_path):
+    from wechat_bridge.ui_automation import set_ui_automation
+    case, service = service_case(tmp_path)
+    set_ui_automation(case.config, True)
+    message = service.queries.search_messages("Known message")["items"][0]
+    return case, message["message_id"]
+
+
+def code_of(call):
+    with pytest.raises(BridgeError) as caught:
+        call()
+    return caught.value.code
+
+
+def test_off_by_default_and_toggle_is_private(tmp_path):
+    from wechat_bridge.ui_automation import STATE_FILE, reveal, set_ui_automation, ui_automation_enabled
+    case, service = service_case(tmp_path)
+    message_id = service.queries.search_messages("Known message")["items"][0]["message_id"]
+    runner = Runner()
+    assert ui_automation_enabled(case.config) is False
+    assert code_of(lambda: reveal(case.config, message_id, runner=runner)) == "ui_automation_disabled"
+    assert runner.calls == []
+    set_ui_automation(case.config, True)
+    assert ui_automation_enabled(case.config) is True
+    assert stat.S_IMODE((case.config.state_dir / STATE_FILE).stat().st_mode) == 0o600
+    set_ui_automation(case.config, False)
+    assert ui_automation_enabled(case.config) is False
+
+
+def test_corrupt_toggle_file_means_off(tmp_path):
+    from wechat_bridge.core.config import write_private_json
+    from wechat_bridge.ui_automation import STATE_FILE, ui_automation_enabled
+    case, _ = service_case(tmp_path)
+    write_private_json(case.config.state_dir / STATE_FILE, {"version": 1, "enabled": "yes"})
+    assert ui_automation_enabled(case.config) is False
+
+
+def test_reveal_opens_the_conversation_and_passes_the_name_as_an_argument(tmp_path):
+    from wechat_bridge.ui_automation import reveal
+    case, message_id = enabled_case(tmp_path)
+    runner = Runner()
+    result = reveal(case.config, message_id, runner=runner)
+    assert result["status"] == "opened" and result["conversation_name"] == "Fictional group"
+    (open_command, _), (script_command, options) = runner.calls
+    assert open_command == ["/usr/bin/open", "-b", "com.tencent.xinWeChat"]
+    assert script_command[0] == "/usr/bin/osascript" and script_command[-1] == "Fictional group"
+    # The name is never part of the script text, so it cannot inject AppleScript.
+    assert all("Fictional group" not in part for part in script_command[:-1])
+    assert options["stdin"] is subprocess.DEVNULL and options["timeout"] > 0 and "shell" not in options
+
+
+def test_script_compiles(tmp_path):
+    from wechat_bridge.ui_automation import SCRIPT
+    command = ["/usr/bin/osacompile", "-o", str(tmp_path / "reveal.scpt")]
+    for line in SCRIPT:
+        command += ["-e", line]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
+def test_script_checks_the_search_field_before_any_input():
+    from wechat_bridge.ui_automation import SCRIPT
+    text = "\n".join(SCRIPT)
+    check = text.index('label does not contain "Search"')
+    assert text.index("set value of target") > check and text.index("key code 36") > check
+    # The only key input is Cmd+F and one Return; no message text is ever typed.
+    assert text.count("keystroke") == 1 and 'keystroke "f" using command down' in text
+    assert text.count("key code") == 1
+    # WeChat must be frontmost right before each key press, or the keys could reach another app.
+    lines = list(SCRIPT)
+    for key_line in ('keystroke "f" using command down', "key code 36"):
+        index = lines.index(key_line)
+        assert lines[index - 1] == 'if frontmost is false then return "not_frontmost"' or \
+            lines[index - 2] == 'if frontmost is false then return "not_frontmost"'
+
+
+@pytest.mark.parametrize("outcome,code", [
+    ("accessibility_permission", "ui_automation_permission_missing"),
+    ("no_window", "wechat_window_unavailable"),
+    ("search_field_not_found", "ui_automation_unverified"),
+    ("search_field_not_verified", "ui_automation_unverified"),
+    ("search_value_not_set", "ui_automation_unverified"),
+    ("not_frontmost", "ui_automation_unverified"),
+    ("something else", "ui_automation_failed"),
+    ("", "ui_automation_failed"),
+])
+def test_each_script_outcome_has_one_code(tmp_path, outcome, code):
+    from wechat_bridge.ui_automation import reveal
+    case, message_id = enabled_case(tmp_path)
+    with pytest.raises(BridgeError) as caught:
+        reveal(case.config, message_id, runner=Runner(outcome))
+    expected = {"error": code} | ({"reason": outcome} if code == "ui_automation_unverified" else {})
+    assert caught.value.public_dict() == expected
+
+
+@pytest.mark.parametrize("runner,code", [
+    (Runner(returncode=1, stderr="execution error: not allowed assistive access. (-25211)"), "ui_automation_permission_missing"),
+    (Runner(returncode=1, stderr="Not authorized to send Apple events (-1743)"), "ui_automation_permission_missing"),
+    (Runner(returncode=1, stderr="other failure"), "ui_automation_failed"),
+    (Runner(raises=subprocess.TimeoutExpired("osascript", 20)), "ui_automation_timeout"),
+    (Runner(raises=FileNotFoundError()), "ui_automation_unavailable"),
+    (Runner(open_raises=OSError()), "wechat_window_unavailable"),
+])
+def test_process_failures_have_fixed_codes_without_stderr(tmp_path, runner, code):
+    from wechat_bridge.ui_automation import reveal
+    case, message_id = enabled_case(tmp_path)
+    with pytest.raises(BridgeError) as caught:
+        reveal(case.config, message_id, runner=runner)
+    assert caught.value.code == code and caught.value.public_dict() == {"error": code}
+
+
+def test_conversation_without_a_name_stops_before_wechat_opens(tmp_path, monkeypatch):
+    from wechat_bridge.search.repository import QueryRepository
+    from wechat_bridge.ui_automation import reveal
+    case, message_id = enabled_case(tmp_path)
+    monkeypatch.setattr(QueryRepository, "get_conversation", lambda self, cid: {"conversation_id": cid, "display_name": None})
+    runner = Runner()
+    assert code_of(lambda: reveal(case.config, message_id, runner=runner)) == "conversation_name_unavailable"
+    assert runner.calls == []
+
+
+def test_unknown_message_is_message_not_found(tmp_path):
+    from wechat_bridge.ui_automation import reveal
+    case, _ = enabled_case(tmp_path)
+    assert code_of(lambda: reveal(case.config, "message_" + "0" * 64, runner=Runner())) == "message_not_found"
+
+
+def test_cli_toggle_and_disabled_reveal(tmp_path, capsys):
+    from wechat_bridge.cli import main
+    case, service = service_case(tmp_path)
+    message_id = service.queries.search_messages("Known message")["items"][0]["message_id"]
+    state = ["--state-dir", str(case.config.state_dir)]
+    assert main(state + ["ui-automation", "status"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"ui_automation": {"enabled": False}}
+    assert main(state + ["reveal", message_id]) == 2
+    assert json.loads(capsys.readouterr().out) == {"error": "ui_automation_disabled"}
+    assert main(state + ["ui-automation", "on"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"ui_automation": {"enabled": True}}
+    assert main(state + ["ui-automation", "off"]) == 0
+    capsys.readouterr()

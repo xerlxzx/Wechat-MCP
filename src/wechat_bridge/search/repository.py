@@ -248,6 +248,12 @@ class QueryRepository:
             raise BridgeError('invalid_filter')
         return self._list('conversations', query=query, limit=limit, cursor=cursor, filters={'kind': kind})
 
+    def get_conversation(self, conversation_id: str) -> dict:
+        """One conversation record without source usernames; raises conversation_not_found."""
+        valid_id(conversation_id, 'conversation')
+        with self._snapshot() as (db, row, _):
+            return public_record(self._record(db, row['generation'], 'conversations', conversation_id))
+
     def get_group(self, conversation_id: str, *, limit: int = DEFAULT_RECORDS, cursor: str | None = None) -> dict:
         """Group record plus locally observed membership page; raises group_not_found or conversation_not_found."""
         valid_id(conversation_id, 'conversation'); valid_limit(limit)

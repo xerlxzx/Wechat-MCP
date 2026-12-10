@@ -54,6 +54,10 @@ def main(argv: list[str] | None = None) -> int:
     prove.add_argument("--selection", type=Path, required=True)
     verify = subs.add_parser("verify-keys")
     verify.add_argument("--manifest", type=Path)
+    reveal = subs.add_parser("reveal")
+    reveal.add_argument("message_id")
+    automation = subs.add_parser("ui-automation")
+    automation.add_argument("state", choices=("on", "off", "status"))
     setup = subs.add_parser("setup")
     setup_subs = setup.add_subparsers(dest="setup_command", required=True)
     setup_subs.add_parser("prepare")
@@ -130,6 +134,14 @@ def main(argv: list[str] | None = None) -> int:
                     result = {"status": outcome.status, "key_copies_removed": outcome.key_copies_removed}
                 print(json.dumps(result))
                 return 0 if result["status"] in ("verified", "recovered") and result.get("recovery_status", "recovered") == "recovered" else 2
+        elif args.command == "ui-automation":
+            from .ui_automation import set_ui_automation, ui_automation_enabled
+            cfg = load_config(args.state_dir)
+            result = ({"ui_automation": {"enabled": ui_automation_enabled(cfg)}} if args.state == "status"
+                      else set_ui_automation(cfg, args.state == "on"))
+        elif args.command == "reveal":
+            from .ui_automation import reveal
+            result = reveal(load_config(args.state_dir), args.message_id)
         elif args.command == "verify-keys":
             from .source.keys import load_manifest, verify_keys, publish_verified_manifest
             cfg = load_config(args.state_dir)
