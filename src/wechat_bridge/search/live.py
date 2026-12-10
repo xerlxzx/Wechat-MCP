@@ -872,6 +872,17 @@ class LiveRepository:
                 token = self._token(bound, scan_point) if scan_point is not None else None
             return self._result(items, next_cursor=token, scan_incomplete=scan_point is not None)
 
+    def _locate_attachment(self, adapter, people, attachment_id):
+        """(AttachmentRef, (shard, table, local_id)) for one attachment ID; one index rebuild before attachment_not_found."""
+        for force in (False, True):
+            state = self._attachment_index(adapter, people, force=force)
+            locations = [state['locations'][w] for w in state['index'].get(prefix(attachment_id))]
+            for location, refs in self._refs_at(adapter, people, locations).items():
+                for ref in refs:
+                    if ref.attachment_id == attachment_id:
+                        return ref, location
+        raise BridgeError('attachment_not_found')
+
     def attachment_ref(self, attachment_id: str, *, generation=None) -> AttachmentRef:
         """The current AttachmentRef for one attachment ID, recomputed from its message; generation is ignored.
 
@@ -882,14 +893,27 @@ class LiveRepository:
             _, people = self._people(adapter)
             hardlinks = self._hardlinks(adapter)
             try:
-                for force in (False, True):
-                    state = self._attachment_index(adapter, people, force=force)
-                    locations = [state['locations'][w] for w in state['index'].get(prefix(attachment_id))]
-                    for refs in self._refs_at(adapter, people, locations).values():
-                        for ref in refs:
-                            if ref.attachment_id == attachment_id:
-                                return ref
-                raise BridgeError('attachment_not_found')
+                return self._locate_attachment(adapter, people, attachment_id)[0]
+            finally:
+                self._keep_hardlinks(adapter, hardlinks)
+
+    def message_payload(self, attachment_id: str) -> tuple:
+        """(AttachmentRef, decoded payload bytes) of the message that holds one attachment.
+
+        The payload is the message XML after zstd decompression, without a group sender prefix. It is for
+        in-process use (for example CDN fields) and must never be returned to a client as is.
+        """
+        valid_id(attachment_id, 'attachment')
+        with self._source() as adapter:
+            _, people = self._people(adapter)
+            hardlinks = self._hardlinks(adapter)
+            try:
+                ref, (relative, table, local_id) = self._locate_attachment(adapter, people, attachment_id)
+                schema = next(s for s in self._shards(adapter) if s.relative_path == relative)
+                payload = adapter.message_payload(schema, table, people['tables'][table], local_id)
+                if payload is None:
+                    raise BridgeError('attachment_not_found')
+                return ref, payload
             finally:
                 self._keep_hardlinks(adapter, hardlinks)
 
