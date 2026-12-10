@@ -178,6 +178,11 @@ holder leaves no stale lock.
   A cache hit is a candidate: the row is decoded and its ID computed again
   before it is returned. Opaque IDs are byte-identical to v0.2.0; a frozen
   synthetic account in `tests/support/golden_ids.json` pins them.
+- **Session activity:** unread counts and last-activity times come from
+  `SessionTable` in `session/session.db`, in a cache of their own keyed on that
+  file. A new message re-reads only this small table; the contact list stays
+  cached on `contact.db`. Contact reads select only the username, nickname and
+  remark columns and cut names to 256 characters in SQL.
 - **Generations (legacy archive):** a refresh either publishes a complete generation or leaves the
   previous one active and marks status stale. A missing established message
   shard (`source_shard_missing`) or an unmapped message table

@@ -630,6 +630,8 @@ and coverage report. The report contains counts and no message text.
 
 - Search messages by word or phrase, including Chinese.
 - Read conversations, contacts, groups and replies.
+- See unread counts, list the chats with the newest activity first, and read
+  the newest messages of all chats at once.
 - Retrieve files that exist on your Mac, with checks that the bytes match.
 - Retrieve static images (JPEG, PNG, WebP) and thumbnails, each labeled as
   an original or a thumbnail.
@@ -721,7 +723,7 @@ Output is JSON. Exit codes: `0` ok, `2` blocked, not ready or any
 ### MCP tools
 
 `status`, `list_conversations`, `list_contacts`, `get_group`,
-`search_messages`, `get_messages`, `get_context`, `list_attachments`,
+`search_messages`, `get_messages`, `recent_messages`, `get_context`, `list_attachments`,
 `list_missing_attachments`, `get_attachment`, `sql`, and the experimental
 `download_from_cdn` (DANGER: untested, off by default, see the caution in
 [Privacy and safety](#privacy-and-safety)). With `serve --enable-send`, one
