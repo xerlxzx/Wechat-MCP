@@ -139,16 +139,17 @@ Each message has a `type` and its raw WeChat type in `source_type`.
 | `image` | Image | `null` |
 | `file` | File | The file name |
 | `reply` | A reply that quotes another message | The reply text; the quote is in `reply` |
-| `voice`, `video` | Voice or video message | `null` |
+| `voice`, `video` | Accepted as filter values. This version does not decode voice or video messages, so they arrive as `unsupported` | `null` |
 | `system` | A system notice from WeChat (raw type 10000), or a pat | One readable line, for example `"Alice" invited "Bob" to the group` |
 | `unsupported` | A type or variant the bridge cannot read | `null`, with a code in `diagnostic_codes` |
 
 A system notice has `sender_id` `null`, because WeChat writes it and no member
 sends it. A pat keeps the `sender_id` of the member who sent the pat. The text
 of a system notice comes from plain notice text, a recall notice, or a group
-notice template filled with the member names that the notice holds. The text never holds XML or
-WeChat IDs. A notice or pat that the bridge cannot read this way stays in the
-timeline as `unsupported`, with `text` `null` and one of these codes:
+notice template filled with the member names that the notice holds. Notice
+text with XML markup is refused. In a group, leading lines that name a WeChat
+user (for example `name:` before the notice) are removed. A notice or pat that
+the bridge cannot read this way stays in the timeline as `unsupported`, with `text` `null` and one of these codes:
 `unsupported_system_message`, `unsupported_system_type` (another kind of
 notice), `unsupported_system_template` (a template whose names are missing or
 ambiguous), `unsupported_system_variant` (empty text, or text that holds markup),
