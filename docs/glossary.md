@@ -58,7 +58,7 @@ its ID and awaits key reverification. See
 **LLDB capture.** The one-time step that runs a signed copy of WeChat under
 Apple's debugger to obtain database keys. See [setup.md](setup.md).
 
-**MCP.** Model Context Protocol. The bridge serves ten read-only tools to a
+**MCP.** Model Context Protocol. The bridge serves read-only tools to a
 client over stdio. See [mcp.md](mcp.md).
 
 **Opaque ID.** An identifier of the form `<kind>_<64 hex>`, derived by keyed

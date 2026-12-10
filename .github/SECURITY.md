@@ -76,11 +76,12 @@ Trust boundaries and assumptions:
   tested build's schema, and fail closed. An unlisted build runs only when its
   interpreted schema matches a recorded one. The bridge never executes or
   interprets message text as instructions.
-- **The MCP client is semi-trusted.** The server exposes ten typed read-only
+- **The MCP client is semi-trusted.** The server exposes typed read-only
   tools over stdio, with annotated read-only semantics, bounded replies and
-  opaque authenticated cursors. It has no SQL, shell, send, network-listener or
-  arbitrary-path capability. The client and its model see whatever the client
-  retrieves.
+  opaque authenticated cursors. It has no shell, send, network-listener or
+  arbitrary-path capability. The `sql` tool runs one read-only statement on the
+  source databases, so the client can read any row of them. The client and its
+  model see whatever the client retrieves.
 - **Setup is a privileged, explicit step.** Key capture runs an ad-hoc-signed
   copy of the app under LLDB. It never re-signs the installed bundle, needs no
   sudo or SIP change, and passes no key on a command line. See
@@ -116,6 +117,12 @@ tracks the open hardening items.
 - **Retrieved content carries no per-item trust marker.** A message can contain
   text that tries to steer your assistant. Run clients without write or network
   tools when you can (finding H-5).
+- **The `sql` tool can read any row.** It reads the contact, session, message,
+  resource and hardlink databases directly. Its rows hold usernames, WeChat IDs,
+  file names and paths that the other tools replace with opaque IDs or leave
+  out. Its checks stop writes, `ATTACH`, write pragmas, extensions and temporary
+  objects. They do not limit what it reads. If you do not want an assistant to
+  have this access, deny the `sql` tool in your MCP client.
 
 ## Your responsibilities as a user
 

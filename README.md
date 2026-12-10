@@ -613,6 +613,7 @@ The state directory defaults to `~/Library/Application Support/WechatBridge`
 | `archive-watch [--debounce-seconds N] [--reconcile-seconds N]` | Watch DB/WAL changes and reconcile on a timer |
 | `search-index` | Build the search index for an existing archive |
 | `search QUERY [--limit N]` | Print matching message excerpts |
+| `sql QUERY (--database PATH \| --conversation-id ID) [--raw]` | Run one read-only SQL statement on the source databases and print the raw rows; see [docs/mcp.md](docs/mcp.md#sql) |
 | `serve [--no-watch]` | Run the MCP server over stdio |
 | `ui-automation on\|off\|status\|probe [--mode background\|focus]` | Turn the optional WeChat-opening helper on or off (off by default); `background` never takes focus; on WeChat 4.2 `background` does not work, so try `ui-automation on --mode focus` (untested on 4.2); `probe` is a read-only diagnostic |
 | `reveal MESSAGE_ID` | Open the conversation of a message in WeChat; needs the helper on and Accessibility permission |
@@ -625,7 +626,7 @@ Output is JSON. Exit codes: `0` ok, `2` blocked, not ready or any
 
 `status`, `list_conversations`, `list_contacts`, `get_group`,
 `search_messages`, `get_messages`, `get_context`, `list_attachments`,
-`list_missing_attachments`, `get_attachment`. Arguments, limits, paging and
+`list_missing_attachments`, `get_attachment`, `sql`. Arguments, limits, paging and
 error codes are in [docs/mcp.md](docs/mcp.md). A generic client definition:
 
 ```json
