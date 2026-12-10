@@ -1,5 +1,7 @@
 """A synthetic Moments database (sns/sns.db) for the live fixtures: invented people, posts and secret markers only.
 
+Table shapes and helper layout adapted from github.com/ethanyzhang/Wechat-MCP (MIT); every value is new.
+
 The tables carry the columns the bridge reads plus a few it must never return. Every marker in SECRETS
 stands for a value WeChat keeps in the post XML (media keys, tokens, URLs, hashes, file sizes, coordinates,
 the street address) or in an unread column; none of them may appear in any tool output.

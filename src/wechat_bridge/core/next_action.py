@@ -141,7 +141,7 @@ REASON_ACTIONS = {
     # WeChat has not created message_fts.db yet; only WeChat itself builds it.
     ("text_index_unavailable", "not_present"): "ask_user",
     ("text_index_unavailable", "unsupported_schema"): "wait_for_project_update",
-    # WeChat creates sns.db once the person opens Moments on this Mac.
+    # WeChat has not created sns.db yet; only WeChat itself creates it.
     ("moments_unavailable", "not_present"): "ask_user",
     ("moments_unavailable", "unsupported_schema"): "wait_for_project_update",
 }

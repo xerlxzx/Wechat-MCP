@@ -231,12 +231,35 @@ def test_an_unavailable_moments_database_fails_only_the_moments_tools(tmp_path, 
     assert for_error("moments_unavailable", reason=reason) == expected[reason]
 
 
-def test_a_busy_moments_database_raises_source_busy(case, monkeypatch):
+@pytest.mark.parametrize("failure, status", [("source_corrupt", "unreadable"), ("key_or_format_mismatch", "unreadable"),
+                                             ("source_busy", "busy"), ("query_timeout", "busy")])
+def test_an_open_failure_of_sns_db_is_unreadable_or_busy(case, monkeypatch, failure, status):
     from wechat_bridge.adapters import moments
     _, repository = case
-    monkeypatch.setattr(moments, "_bind", lambda adapter: ("busy", None))
-    assert code(repository.list_moments) == "source_busy"
-    assert repository.source_status()["moments_status"] == "busy"
+
+    def fail(*arguments, **keywords):
+        raise BridgeError(failure)
+    monkeypatch.setattr(moments, "open_source", fail)
+    assert repository.source_status()["moments_status"] == status
+    with pytest.raises(BridgeError) as caught:
+        repository.list_moments()
+    if status == "busy":
+        assert (caught.value.code, caught.value.reason) == ("source_busy", None)
+    else:
+        assert (caught.value.code, caught.value.reason) == ("moments_unavailable", "unreadable")
+        from wechat_bridge.core.next_action import for_error
+        assert for_error("moments_unavailable", reason="unreadable") == "run_verify_keys"
+    assert repository.list_conversations()["items"]
+
+
+def test_a_call_timeout_while_binding_sns_db_is_not_hidden(case, monkeypatch):
+    from wechat_bridge.adapters import moments
+    _, repository = case
+
+    def fail(*arguments, **keywords):
+        raise BridgeError("call_timeout")
+    monkeypatch.setattr(moments, "open_source", fail)
+    assert code(repository.list_moments) == "call_timeout"
 
 
 def test_status_reports_the_moments_block_without_changing_next_action(tmp_path, monkeypatch):
