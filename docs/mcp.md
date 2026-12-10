@@ -13,7 +13,6 @@ fields.
 
 ```sh
 uv run wechat-bridge serve
-uv run wechat-bridge serve --no-watch  # no archive watcher
 ```
 
 `serve --enable-send` also registers `send_message`. It is off by default; read
@@ -23,12 +22,10 @@ Every tool reads WeChat's own databases at the time of the call. The server
 opens them read-only with the saved keys and writes nothing per call. A new
 message is visible on the next call. No import step comes first.
 
-The archive commands (`archive-refresh`, `archive-status`, `search-index`) and
-the archive watcher still work in this release, but no tool reads the archive.
-When an archive exists at startup, `serve` still runs the watcher unless
-`--no-watch` is given. The watcher polls DB/WAL metadata and reconciles every
-60 seconds while the source changes, and hourly while it is untouched. On
-disconnect it receives a stop signal and is joined for up to 8 seconds.
+The archive commands (`archive-refresh`, `archive-status`, `search-index`)
+still work in this release, but no tool reads the archive. `serve` starts no
+archive watcher and leaves an archive from an earlier version untouched.
+`serve --no-watch` is still accepted and changes nothing.
 
 `serve` starts even when setup is incomplete, for example before `discover`
 has created `config.json`. The client then connects and lists the same
@@ -78,20 +75,9 @@ To update the project, check out a new tag and run `uv sync --locked` (see
 does not change. Start new sessions so the clients start the new code.
 
 Each registered client starts its own `serve` process. Each process keeps its
-own in-memory caches. For the archive, concurrent `serve` sessions coordinate
-on `.archive-watcher.lock` so only one runs an active watcher per state
-directory; the others retry the lock every 30 seconds and take over if the
-holder exits. Refreshes from the watcher and from a manual `archive-refresh`
-are serialized by `.archive-import.lock` in the state directory. A manual
-refresh that finds the import lock held returns `archive_refresh_in_progress`
-instead of waiting. The watcher treats that result as `deferred` and tries
-again on its next cycle.
-
-A watcher refresh that fails with `setup_required`, `key_coverage_incomplete`,
-`unsupported_build` or `archive_account_mismatch` is not retried every cycle.
-The watcher waits until `keys.json` changes or an hour passes, because only
-those events can clear the failure and each attempt records a failed
-generation.
+own in-memory caches. A manual `archive-refresh` takes `.archive-import.lock`
+in the state directory. A second refresh that finds the lock held returns
+`archive_refresh_in_progress` instead of waiting.
 
 The `.venv` entry point is an editable install, so it runs whatever branch the
 repository has checked out. Switching branches changes the code that the next
@@ -643,7 +629,7 @@ list and the table that maps each error code to one action are in
 | `ask_user_consent_for_setup` | Key capture is needed. Explain it as [setup.md](setup.md) says and wait for the person's yes. No action runs key capture by itself. |
 | `run_setup_recover` | Run `wechat-bridge setup recover --plan-id <plan>` for the unrecovered plan. |
 | `run_archive_refresh` | Run `wechat-bridge archive-refresh`. Only the archive commands return it; the tools do not need an archive. |
-| `restart_server` | No archive watcher runs. Start a new agent session so the client starts `serve` again. Only `archive-status` returns it. |
+| `restart_server` | Only `archive-status` returns it. `serve` no longer runs an archive watcher, so the tools do not need a restart. To update an archive, run `archive-refresh`. |
 | `retry_later` | Something is busy. Wait, then retry once. Do not start a second copy of a command that is still running. |
 | `fix_request` | Change the arguments of this call; see [Tools](#tools) and [Paging](#paging). |
 | `ask_user` | Only the person can act: grant a macOS permission, sign in to WeChat, or open a chat by hand. |
@@ -652,10 +638,9 @@ list and the table that maps each error code to one action are in
 
 `doctor` sees only the environment. When nothing is missing it returns
 `run_verify_keys`. On a WeChat build that setup refuses, any action that would
-lead to key capture becomes `wait_for_project_update`. To check for a watcher,
-`archive-status` takes a shared lock on `.archive-watcher.lock` for a moment
-and releases it at once. This cannot tell a `serve` without a watcher from no
-`serve` at all. In both cases it returns `restart_server`.
+lead to key capture becomes `wait_for_project_update`. `archive-status` still
+checks `.archive-watcher.lock` for a watcher. `serve` no longer starts one, so
+for a ready archive it returns `restart_server`.
 
 `verify-keys`, `setup prepare`, `setup run` and `setup recover` also print
 `next_action` in their JSON output, with the same words:

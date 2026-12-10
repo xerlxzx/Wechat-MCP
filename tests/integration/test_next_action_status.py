@@ -26,12 +26,31 @@ def test_live_status_needs_no_archive_and_no_watcher(tmp_path, monkeypatch):
     # Without an archive, serve starts no watcher and creates no archive file.
     assert not (case.config.state_dir / 'archive.sqlite3').exists()
     archived, _ = archive_case(tmp_path / 'archived')
-    assert asyncio.run(status(create_server(archived.config, watch=False)))['legacy_archive_present'] is True
-    # A server whose archive watcher never started still answers live.
-    def not_ready(config):
-        raise BridgeError('archive_not_ready')
-    monkeypatch.setattr('wechat_bridge.mcp.server.ArchiveWatcher', not_ready)
-    assert asyncio.run(status(create_server(case.config, watch=True)))['next_action'] == 'none'
+    archive = archived.config.state_dir / 'archive.sqlite3'
+    before = archive.stat()
+    for watch in (False, True):
+        result = asyncio.run(status(create_server(archived.config, watch=watch)))
+        assert result['legacy_archive_present'] is True and result['next_action'] == 'none'
+    # serve leaves an existing archive alone: no watcher lock, no import, no write.
+    assert not (archived.config.state_dir / '.archive-watcher.lock').exists()
+    after = archive.stat()
+    assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
+
+
+def test_mcp_package_never_imports_the_archive():
+    import ast
+    from pathlib import Path
+    import wechat_bridge.mcp as mcp_package
+    for path in Path(mcp_package.__file__).parent.rglob('*.py'):
+        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+            if isinstance(node, ast.ImportFrom):
+                names = [node.module or ''] + [alias.name for alias in node.names]
+            elif isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            else:
+                continue
+            assert not any(name == 'archive' or name.startswith('archive.') or '.archive' in name
+                           for name in names), path.name
 
 
 def test_archive_status_cli_reports_restart_until_a_watcher_holds_the_lock(tmp_path, capsys, monkeypatch):

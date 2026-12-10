@@ -147,13 +147,10 @@ class ToolService:
                        'cdn_download': cdn.cdn_download_status(self.config)}
 
     def _legacy_archive(self):
-        """True when a v0.2.0 archive with a published generation exists; None when it cannot be read."""
-        if not (self.config.state_dir / 'archive.sqlite3').exists():
-            return False
-        from ..archive.store import Archive
+        """True when an archive file from an earlier version exists; None when the check fails. A stat only, never opened."""
         try:
-            return Archive(self.config).status()['active_generation'] is not None
-        except (BridgeError, OSError):
+            return (self.config.state_dir / 'archive.sqlite3').exists()
+        except OSError:
             return None
 
     @staticmethod

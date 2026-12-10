@@ -386,8 +386,8 @@ then shows a `next_action` other than `none`, follow it.
 
 From 0.3.0 the tools read WeChat's databases at each call and no longer use
 the archive. An archive from an earlier version stays in the private folder
-and is not read. Keep it for now; a later release removes the archive
-commands.
+and is neither read nor updated by `serve`. Keep it for now; a later release
+removes the archive commands.
 
 ## Try it
 
@@ -699,7 +699,7 @@ The state directory defaults to `~/Library/Application Support/WechatBridge`
 | `search-index` | Legacy: build the search index for an existing archive |
 | `search QUERY [--limit N]` | Print matching message excerpts, read live through WeChat's text index |
 | `sql QUERY (--database PATH \| --conversation-id ID) [--raw]` | Run one read-only SQL statement on the source databases and print the raw rows; see [docs/mcp.md](docs/mcp.md#sql) |
-| `serve [--no-watch] [--enable-send]` | Run the MCP server over stdio; `--no-watch` skips the legacy archive watcher; `--enable-send` adds `send_message` (off by default) |
+| `serve [--no-watch] [--enable-send]` | Run the MCP server over stdio; it starts no archive watcher, and `--no-watch` is accepted and changes nothing; `--enable-send` adds `send_message` (off by default) |
 | `send-message --conversation-id ID --recipient-name NAME --enable-send` | Send one text message from stdin through WeChat after you type `send` in the terminal |
 | `send-unblock --conversation-id ID` | Allow sends to a chat again after an `unconfirmed` send, after you type `unblock` |
 | `ui-automation on\|off\|status\|probe [--mode background\|focus\|offspace] [--offspace]` | Turn the optional WeChat-opening helper on or off (off by default); `background` and `offspace` never take focus; on WeChat 4.2, or with WeChat on another Space, use `--mode offspace`; `probe` is a read-only diagnostic, and `probe --offspace` reads the windows that the `offspace` path uses |

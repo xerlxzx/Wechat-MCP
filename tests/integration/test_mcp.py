@@ -132,9 +132,11 @@ def test_metadata_response_budget_and_unready_source_are_safe(tmp_path, monkeypa
     asyncio.run(scenario())
 
 
-def test_default_stdio_watcher_closes_cleanly_on_client_disconnect(tmp_path):
+def test_default_stdio_serve_with_an_archive_closes_cleanly_and_leaves_it_alone(tmp_path):
     from tests.integration.test_mcp_service import archive_case
-    case, _ = archive_case(tmp_path)  # the legacy watcher starts only for an existing archive
+    case, _ = archive_case(tmp_path)  # an archive from an earlier version is present
+    archive = case.config.state_dir / 'archive.sqlite3'
+    before = archive.stat()
     parameters = StdioServerParameters(command=sys.executable,
         args=['-m', 'wechat_bridge.cli', '--state-dir', str(case.config.state_dir), 'serve'])
     async def scenario():
@@ -142,6 +144,9 @@ def test_default_stdio_watcher_closes_cleanly_on_client_disconnect(tmp_path):
             async with Client(stdio_client(parameters)) as client:
                 assert (await client.call_tool('status', {})).structured_content['ready_for_local_queries']
     asyncio.run(scenario())
+    after = archive.stat()
+    assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
+    assert not (case.config.state_dir / '.archive-watcher.lock').exists()
 
 
 def test_resource_failures_keep_safe_codes_without_traceback_or_private_path(tmp_path, monkeypatch, caplog):
