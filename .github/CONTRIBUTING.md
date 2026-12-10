@@ -49,7 +49,10 @@ an issue before you write code.
 
 1. **Read-only in production.** Source databases are never written. No sending,
    UI automation, cloud endpoint, network listener, SQL, shell or
-   arbitrary-path surface.
+   arbitrary-path surface. The experimental CDN download is the one approved
+   network exception. It stays off by default, only a terminal command with a
+   typed phrase turns it on, and its guards in `attachments/cdn.py` must not
+   be weakened.
 2. **Private data stays private.** State lives outside the repository. Never
    commit, print or log keys, identity secrets, account identifiers, message
    content or private paths. Errors are `BridgeError("<snake_case_code>")`, never
