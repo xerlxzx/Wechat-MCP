@@ -14,6 +14,7 @@ from ..attachments.resolver import DigestCache, resolve_attachment
 from ..core import budget
 from ..core.config import Config, read_private_json, reject_symlinks
 from ..core.errors import BridgeError
+from ..core.next_action import for_error
 from ..core.limits import DEFAULT_RECORDS, MAX_RECORDS, MAX_CONTEXT_NEIGHBORS, MAX_QUERY_CHARACTERS
 from ..search.live import LiveRepository
 from ..search.query import CONTENT_TRUST
@@ -37,6 +38,20 @@ def blocked_status(state_dir, code: str) -> dict:
     from ..cli import doctor, error_action
     return {'error': code, 'next_action': error_action(code, state_dir), 'ready_for_local_queries': False,
             'source': 'local_mac_history', 'read_only': True, 'environment': doctor(state_dir)}
+
+
+def error_action(code: str, reason: str | None = None) -> str:
+    """next_action of one tool error and its reason; setup is never suggested on a build that setup refuses."""
+    action = for_error(code, reason=reason)
+    if action == 'ask_user_consent_for_setup':
+        from ..cli import setup_allowed
+        from ..source import release
+        try:
+            build, version = release.read_installed_release(release.INFO_PLIST)
+        except BridgeError:
+            return action
+        action = for_error(code, reason=reason, setup_allowed=setup_allowed({'wechat_build': build, 'wechat_version': version}))
+    return action
 
 
 class _Budgeted:

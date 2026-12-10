@@ -605,7 +605,7 @@ Known limits of sending:
 | `setup run` prints a `status` of `setup_sign_failed` or `setup_entitlements_mismatch` | Setup could not sign its copy of WeChat correctly. It deleted the copy and did not change the installed app. Do not retry. Report the code |
 | Error `setup_required` | The key file is missing. Run step 5, on WeChat 4.1.15 builds 270102 or 270135 only. On any other build, setup refuses with `setup_build_unvalidated` |
 | Error `key_coverage_incomplete` | A required database has no verified key. Run `verify-keys`, then step 5 if it still fails |
-| Error `text_index_unavailable` from a search | Search cannot read WeChat's text index. Read `reason`; for `key_missing`, run `verify-keys`. Reading conversations still works |
+| Error `text_index_unavailable` from a search | Search cannot read WeChat's text index. Read `reason` and follow `next_action`; for `not_present`, keep WeChat open and signed in so it builds its index. Reading conversations still works |
 | A page has `"scan_incomplete": true` | The scan stopped near the time limit of one call. Ask again with its `next_cursor`; nothing is lost |
 | Assistant says it has no `wechat_bridge` tools | Run `claude mcp list` or `codex mcp list`, and start a new session |
 | A new message is missing | WeChat may not have saved it yet. Ask again in a few seconds |

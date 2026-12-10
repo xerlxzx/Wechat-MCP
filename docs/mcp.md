@@ -119,7 +119,11 @@ Other values return `invalid_filter`.
 (`message/message_fts.db`) and then checks each one against the decoded
 message, so a stale index entry is never returned. The index needs its key in
 `keys.json`. Without it, search returns `text_index_unavailable` with a
-reason (`not_present`, `key_missing`, `unsupported_schema` or `unreadable`).
+reason, and `next_action` follows the reason. `not_present` means WeChat has
+not created the index yet (`ask_user`). `key_missing` means no saved key opens
+it (`ask_user_consent_for_setup`, or `wait_for_project_update` on a build that
+setup refuses). `unsupported_schema` gives `wait_for_project_update`, and
+`unreadable` gives `run_verify_keys`.
 Timelines, context and attachments do not need the index. A search with
 `type` `system` reads group notices from the message tables instead, newest
 first.
@@ -617,7 +621,8 @@ a failed `archive-refresh` and every CLI error carry a `next_action` field. It
 is one word from a fixed list and never holds a path or private value. The
 list and the table that maps each error code to one action are in
 `src/wechat_bridge/core/next_action.py`. A code that is not in the table gets
-`stop_and_report`.
+`stop_and_report`. For a few codes the action depends on the error's `reason`
+(`REASON_ACTIONS` in the same file), for example `text_index_unavailable`.
 
 | `next_action` | What to do |
 | --- | --- |

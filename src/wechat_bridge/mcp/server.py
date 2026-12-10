@@ -16,10 +16,9 @@ from pydantic import Field
 from ..adapters.sql import MAX_QUERY_LENGTH as MAX_SQL_CHARACTERS
 from ..core.config import load_config
 from ..core.errors import BridgeError
-from ..core.next_action import for_error
 from ..core.limits import DEFAULT_RECORDS, MAX_RECORDS, MAX_CONTEXT_NEIGHBORS, MAX_QUERY_CHARACTERS
 from ..core.serialize import compact_json
-from .service import ToolService, DEFAULT_CONTENT_BYTES, MAX_CONTENT_BYTES, blocked_status
+from .service import ToolService, DEFAULT_CONTENT_BYTES, MAX_CONTENT_BYTES, blocked_status, error_action
 
 MAX_METADATA_WIRE = 1048576
 MAX_BINARY_WIRE = 12582912
@@ -80,7 +79,7 @@ def _json(value):
 
 def _error(code, tool=None, *, reason=None):
     # Error replies carry the code, its redacted reason and its next_action only, never source text.
-    data = {'error': code, 'next_action': for_error(code)} | ({'reason': reason} if reason else {})
+    data = {'error': code, 'next_action': error_action(code, reason)} | ({'reason': reason} if reason else {})
     if tool == 'download_from_cdn':
         from ..attachments.cdn import WARNING
         data['warning'] = WARNING

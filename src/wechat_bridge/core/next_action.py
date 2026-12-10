@@ -30,7 +30,7 @@ _GROUPS = {
         "sqlcipher_unavailable", "setup_command_failed", "source_version_unavailable", "wxgf_decoder_unavailable"),
     "run_discover": ("invalid_private_state",),
     "select_account": ("account_selection_required", "account_selection_conflict"),
-    # text_index_unavailable carries a reason; verify-keys shows the status of the index database.
+    # text_index_unavailable: the action for reason unreadable; REASON_ACTIONS holds the other reasons.
     "run_verify_keys": ("key_coverage_incomplete", "key_or_format_mismatch", "text_index_unavailable"),
     # Every code whose next step is another key capture.
     "ask_user_consent_for_setup": (
@@ -125,14 +125,24 @@ _SEND_GROUPS = {
 
 ERROR_ACTIONS = {code: action for groups in (_GROUPS, _SEND_GROUPS) for action, codes in groups.items() for code in codes}
 
+# (code, reason) pairs whose action differs from the code's own action. Each reason is a REFUSAL_REASONS word.
+REASON_ACTIONS = {
+    # WeChat has not created message_fts.db yet; only WeChat itself builds it.
+    ("text_index_unavailable", "not_present"): "ask_user",
+    # No saved key opens the index. verify-keys does not count it toward readiness, so only a capture adds it.
+    ("text_index_unavailable", "key_missing"): "ask_user_consent_for_setup",
+    ("text_index_unavailable", "unsupported_schema"): "wait_for_project_update",
+}
 
-def for_error(code: str, *, setup_allowed: bool | None = None) -> str:
-    """The action for one error code; DEFAULT_ACTION for an unknown code.
 
+def for_error(code: str, *, setup_allowed: bool | None = None, reason: str | None = None) -> str:
+    """The action for one error code and its reason; DEFAULT_ACTION for an unknown code.
+
+    A (code, reason) pair in REASON_ACTIONS wins over the code's own action.
     setup_allowed=False (the installed WeChat build is not validated for setup)
     turns ask_user_consent_for_setup into wait_for_project_update.
     """
-    action = ERROR_ACTIONS.get(code, DEFAULT_ACTION)
+    action = REASON_ACTIONS.get((code, reason)) or ERROR_ACTIONS.get(code, DEFAULT_ACTION)
     if action == "ask_user_consent_for_setup" and setup_allowed is False:
         return "wait_for_project_update"
     return action
