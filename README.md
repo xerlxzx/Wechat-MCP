@@ -757,10 +757,10 @@ experimental CDN download, which is off by default.
 src/wechat_bridge/
   core/         config, errors, next actions, limits, validation, serialization, clock
   source/       discovery, key manifest, native SQLCipher bindings, read-only reader
-  adapters/     per-build interpretation: schema, messages, replies, identity
+  adapters/     per-build interpretation: schema, messages, replies, identity, Moments
   attachments/  resource mapping, file/image resolution, decoding, caches
   archive/      legacy private archive, generations, importer, reconcile, watcher
-  search/       live queries, shared validation, cursors; legacy FTS index and archive queries
+  search/       live queries, Moments pages, shared validation, cursors; legacy FTS index and archive queries
   mcp/          protocol-independent service and stdio server
   setup/        one-time key capture, recovery (incl. LLDB helper)
   send/         optional send path: checks, log, Swift Accessibility helper
