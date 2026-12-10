@@ -63,6 +63,7 @@ returns the same fields plus the saved key count.
 | You see | What it means | Safe next step |
 | --- | --- | --- |
 | `archive_refresh_in_progress` | Another refresh (the `serve` watcher or a manual run) holds `.archive-import.lock`. | Wait a minute and run `archive-status`. |
+| `archive-refresh` prints `"status": "failed"` with `unsupported_build` and a `reason`, or `archive-status` shows `last_refresh_reason` | An unlisted WeChat build was refused. The reason is one fixed word. | Look up the reason in [compatibility.md](compatibility.md#provisional-builds) and follow its action. Do not run setup. The previous generation stays in use. |
 | `archive-refresh` prints `"status": "failed"` with `source_changed` | WeChat wrote data while the import ran. No partial generation is published. | Run `archive-refresh` again. The previous generation stays in use. |
 | `source_shard_missing` | A message database seen before is gone. The bridge does not infer deletion from absence. | Stop and report. Do not delete `archive.sqlite3` or `inventory.json`. |
 | `message_table_mapping_incomplete` | The source holds a message table that no conversation maps to. Publication stays blocked. | Stop and report. The prior generation remains active. |

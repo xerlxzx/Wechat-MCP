@@ -22,6 +22,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   path; transient failures keep their own code. A table name that the recorded
   schemas do not have also refuses the build. A provisional adapter version
   ends with `+provisional`.
+- A provisional `unsupported_build` refusal carries a redacted `reason` (one
+  fixed word, such as `no_baseline`, `schema_changed` or `new_table`) in error
+  output, in the failed `archive-refresh` result and as `last_refresh_reason`
+  in `archive-status` and the `status` tool.
+- `archive-status` and the `status` tool show the `adapter_version` that built
+  the active generation. Older generations show `null`.
 
 ## [0.1.2] - 2026-10-24
 

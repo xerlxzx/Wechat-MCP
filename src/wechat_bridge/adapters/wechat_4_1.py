@@ -44,7 +44,9 @@ PROVISIONAL_SUFFIX = "+provisional"
 # setup or to a schema mismatch, and an unlisted build must never lead to setup.
 # Other codes (source_changed, for example) pass through so a transient failure
 # keeps its ordinary retry.
-PROVISIONAL_REFUSALS = frozenset({"setup_required", "key_coverage_incomplete", "unsupported_schema"})
+PROVISIONAL_REFUSALS = {"setup_required": "missing_key", "key_coverage_incomplete": "key_coverage_incomplete",
+                        "unsupported_schema": "schema_changed"}
+RECORDED_STATE_REASONS = {"private_permissions": "state_permissions", "unsafe_state_path": "state_permissions"}
 INTERPRETED_TABLES = {"contact/contact.db": frozenset(("contact", "chat_room", "chatroom_member")),
                       "session/session.db": frozenset(("SessionTable",)),
                       "message/message_resource.db": frozenset(("ChatName2Id", "MessageResourceInfo", "MessageResourceDetail")),
@@ -126,7 +128,7 @@ def select_adapter(build: str, schemas: tuple[SchemaDescriptor, ...], *, provisi
             if MSG_TABLE.fullmatch(table.name) and "packed_info_data" in dict(table.columns) and dict(table.columns)["packed_info_data"] != "BLOB":
                 adapter.parse_status = "partial"
     if provisional and adapter.parse_status != "ok":
-        raise BridgeError("unsupported_build")
+        raise BridgeError("unsupported_build", reason="schema_changed")
     return adapter
 
 
@@ -149,17 +151,20 @@ def _schema_signature(schemas) -> set:
 
 def _recorded_signature(config: Config) -> set:
     """Schema signature from the last successful open; raises unsupported_build if absent, unreadable or malformed."""
+    path = config.state_dir / "adapter-schemas.json"
+    if not path.is_symlink() and not path.exists():
+        raise BridgeError("unsupported_build", reason="no_baseline")
     try:
-        recorded = read_private_json(config.state_dir / "adapter-schemas.json")
+        recorded = read_private_json(path)
         if recorded.get("version") != 1 or not isinstance(recorded.get("schemas"), list):
-            raise BridgeError("unsupported_build")
+            raise BridgeError("invalid_private_state")
         shapes = _schema_signature(recorded["schemas"])
-    except BridgeError:
-        raise BridgeError("unsupported_build") from None
+    except BridgeError as error:
+        raise BridgeError("unsupported_build", reason=RECORDED_STATE_REASONS.get(error.code, "invalid_baseline")) from None
     except (KeyError, TypeError, ValueError, AttributeError):
-        raise BridgeError("unsupported_build") from None
+        raise BridgeError("unsupported_build", reason="invalid_baseline") from None
     if not shapes:
-        raise BridgeError("unsupported_build")
+        raise BridgeError("unsupported_build", reason="invalid_baseline")
     return shapes
 
 
@@ -168,7 +173,8 @@ def open_adapter(config: Config, *, build: str | None = None):
 
     An installed build missing from SUPPORTED_RELEASES is tried provisionally (see
     PROVISIONAL_VERSION); setup and schema failures on that path raise
-    unsupported_build (PROVISIONAL_REFUSALS), so an unlisted build never leads to setup. An explicit build argument is allowlist-only.
+    unsupported_build with a redacted reason (PROVISIONAL_REFUSALS), so an unlisted
+    build never leads to setup. An explicit build argument is allowlist-only.
     Raises setup_required, key_coverage_incomplete, unsupported_build or source_version_unavailable.
     """
     if build is not None:
@@ -186,13 +192,13 @@ def open_adapter(config: Config, *, build: str | None = None):
             raise BridgeError("unsupported_build")
         return _open_adapter(config, build)
     if not PROVISIONAL_VERSION.fullmatch(version) or not PROVISIONAL_BUILD.fullmatch(build):
-        raise BridgeError("unsupported_build")
+        raise BridgeError("unsupported_build", reason="invalid_version")
     recorded = _recorded_signature(config)
     try:
         return _open_adapter(config, build, provisional_version=version, recorded=recorded)
     except BridgeError as error:
         if error.code in PROVISIONAL_REFUSALS:
-            raise BridgeError("unsupported_build") from None
+            raise BridgeError("unsupported_build", reason=PROVISIONAL_REFUSALS[error.code]) from None
         raise
 
 
@@ -213,8 +219,11 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
             with open_source(db, key.raw_key, config=config, profile=key.profile) as reader:
                 schemas.append(inspect_schema(reader))
     adapter = select_adapter(build, tuple(schemas), provisional_version=provisional_version)
-    if provisional_version is not None and not _schema_signature([s.private_dict() for s in schemas]) <= recorded:
-        raise BridgeError("unsupported_build")
+    if provisional_version is not None:
+        unknown = _schema_signature([s.private_dict() for s in schemas]) - recorded
+        if unknown:
+            new_table = any(json.loads(entry)[0] == "table" for entry in unknown)
+            raise BridgeError("unsupported_build", reason="new_table" if new_table else "schema_changed")
     adapter.config, adapter.inventory, adapter.coverage = config, inventory, coverage
     adapter._keys = entries
     adapter._dbs = {d.relative_path: d for d in inventory.databases if d.required}

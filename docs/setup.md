@@ -272,7 +272,11 @@ An unrecovered plan blocks new plans (`setup_recovery_required`). The
    `"status": "failed"`, read its `error` code: `source_changed` means WeChat
    wrote data during the import (run it again), and
    `archive_refresh_in_progress` means another refresh is running (wait and
-   retry). `archive-status` exits 0 when `ready_for_local_queries` is `true`.
+   retry). If it prints `unsupported_build` with a `reason`, see
+   [Provisional builds](compatibility.md#provisional-builds).
+   `archive-status` exits 0 when `ready_for_local_queries` is `true`. It also
+   shows `adapter_version` (ending in `+provisional` for a provisional build)
+   and `last_refresh_reason` (`null` unless an unlisted build was refused).
 
 2. Register the MCP server with your client. Use the exact commands in
    [mcp.md](mcp.md#launching).
