@@ -108,6 +108,9 @@ def test_sent_direct_and_group_chat_in_order_on_the_checked_process(tmp_path):
     'a\ue000b', 'a\U000f0000b',                                             # private use (Co)
     'a\ufdd0b', 'a\uffffb', 'a\U000e0080b',                                 # noncharacters and unassigned (Cn)
     'a\ud800b', 'a\udfffb',                                                 # lone surrogates
+    'a\u200bb', 'a\u200cb', 'a\u2060b', 'a\u2061b', 'a\u2062b', 'a\u2063b', 'a\u2064b',   # zero-width
+    'a\ufeffb', 'a\u180eb', 'a\u00adb',                                     # BOM, Mongolian separator, soft hyphen
+    'a\u200db', '\u200d\U0001f600', '\U0001f600\u200d', '\u4f60\u200d\u597d',     # ZWJ outside an emoji pair
 ])
 def test_invalid_text_is_refused_before_any_ui_step(tmp_path, text):
     sender, driver, *_ = build(tmp_path)

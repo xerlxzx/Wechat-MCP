@@ -39,7 +39,8 @@ def name_key(value: str) -> str:
                    if not (c.isspace() or unicodedata.category(c) in _DROPPED_CATEGORIES or _ignorable(c)))
 
 
-def _emoji_joiner(value: str, index: int) -> bool:
+def emoji_joiner(value: str, index: int) -> bool:
+    """True when value[index] sits between two emoji (see the module docstring); the send text check uses it too."""
     if index == 0 or index + 1 >= len(value):
         return False
     before, after = value[index - 1], value[index + 1]
@@ -50,7 +51,7 @@ def _emoji_joiner(value: str, index: int) -> bool:
 def unsafe_name(value: str) -> bool:
     """True when the name holds a code point that can hide or reorder text; see the module docstring."""
     for index, c in enumerate(value):
-        if c == _ZWJ and _emoji_joiner(value, index):
+        if c == _ZWJ and emoji_joiner(value, index):
             continue
         category = unicodedata.category(c)
         if category in _UNSAFE_CATEGORIES or (_ignorable(c) and category != "Mn"):

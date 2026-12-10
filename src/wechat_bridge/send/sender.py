@@ -9,7 +9,7 @@ import unicodedata
 from ..core.errors import BridgeError
 from .driver import UiDriver, UiError, WindowState
 from .log import SendLog
-from .names import unsafe_name
+from .names import emoji_joiner, unsafe_name
 
 MAX_TEXT_CHARACTERS = 2000
 CONFIRM_SECONDS = 3.0
@@ -44,9 +44,11 @@ def ui_refusal(code: str) -> str:
     return UI_REFUSALS.get(code, "refused_ui_unavailable")
 
 
-# Code points that can hide or reorder text in a message: bidi controls, tag characters (hidden ASCII) and the
-# variation selectors supplement (hidden bytes). U+200D, U+FE0E and U+FE0F stay allowed for emoji.
-_HIDDEN = frozenset({0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)})
+# Code points that can hide or reorder text in a message: bidi controls, zero-width and invisible characters (a
+# hidden-bit channel), tag characters (hidden ASCII) and the variation selectors supplement (hidden bytes).
+# U+FE0E and U+FE0F stay allowed, and U+200D only between two emoji (names.emoji_joiner).
+_HIDDEN = frozenset({0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A),
+                     0x00AD, 0x180E, 0x200B, 0x200C, *range(0x2060, 0x2065), 0xFEFF})
 _HIDDEN_RANGES = ((0xE0000, 0xE007F), (0xE0100, 0xE01EF))
 # Controls (except newline), surrogates, private use and unassigned code points (Python's Unicode data).
 _TEXT_CATEGORIES = frozenset({"Cc", "Cs", "Co", "Cn"})
@@ -63,7 +65,7 @@ def check_text(text) -> str:
     hides or reorders text (see _HIDDEN and _TEXT_CATEGORIES); raises invalid_text."""
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT_CHARACTERS:
         raise BridgeError("invalid_text")
-    if any(_hidden(c) for c in text):
+    if any(_hidden(c) or (c == "\u200d" and not emoji_joiner(text, i)) for i, c in enumerate(text)):
         raise BridgeError("invalid_text")
     return text
 

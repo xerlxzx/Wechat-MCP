@@ -178,6 +178,10 @@ against such a process.
   another app at that moment can land in WeChat.
 - A program that controls a pseudo-terminal can type the recipient name and
   the `send` or `unblock` answer for the terminal commands.
+- Message text refuses zero-width and invisible characters, including the
+  zero-width non-joiner, so some Persian or Indic spellings cannot be sent.
+- Emoji newer than the Unicode version of the bundled Python are refused as
+  unassigned.
 - The check that WeChat holds the configured account has not been tested
   against a running WeChat.
 - **Older setups may leave key copies and a disabled app copy.**
