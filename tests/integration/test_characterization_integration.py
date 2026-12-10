@@ -46,6 +46,9 @@ def test_tool_input_schema_bounds_are_pinned(tmp_path):
     search = schemas['search_messages']['properties']
     assert search['query']['maxLength'] == 256
     assert search['limit']['maximum'] == 200
+    sql = schemas['sql']['properties']
+    assert set(sql) == {'query', 'database', 'conversation_id', 'raw'} and sql['query']['maxLength'] == 65536
+    assert schemas['sql']['required'] == ['query'] and sql['raw']['default'] is False
 
 
 def test_import_lock_rejects_group_readable_lock_file(tmp_path):

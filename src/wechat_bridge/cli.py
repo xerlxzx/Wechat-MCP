@@ -108,6 +108,11 @@ def build_parser() -> argparse.ArgumentParser:
     search = subs.add_parser("search", help="print matching message excerpts")
     search.add_argument("query")
     search.add_argument("--limit", type=int, default=DEFAULT_RECORDS)
+    sql = subs.add_parser("sql", help="run one read-only SQL statement on a source database; prints raw rows")
+    sql.add_argument("query")
+    sql.add_argument("--database", help="relative database path, for example message/message_0.db")
+    sql.add_argument("--conversation-id", help="run once per message shard of this chat; {msg} names its table")
+    sql.add_argument("--raw", action="store_true", help="keep binary values (as hex) and WCDB_CT_ columns")
     serve = subs.add_parser("serve", help="run the MCP server over stdio")
     serve.add_argument("--no-watch", action="store_true")
     watch = subs.add_parser("archive-watch", help="watch the databases and refresh the archive on changes")
@@ -161,6 +166,10 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "search":
             from .search.repository import QueryRepository
             result = QueryRepository(load_config(args.state_dir)).search_messages(args.query, limit=args.limit)
+        elif args.command == "sql":
+            from .adapters.sql import sql_call
+            result = sql_call(load_config(args.state_dir), args.query, database=args.database,
+                              conversation_id=args.conversation_id, raw=args.raw)
         elif args.command == "archive-refresh":
             from .archive.importer import refresh_archive
             result = refresh_archive(load_config(args.state_dir))

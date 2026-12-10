@@ -53,7 +53,13 @@ _GROUPS = {
         "invalid_generation", "invalid_offset", "content_too_large", "result_limit", "invalid_watch_interval",
         "invalid_proof_selection", "synthetic_selection_not_allowed", "unsupported_attachment_kind",
         "conversation_not_found", "contact_not_found", "message_not_found", "attachment_not_found",
-        "group_not_found"),
+        "group_not_found",
+        # The sql tool: each refusal names what to change in the statement or target.
+        "sql_target_required", "sql_unknown_database", "sql_target_not_allowed", "sql_placeholder_missing",
+        "sql_invalid_query", "sql_single_statement_required", "sql_write_denied", "sql_temp_object_denied",
+        "sql_attach_denied", "sql_pragma_denied", "sql_function_denied", "sql_transaction_denied",
+        "sql_statement_failed", "sql_duplicate_column", "sql_text_encoding_invalid", "sql_too_many_rows",
+        "sql_result_too_large", "sql_timeout"),
     "ask_user": (
         "source_not_found", "source_unreadable", "ui_automation_disabled", "ui_automation_permission_missing",
         "wechat_window_unavailable", "ui_automation_unverified", "conversation_name_unavailable"),
@@ -77,6 +83,8 @@ _GROUPS = {
         "invalid_batch", "invalid_payload", "invalid_wire_input", "invalid_text_content", "invalid_text_encoding",
         "adapter_not_bound", "reader_closed", "transaction_closed", "nested_transaction",
         "multiple_or_empty_statements", "schema_limit", "integer_overflow", "group_identity_conflicting",
+        # Raised inside the sql reader; adapters/sql.py turns each one into a sql_* code.
+        "statement_not_read_only", "duplicate_column",
         "conversation_has_no_local_message_table", "conversation_mapping_missing", "membership_unsupported",
         # Message and attachment content the bridge cannot interpret.
         "appmsg_type_mismatch", "unsupported_app_message", "unsupported_message_type", "unsupported_image_message",
