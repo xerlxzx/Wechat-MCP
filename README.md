@@ -9,7 +9,7 @@ It reads your history and does nothing else. It cannot send messages, cannot
 post anything to your account, and does not talk to any cloud service. Your
 messages stay on your Mac. One optional helper, off unless you turn it on,
 can open a chat in WeChat for you. It puts only the chat name into WeChat's
-search field.
+search field, or presses that chat in WeChat's recent-chat list.
 
 > **Status: experimental.** It needs macOS 27 on an Apple silicon Mac. Setup
 > runs only on WeChat 4.1.15 builds 270102 and 270135. Other builds have
@@ -637,7 +637,7 @@ The state directory defaults to `~/Library/Application Support/WechatBridge`
 | `search QUERY [--limit N]` | Print matching message excerpts |
 | `sql QUERY (--database PATH \| --conversation-id ID) [--raw]` | Run one read-only SQL statement on the source databases and print the raw rows; see [docs/mcp.md](docs/mcp.md#sql) |
 | `serve [--no-watch]` | Run the MCP server over stdio |
-| `ui-automation on\|off\|status\|probe [--mode background\|focus]` | Turn the optional WeChat-opening helper on or off (off by default); `background` never takes focus; on WeChat 4.2 `background` does not work, so try `ui-automation on --mode focus` (untested on 4.2); `probe` is a read-only diagnostic |
+| `ui-automation on\|off\|status\|probe [--mode background\|focus\|offspace] [--offspace]` | Turn the optional WeChat-opening helper on or off (off by default); `background` and `offspace` never take focus; on WeChat 4.2, or with WeChat on another Space, use `--mode offspace`; `probe` is a read-only diagnostic, and `probe --offspace` reads the windows that the `offspace` path uses |
 | `reveal MESSAGE_ID` | Open the conversation of a message in WeChat; needs the helper on and Accessibility permission |
 | `enable-cdn-download` | DANGER: turn on the experimental CDN download. Never tested on a real account. Works only in a terminal, after it shows the risks and you type the exact phrase |
 | `disable-cdn-download` | Turn the CDN download off. Needs no confirmation |

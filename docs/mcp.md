@@ -178,13 +178,12 @@ WeChat downloads it when the user opens it. The next refresh then finds it.
 
 An optional, experimental helper can take the user to the conversation:
 `wechat-bridge reveal <message_id>`. It is off by default. Turn it on with
-`wechat-bridge ui-automation on [--mode background|focus]` and off with
-`off`; `status` shows the state and mode. On WeChat 4.2 the default
-`background` path does not work, so the only option there is
-`wechat-bridge ui-automation on --mode focus`, which is untested on 4.2 (see
-below). The helper needs macOS Accessibility permission for the app that runs
-the command (System Settings > Privacy & Security > Accessibility). It has two
-paths:
+`wechat-bridge ui-automation on [--mode background|focus|offspace]` and off
+with `off`; `status` shows the state and mode. On WeChat 4.2 use
+`wechat-bridge ui-automation on --mode offspace`; the default `background`
+path does not work there. The helper needs macOS Accessibility permission for
+the app that runs the command (System Settings > Privacy & Security >
+Accessibility). It has three paths:
 
 - `background` (the default) sends no keystrokes and never brings WeChat to
   the front, so it does not interrupt work in another app. It finds WeChat's
@@ -202,23 +201,92 @@ paths:
 - `focus` brings WeChat to the front, presses Cmd+F, checks that the focused
   control is WeChat's search field, puts the name there and presses Return.
   It checks that WeChat is still frontmost before each key.
+- `offspace` sends no keystrokes, sets no value and never brings WeChat to the
+  front. It works when WeChat is on another Space, when your terminal is full
+  screen, and with WeChat 4.2. It is described in the next section.
 
 The `background` path does not work with WeChat 4.2, because 4.2 does not
 expose its search field to Accessibility. It stops with
 `ui_automation_unverified` and reason `search_field_not_found`. The `focus`
-path is untested on 4.2. A background path that works with 4.2 is planned.
+path is untested on 4.2.
 
-Neither path types message text or touches the message box. On success the
-helper reports `search_submitted`, the `path` that ran and the `action`
-(`confirm`, `press` or `return`). WeChat does not expose which conversation
-opened, so the user checks the name. If any check fails it stops with a fixed
-code and reason (see [troubleshooting.md](troubleshooting.md#mcp-tool-errors)).
-The helper is CLI only; no MCP tool drives the user interface.
+No path types message text or touches the message box. On success the
+`background` and `focus` paths report `search_submitted`, the `path` that ran
+and the `action` (`confirm`, `press` or `return`). WeChat does not expose
+which conversation opened, so the user checks the name. If any check fails the
+helper stops with a fixed code and reason (see
+[troubleshooting.md](troubleshooting.md#mcp-tool-errors)). The helper is CLI
+only; no MCP tool drives the user interface.
+
+### The offspace path
+
+The `offspace` path opens the chat from WeChat's recent-chat list, the list of
+chats at the side of the main window. The steps:
+
+1. It checks that macOS still has the private Accessibility function that the
+   path uses, and that the app running the command has Accessibility
+   permission.
+2. It finds the one running WeChat process by its bundle ID. It never targets
+   a WeChat helper process.
+3. It finds WeChat's standard windows by a bounded scan of Accessibility
+   element IDs. This works for a window on another Space, where the public
+   Accessibility API shows no window.
+4. It finds the one window that holds the recent-chat list: exactly one list
+   with pressable rows that is a column at the side of the window. The
+   message list of a chat window is as wide as its window, so it never
+   qualifies.
+5. It reads the name label of each row and looks for the one row whose label
+   is the conversation name. When a row is one text with the preview and the
+   time, the text must start with the name and a line break or tab. A space
+   does not count, so `Alice` never matches `Alice Smith`. Case counts. The
+   helper stops with reason `row_ambiguous` when two rows match, or when
+   another row starts with the name and goes on. It does not guess.
+6. It presses that row once with `AXPress`. It never presses again.
+7. It waits up to 3 seconds for one more chat window whose header is the
+   conversation name. A group chat header can show the member count after the
+   name, as in `Name (12)`. If the chat already had its own window, that
+   window counts. If WeChat does not answer the press in time, the helper
+   still waits for the window, and stops with `press_not_confirmed` when none
+   shows the name.
+
+On success it reports `status` `conversation_opened`, `confirmed` true,
+`path` `offspace`, `action` `press`, `new_window` (false when the chat already
+had a window) and `focus_changed`. `focus_changed` is true when the front app
+was different after the press. The helper reports that change and does nothing
+more.
+
+WeChat opens the chat in its own chat window on the Space where WeChat is. The
+app you work in stays in front, and your Space does not change. Each reveal can
+leave one more chat window open in WeChat. The bridge never closes, moves or
+raises a WeChat window, also not the one that a reveal opened. Close the chat
+windows in WeChat when you are done.
+
+Limits:
+
+- Only chats in the recent-chat list can open, about the top 15 to 30. The
+  helper does not scroll the list. For an older chat it stops with
+  `ui_automation_unverified` and reason `chat_not_in_recent_list`. Open that
+  chat by hand.
+- Keep the Chats tab selected in the WeChat main window. The helper reads the
+  list in the main window as it is. On another tab it can press a row of that
+  tab's list, and then stops with `open_not_confirmed`.
+- Row texts and window headers are compared in memory only. They never appear
+  in a result, an error or a log.
+- The path uses `_AXUIElementCreateWithRemoteToken`, a private macOS function.
+  Apple can remove or change it in any macOS update. The helper then stops
+  with `ui_automation_unavailable` and reason `private_api_missing`, and the
+  other paths still work.
 
 Diagnostic: `wechat-bridge ui-automation probe` (helper on) is read-only. It
 counts the Accessibility roles and action names in WeChat window 1 and reports
 whether a window is on the current Space. It performs no action, sets no value,
 sends no key, and prints no labels, values or text.
+`wechat-bridge ui-automation probe --offspace` does the same for every
+standard WeChat window that the `offspace` path finds, on any Space. For each
+window it also counts the lists, the pressable rows, the rows with a line break
+and whether the window holds the recent-chat list. It also counts which
+space, line break and control characters the row texts hold, as code points
+such as `U+000A`. It prints no text.
 
 ## SQL
 

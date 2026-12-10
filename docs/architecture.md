@@ -38,6 +38,8 @@ invariant; read it before editing the module.
 | `proof.py` | Source-acceptance gate: private selection of samples with explicit expected values; redacted public report. | none |
 | `cli.py` | `wechat-bridge` entry point; lazy-imports each subsystem per command. | none |
 | `ui_automation.py` | Optional macOS Accessibility helper behind `reveal`; off by default, state in `ui-automation.json`. | none |
+| `offspace.py` | The `offspace` path of the helper: find WeChat's windows on any Space, press the one recent-chat row with the name, confirm the chat window. See [mcp.md](mcp.md#the-offspace-path). | none |
+| `macos_ax.py` | ctypes binding to the macOS Accessibility API for `offspace.py`: reads and `AXPress` only, through the private `_AXUIElementCreateWithRemoteToken`. | none |
 
 Shared foundation modules live in the `core/` package and import nothing above
 it. The top-level modules `cli.py` and `proof.py` sit above the layers they
@@ -92,7 +94,7 @@ Private state lives outside the repository, by default in
 | `master_secrets.json` | `{"version": 1, "secrets": {<account_id>: <hex>}}`, the passphrase that derives each database key. Only the CLI (`verify-keys`, `setup run`) reads it, never `serve`. Delete it to stop key derivation; `keys.json` stays valid. Never print, copy or commit. |
 | `identity.json` | Identity secret. Deleting it changes every stable ID. |
 | `image-material.json` | Optional explicit image-key candidates; when absent, material is derived from known app-data locations |
-| `ui-automation.json` | Optional `{"version": 1, "enabled": true\|false, "mode": "background"\|"focus"}` switch for the `reveal` helper; absent or unreadable means off, and a missing mode means `background` |
+| `ui-automation.json` | Optional `{"version": 1, "enabled": true\|false, "mode": "background"\|"focus"\|"offspace"}` switch for the `reveal` helper; absent or unreadable means off, and a missing mode means `background` |
 | `cdn-download.json` | Optional `{"version": 1, "enabled": true\|false}` switch for the experimental CDN download; only `enable-cdn-download` in a terminal writes `true`; absent or unreadable means off |
 | `cdn-downloads/` | Files that the CDN download wrote, each a new 0600 file named `<attachment_id>.<extension>` |
 | `adapter-schemas.json` | Schema observation written each time an adapter opens |

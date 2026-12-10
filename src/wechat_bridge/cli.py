@@ -158,7 +158,8 @@ def build_parser() -> argparse.ArgumentParser:
     cdn.add_argument("--output", type=Path, help="existing folder for the new file (default: the state folder)")
     automation = subs.add_parser("ui-automation", help="turn the optional WeChat-opening helper on or off, or probe it")
     automation.add_argument("state", choices=("on", "off", "status", "probe"))
-    automation.add_argument("--mode", choices=("background", "focus"), default="background")
+    automation.add_argument("--mode", choices=("background", "focus", "offspace"), default="background")
+    automation.add_argument("--offspace", action="store_true", help="probe: read the off-Space window shapes")
     setup = subs.add_parser("setup", help="one-time key capture and its recovery")
     setup_subs = setup.add_subparsers(dest="setup_command", required=True, metavar="step")
     setup_prepare = setup_subs.add_parser("prepare", help="write a one-hour setup plan; touches no app")
@@ -279,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
             from .ui_automation import probe, set_ui_automation, ui_automation_status
             cfg = load_config(args.state_dir)
             if args.state == "probe":
-                result = {"probe": probe(cfg)}
+                result = {"probe": probe(cfg, offspace=args.offspace)}
             elif args.state == "status":
                 result = {"ui_automation": ui_automation_status(cfg)}
             else:

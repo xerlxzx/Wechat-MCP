@@ -72,3 +72,13 @@ def no_host_access(host_access_guard):
     yield
     hits, host_access_guard.violations[:] = list(host_access_guard.violations), []
     assert not hits, f"host access during the test: {hits}"
+
+
+@pytest.fixture(autouse=True)
+def no_real_accessibility(monkeypatch):
+    """The offspace path never reaches the real Accessibility layer in tests: each test passes a fake."""
+    from wechat_bridge import offspace
+
+    def refuse():
+        raise AssertionError("a test reached the real Accessibility layer")
+    monkeypatch.setattr(offspace, "system_layer", refuse)

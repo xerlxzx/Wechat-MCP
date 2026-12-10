@@ -98,7 +98,7 @@ class ToolService:
         return result | {'how_to_get': 'Open each item in WeChat on this Mac (conversation, then the message at its time) so WeChat downloads it; the next archive refresh then finds it.',
                          'open_in_wechat': ui_automation_status(self.config) | {
                                             'command': 'wechat-bridge reveal MESSAGE_ID',
-                                            'toggle': 'wechat-bridge ui-automation on|off [--mode background|focus]'}}
+                                            'toggle': 'wechat-bridge ui-automation on|off [--mode background|focus|offspace]'}}
 
     def cdn_download(self, attachment_id: str, *, output_dir=None) -> dict:
         """EXPERIMENTAL, untested: download one missing original from the CDN as a new private file.

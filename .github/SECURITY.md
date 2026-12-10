@@ -55,6 +55,9 @@ In scope:
 - State-directory permission, atomicity or symlink-handling flaws
 - Setup-lifecycle flaws that could terminate the wrong process, leave the
   installed app modified or unsigned, or leave a debugger attached
+- Anything that lets the optional `reveal` helper type message text, set a
+  value in WeChat, press more than the one control it checked, or close, move
+  or raise a WeChat window
 - Supply-chain issues in pinned dependencies or the SQLCipher build script
 
 Out of scope:
