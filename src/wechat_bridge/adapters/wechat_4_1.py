@@ -28,7 +28,7 @@ from .models import Contact, Conversation, Membership, SourceRef
 from .schema import SchemaDescriptor, MSG_TABLE, cached_schema, inspect_schema
 from .wire import parse_fields
 
-ADAPTER_VERSION = "wechat-4.1.15-4.2.0-270102-270135-270348-v4"
+ADAPTER_VERSION = "wechat-4.1.15-4.2.0-270102-270135-270348-v5"
 # SUPPORTED_RELEASES (source/release.py) binds each accepted build to its exact version string.
 SUPPORTED_BUILDS = frozenset(SUPPORTED_RELEASES)
 # A build missing from SUPPORTED_RELEASES is accepted provisionally only when its
@@ -941,15 +941,19 @@ class Wechat41Adapter:
     @staticmethod
     def _notice_prefix_usernames(tx, rows):
         """Name2Id usernames of this shard that open a system notice as a "name:\\n" prefix."""
-        from .messages import decode_payload, payload_text
+        from .messages import LEADING, MAX_NOTICE_TEXT, decode_payload, payload_text
         prefixes = set()
         for row in rows:
             if row["local_type"] == 10000:
                 try:
-                    head, sep, _ = payload_text(decode_payload(row["message_content"], row["WCDB_CT_message_content"])).partition(":\n")
+                    body = payload_text(decode_payload(row["message_content"], row["WCDB_CT_message_content"]))
                 except BridgeError:
                     continue
-                if sep and head:
+                # The decoder strips "name:\n" lines one after another, so look up the first few heads.
+                for _ in range(3):
+                    head, sep, body = body.lstrip(LEADING).partition(":\n")
+                    if not sep or not head or len(head) > MAX_NOTICE_TEXT:
+                        break
                     prefixes.add(head)
         if not prefixes:
             return frozenset()

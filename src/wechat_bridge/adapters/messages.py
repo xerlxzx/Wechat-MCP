@@ -1,7 +1,11 @@
-"""Bounded decoding; malformed/unsupported records retain their source identity."""
+"""Bounded decoding; malformed/unsupported records retain their source identity.
+
+Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
+"""
 import compression.zstd as zstd
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+import re
 import xml.etree.ElementTree as ET
 
 from ..core.errors import BridgeError
@@ -82,14 +86,180 @@ def parse_xml(data: bytes):
         raise BridgeError("malformed_xml") from None
 
 
+# Longest notice text read: a plain notice body, recall content, template, link text, pat title and the filled
+# result. Longer values raise payload_too_large before any pattern runs on them.
+MAX_NOTICE_TEXT = 4096
+# Longest member nickname read from a template.
+MAX_NICKNAME = 256
+# Longest attribute section of an in-notice action link.
+MAX_LINK_ATTRIBUTES = 1024
+# A template placeholder is $name$; a link name is a word.
+PLACEHOLDER = re.compile(r"\$(\w+)\$")
+# Leading characters ignored when deciding whether a notice body is XML.
+LEADING = "﻿ \t\r\n"
+# Markers of a WeChat XML envelope; readable notice text never contains them, nor leftover link markup.
+ENVELOPE = re.compile(r"<(?:sysmsg|msg|appmsg|\?xml)\b|<!\[CDATA\[", re.I)
+LINK_OPEN = "<_wc_custom_link_"
+LINK_CLOSE = "</_wc_custom_link_>"
+LEFTOVER_LINK = re.compile(r"</?_wc_custom_link_\b")
+
+
+def _bounded(value: str | None, limit: int = MAX_NOTICE_TEXT) -> str:
+    """The value, or "" for None; raises payload_too_large past limit characters."""
+    value = value or ""
+    if len(value) > limit:
+        raise BridgeError("payload_too_large")
+    return value
+
+
+def _looks_like_element(value: str) -> bool:
+    """True when the value starts with "<" and ends with ">", so it may be markup; a linear check that fails closed."""
+    return value.startswith("<") and value.endswith(">")
+
+
+def _link_labels(text: str) -> str:
+    """Replace each <_wc_custom_link_ ...>label</_wc_custom_link_> with its label in one left-to-right scan.
+
+    WeChat marks an action inside a notice ("Re-edit", "Undo") this way. Attribute values are quote-aware, so a
+    quoted ">" ends nothing. A link with no end, an attribute section past MAX_LINK_ATTRIBUTES or an open quote
+    is left in place, and the caller refuses it as leftover link markup. Every step moves forward: linear time.
+    """
+    out, position = [], 0
+    while (start := text.find(LINK_OPEN, position)) >= 0:
+        cursor = start + len(LINK_OPEN)
+        if cursor < len(text) and (text[cursor].isalnum() or text[cursor] == "_"):
+            out.append(text[position:cursor]); position = cursor  # a longer tag name, not a link
+            continue
+        limit, quote, end = min(len(text), cursor + MAX_LINK_ATTRIBUTES), None, -1
+        while cursor < limit:
+            char = text[cursor]
+            if quote:
+                if char == quote:
+                    quote = None
+            elif char in "\"'":
+                quote = char
+            elif char == ">":
+                end = cursor
+                break
+            cursor += 1
+        close = text.find(LINK_CLOSE, end + 1) if end >= 0 else -1
+        if close < 0:
+            out.append(text[position:])
+            return "".join(out)
+        out.append(text[position:start]); out.append(text[end + 1:close])
+        position = close + len(LINK_CLOSE)
+    out.append(text[position:])
+    return "".join(out)
+
+
+def readable(text: str | None) -> str:
+    """Notice text with in-notice action links reduced to their labels.
+
+    Raises payload_too_large past MAX_NOTICE_TEXT characters, and unsupported_system_variant for an empty value,
+    one that may be wholly an element, or one that still holds an XML envelope or link markup, so raw XML never
+    becomes text.
+    """
+    value = _link_labels(_bounded(text)).strip()
+    if not value or _looks_like_element(value) or ENVELOPE.search(value) or LEFTOVER_LINK.search(value):
+        raise BridgeError("unsupported_system_variant")
+    return value
+
+
+def _fill_template(content) -> str:
+    """Fill a sysmsgtemplate's template from its link_list in one pass over the template.
+
+    Every placeholder needs exactly one link of a known kind whose names are all present; anything else raises
+    unsupported_system_template, so a name is never guessed. Output is bounded by MAX_NOTICE_TEXT characters.
+    """
+    template = _bounded(content.findtext("template"))
+    links = {}
+    for link in content.findall("link_list/link"):
+        name = link.get("name")
+        links[name] = None if name in links else link
+    values = {}
+    for name in set(PLACEHOLDER.findall(template)):
+        link = links.get(name)
+        if link is None:
+            raise BridgeError("unsupported_system_template")
+        kind = link.get("type")
+        if kind == "link_profile":
+            names = [_bounded(member.findtext("nickname"), MAX_NICKNAME).strip() for member in link.findall("memberlist/member")]
+            if not names or not all(names) or any(_looks_like_element(n) for n in names):
+                raise BridgeError("unsupported_system_template")
+            separator = _bounded(link.findtext("separator")) or "、"
+            if sum(map(len, names)) + len(separator) * (len(names) - 1) > MAX_NOTICE_TEXT:
+                raise BridgeError("payload_too_large")
+            values[name] = separator.join(names)
+        elif kind == "link_plain":
+            values[name] = readable(link.findtext("plain"))
+        else:
+            raise BridgeError("unsupported_system_template")
+    pieces = PLACEHOLDER.split(template)
+    # split alternates literal text and placeholder names: even indexes are literal, odd are names.
+    size = sum(len(piece) if index % 2 == 0 else len(values[piece]) for index, piece in enumerate(pieces))
+    if size > MAX_NOTICE_TEXT:
+        raise BridgeError("payload_too_large")
+    return readable("".join(piece if index % 2 == 0 else values[piece] for index, piece in enumerate(pieces)))
+
+
+def system_text(data: bytes) -> str:
+    """Readable text of an XML system notice (local_type 10000 body starting with "<").
+
+    Supports recall notices (revokemsg) and filled templates (sysmsgtemplate). Raises unsupported_system_message for
+    a root other than sysmsg, unsupported_system_type for any other sysmsg type, and the parse_xml codes.
+    """
+    root = parse_xml(data)
+    if root.tag != "sysmsg":
+        raise BridgeError("unsupported_system_message")
+    kind = root.get("type")
+    if kind == "revokemsg":
+        return readable(root.findtext("revokemsg/content"))
+    if kind == "sysmsgtemplate":
+        content = root.find("sysmsgtemplate/content_template")
+        if content is None:
+            raise BridgeError("unsupported_system_template")
+        return _fill_template(content)
+    raise BridgeError("unsupported_system_type")
+
+
+def _is_username(head: str, username: str | None, shard_usernames) -> bool:
+    """True when a "head:\\n" line names a source username: the conversation's own, a shard's, or one by shape."""
+    if head == username or head in shard_usernames:
+        return True
+    return (bool(head) and not any(c.isspace() for c in head)
+            and (head.startswith("wxid_") or head.endswith(("@chatroom", "@openim"))))
+
+
+def notice_text(text: str, kind: str, username: str | None, shard_usernames=()) -> str:
+    """Readable text of a local_type 10000 notice body.
+
+    In a group, leading "name:\\n" lines that name a source username are removed. An XML body is read by
+    system_text; XML behind any other prefix raises unsupported_system_prefix; plain text goes through readable.
+    """
+    body = text.lstrip(LEADING)
+    while kind == "group":
+        head, sep, rest = body.partition(":\n")
+        if not sep or not _is_username(head, username, shard_usernames):
+            break
+        body = rest.lstrip(LEADING)
+    if body.startswith("<"):
+        return system_text(body.encode())
+    if ENVELOPE.search(body):
+        raise BridgeError("unsupported_system_prefix")
+    return readable(body)
+
+
 def decode_message(row, source, identities) -> Message:
     """Decode one source row into a Message; never raises for bad content.
 
     Unsupported or malformed rows keep their identity and carry a status and diagnostic code with text=None.
     """
     conversation_id, username, kind = identities.conversation(source.database_id, source.table)
-    sender = identities.sender(source.database_id, row.get("real_sender_id"))
-    codes = [] if sender.status == "ok" else ["sender_" + sender.status]
+    raw_type = row.get("local_type")
+    # A system notice (local_type 10000) is WeChat's, not a member's: it has no sender and no sender diagnostic.
+    notice = raw_type == 10000
+    sender = None if notice else identities.sender(source.database_id, row.get("real_sender_id"))
+    codes = [] if notice or sender.status == "ok" else ["sender_" + sender.status]
     value = row.get("create_time"); unit = row.get("timestamp_unit")
     utc = None
     try:
@@ -98,13 +268,14 @@ def decode_message(row, source, identities) -> Message:
         utc = (datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=value * (1000000 if unit == "seconds" else 1000))).isoformat()
     except (OverflowError, ValueError, BridgeError):
         codes.append("invalid_timestamp")
-    raw_type = row.get("local_type")
-    message = Message(identities.message_id(source), conversation_id, sender.contact_id, str(value), str(unit), utc,
+    message = Message(identities.message_id(source), conversation_id, None if notice else sender.contact_id, str(value), str(unit), utc,
                       str(raw_type), "unsupported", None, source, "partial" if codes else "ok", tuple(codes))
     try:
         data = decode_payload(row.get("message_content"), row.get("WCDB_CT_message_content"))
         text = payload_text(data)
-        if kind == "group" and ":\n" in text:
+        if notice:
+            text = notice_text(text, kind, username, row.get("bridge_shard_usernames", ()))
+        elif kind == "group" and ":\n" in text:
             prefix, rest = text.split(":\n", 1)
             if sender.status == "ok" and prefix == sender.source_username:
                 text = rest; data = rest.encode()
@@ -117,20 +288,10 @@ def decode_message(row, source, identities) -> Message:
             except BridgeError as error:
                 codes.append(error.code)
         base_type = raw_type & 0xffffffff if type(raw_type) is int else None
-        if raw_type == 1:
-            message = replace(message, type="text", text=text)
-        elif raw_type == 10000:
-            # A group notice may still carry a source username prefix (the room's or a
-            # member's); drop it. Markup after any prefix is never returned as text.
-            head, sep, body = text.partition(":\n")
-            while kind == "group" and sep and (head == username or head.startswith("wxid_")
-                                               or head.endswith(("@chatroom", "@openim"))
-                                               or head in row.get("bridge_shard_usernames", ())):
-                text = body
-                head, sep, body = text.partition(":\n")
-            if text.lstrip().startswith("<") or (sep and body.lstrip().startswith("<")):
-                raise BridgeError("unsupported_message_type")
+        if notice:
             message = replace(message, type="system", text=text)
+        elif raw_type == 1:
+            message = replace(message, type="text", text=text)
         elif base_type == 3:
             root = parse_xml(data)
             if root.tag != "msg" or root.find("img") is None:
@@ -151,6 +312,9 @@ def decode_message(row, source, identities) -> Message:
                 message = replace(message, reply=reply)
                 if reply is None or reply.resolution_status == "unsupported":
                     codes.append("reply_variant_unsupported")
+            elif subtype == "62" and app.find("patinfo") is not None:
+                # A pat: WeChat renders who patted whom into the title; patinfo holds only usernames.
+                message = replace(message, type="system", text=readable(app.findtext("title")))
             elif subtype == "6":
                 message = replace(message, type="file", text=app.findtext("title") or None)
             else:

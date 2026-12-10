@@ -1,6 +1,7 @@
+"""Message decoding. The notice and pat tests are adapted from github.com/ethanyzhang/Wechat-MCP (MIT)."""
 import compression.zstd as zstd
 import pytest
-from tests.support.samples import source, row, identities, QUOTE
+from tests.support.samples import source, row, identities, pat, PAT_TYPE, QUOTE
 
 
 def test_plain_and_zstandard_chinese_emoji_and_large_server_id():
@@ -84,15 +85,19 @@ def test_malformed_packed_info_keeps_message_with_diagnostic():
 TEMPLATE = b'<sysmsg type="sysmsgtemplate"><template>$a$ joined</template><username>wxid_synthetic0</username></sysmsg>'
 
 
+def _notice(body, group=True, **values):
+    from wechat_bridge.adapters.messages import decode_message
+    payload = (("room@chatroom:\n" if group else "") + body).encode()
+    return decode_message(row(payload, local_type=10000, real_sender_id=99, **values), source(), identities(group))
+
+
 @pytest.mark.parametrize("payload", [b"room@chatroom:\n" + TEMPLATE, b"Group rules:\n" + TEMPLATE, b"  " + TEMPLATE])
 def test_group_notice_markup_is_unsupported_never_text(payload):
     from dataclasses import asdict
     from wechat_bridge.adapters.messages import decode_message
     message = decode_message(row(payload, local_type=10000), source(), identities())
-    assert message.text is None
-    assert message.type == "unsupported"
-    assert message.parse_status == "unsupported"
-    assert "unsupported_message_type" in message.diagnostic_codes
+    assert (message.text, message.type, message.parse_status) == (None, "unsupported", "unsupported")
+    assert message.diagnostic_codes[0].startswith("unsupported_system_")
     assert "wxid_" not in str(asdict(message))
     assert "sysmsg" not in str(asdict(message))
 
@@ -101,26 +106,264 @@ def test_group_notice_markup_is_unsupported_never_text(payload):
 def test_group_notice_drops_a_username_prefix(prefix):
     from wechat_bridge.adapters.messages import decode_message
     message = decode_message(row(prefix + b":\nsome notice", local_type=10000), source(), identities())
-    assert message.type == "system"
-    assert message.text == "some notice"
-    assert "sender_prefix_conflict" in message.diagnostic_codes
+    assert (message.type, message.text, message.sender_id) == ("system", "some notice", None)
+    assert message.diagnostic_codes == ()
 
 
-def test_group_notice_drops_a_shard_username_prefix_and_the_sender_prefix():
+def test_group_notice_drops_shard_and_stacked_username_prefixes():
     from wechat_bridge.adapters.messages import decode_message
     shard = row(b"custom-id:\nsome notice", local_type=10000, bridge_shard_usernames=frozenset({"custom-id"}))
     assert decode_message(shard, source(), identities()).text == "some notice"
-    sender = decode_message(row(b"alice:\nsome notice", local_type=10000), source(), identities())
-    assert (sender.text, sender.diagnostic_codes) == ("some notice", ())
+    stacked = row("\ufeffroom@chatroom:\nwxid_x:\nsome notice".encode(), local_type=10000)
+    assert decode_message(stacked, source(), identities()).text == "some notice"
+    spaced = row(b"wxid_ is a prefix:\nsome notice", local_type=10000)
+    assert decode_message(spaced, source(), identities()).text == "wxid_ is a prefix:\nsome notice"
 
 
-def test_plain_notices_stay_system_text():
+def test_plain_notices_stay_system_text_without_a_sender():
     from wechat_bridge.adapters.messages import decode_message
     group = decode_message(row(b"You joined the group", local_type=10000), source(), identities())
-    assert (group.type, group.text, group.parse_status) == ("system", "You joined the group", "ok")
+    assert (group.type, group.text, group.parse_status, group.sender_id) == ("system", "You joined the group", "ok", None)
     rules = decode_message(row(b"Group rules:\nNo spam", local_type=10000), source(), identities())
-    assert (rules.type, rules.text) == ("system", "Group rules:\nNo spam")
-    assert "sender_prefix_conflict" in rules.diagnostic_codes
+    assert (rules.type, rules.text, rules.diagnostic_codes) == ("system", "Group rules:\nNo spam", ())
     for payload in (b"You joined the chat", b"wxid_x:\nsome notice", b"Rules:\nNo spam"):
         direct = decode_message(row(payload, local_type=10000), source(), identities(False))
         assert (direct.type, direct.text, direct.parse_status) == ("system", payload.decode(), "ok")
+
+
+def test_notice_with_an_unknown_sender_row_has_no_sender_diagnostic():
+    message = _notice("Alice joined the group", group=False)
+    assert (message.type, message.text, message.sender_id) == ("system", "Alice joined the group", None)
+    assert message.parse_status == "ok" and message.diagnostic_codes == ()
+
+
+@pytest.mark.parametrize("group,prefixed", [(False, False), (True, False), (True, True)])
+def test_recall_notice_reads_its_content(group, prefixed):
+    from wechat_bridge.adapters.messages import decode_message
+    from tests.support.samples import REVOKE
+    payload = (("room@chatroom:\n" if prefixed else "") + REVOKE).encode()
+    message = decode_message(row(payload, local_type=10000), source(), identities(group))
+    assert (message.type, message.text, message.parse_status) == ("system", '"Alice" recalled a message', "ok")
+
+
+def test_group_template_notice_is_filled_from_its_links_without_xml():
+    from tests.support.samples import INVITE
+    message = _notice(INVITE)
+    assert message.type == "system"
+    assert message.text == '"Alice" invited "Bob, Carol" to the group'
+    assert message.parse_status == "ok" and message.diagnostic_codes == ()
+    assert "<" not in message.text and "room@chatroom" not in message.text
+
+
+def test_template_links_plain_default_separator_and_one_pass_substitution():
+    from tests.support.samples import template, profile_link
+    links = (profile_link("username", "$from$") + profile_link("from", "Bob", "Carol")
+             + '<link name="remark" type="link_plain"><plain><![CDATA[note]]></plain></link>')
+    message = _notice(template("$username$ / $from$ / $remark$", links))
+    assert message.text == "$from$ / Bob、Carol / note"
+
+
+@pytest.mark.parametrize("links", [
+    "",  # placeholder with no link
+    '<link name="username" type="link_revoke"><title>x</title></link>',  # link kind not supported
+    "PROFILE_EMPTY",  # member without a nickname: never fall back to a username
+    "DUPLICATE",  # two links with one name: ambiguous
+])
+def test_unresolvable_template_stays_unsupported(links):
+    from tests.support.samples import template, profile_link
+    links = {"PROFILE_EMPTY": profile_link("username", ""),
+             "DUPLICATE": profile_link("username", "Alice") + profile_link("username", "Bob")}.get(links, links)
+    message = _notice(template('"$username$" joined', links))
+    assert (message.type, message.text, message.parse_status) == ("unsupported", None, "unsupported")
+    assert message.diagnostic_codes == ("unsupported_system_template",)
+
+
+@pytest.mark.parametrize("links,text", [
+    ('<link name="x" type="link_plain"><plain>' + "a" * 1000 + "</plain></link>", "$x$" * 20),  # filled text
+    ('<link name="x" type="link_plain"><plain>' + "a" * 5000 + "</plain></link>", "$x$"),  # one link value
+    (None, "a" * 5000),  # the template itself
+])
+def test_notice_text_is_capped(links, text):
+    from tests.support.samples import template, profile_link
+    message = _notice(template(text, profile_link("y", "Bob") if links is None else links))
+    assert (message.text, message.parse_status) == (None, "malformed")
+    assert "payload_too_large" in message.diagnostic_codes
+
+
+def test_plain_notice_and_nickname_are_capped():
+    from tests.support.samples import template, profile_link
+    plain = _notice("a" * 4097, group=False)
+    assert (plain.text, plain.diagnostic_codes) == (None, ("payload_too_large",))
+    assert _notice("a" * 4096, group=False).text == "a" * 4096
+    nickname = _notice(template("$n$ joined", profile_link("n", "b" * 257)))
+    assert (nickname.text, nickname.diagnostic_codes) == (None, ("payload_too_large",))
+
+
+@pytest.mark.parametrize("body,code", [
+    ('<sysmsg type="mmchatroomtopmsg"><mmchatroomtopmsg><op>1</op></mmchatroomtopmsg></sysmsg>', "unsupported_system_type"),
+    ('<sysmsg type="pat"><pat><template>x</template></pat></sysmsg>', "unsupported_system_type"),
+    ('<sysmsg><content>x</content></sysmsg>', "unsupported_system_type"),
+    ("<msg><appmsg/></msg>", "unsupported_system_message"),
+    ('<sysmsg type="sysmsgtemplate"><sysmsgtemplate/></sysmsg>', "unsupported_system_template"),
+    ('<sysmsg type="revokemsg"><revokemsg><content></content></revokemsg></sysmsg>', "unsupported_system_variant"),
+    ('<sysmsg type="revokemsg"><revokemsg><content><![CDATA[<msg><token>t</token></msg>]]></content></revokemsg></sysmsg>',
+     "unsupported_system_variant"),
+])
+def test_other_system_notices_stay_unsupported_with_a_specific_code(body, code):
+    message = _notice(body)
+    assert (message.type, message.text, message.parse_status) == ("unsupported", None, "unsupported")
+    assert message.diagnostic_codes == (code,)
+
+
+@pytest.mark.parametrize("body,code", [('<sysmsg type="revokemsg"><revokemsg>', "malformed_xml"),
+                                       ('<!DOCTYPE x [<!ENTITY a "b">]><sysmsg type="revokemsg"/>', "xml_declaration_denied"),
+                                       ('<!ENTITY a "b"><sysmsg/>', "xml_declaration_denied")])
+def test_malformed_system_xml_is_retained_without_text(body, code):
+    message = _notice(body)
+    assert (message.type, message.text, message.parse_status, message.diagnostic_codes) == ("unsupported", None, "malformed", (code,))
+
+
+@pytest.mark.parametrize("prefix", ["other@chatroom", "alice", "Group rules"])
+def test_xml_behind_a_foreign_prefix_never_becomes_text(prefix):
+    from tests.support.samples import REVOKE
+    message = _notice(prefix + ":\n" + REVOKE, group=False)
+    assert (message.type, message.text) == ("unsupported", None)
+    assert message.diagnostic_codes == ("unsupported_system_prefix",)
+
+
+def test_xml_behind_a_member_prefix_in_a_group_is_read_without_the_prefix():
+    from tests.support.samples import REVOKE
+    for prefix in ("other@chatroom", "wxid_synthetic0"):
+        message = _notice(prefix + ":\n" + REVOKE)
+        assert (message.type, message.text) == ("system", '"Alice" recalled a message')
+    kept = _notice("Group rules:\n" + REVOKE)
+    assert (kept.text, kept.diagnostic_codes) == (None, ("unsupported_system_prefix",))
+
+
+@pytest.mark.parametrize("local_type", [PAT_TYPE, 49])
+def test_pat_is_a_system_message_with_the_rendered_title_and_its_sender(local_type):
+    from wechat_bridge.adapters.messages import decode_message
+    message = decode_message(row(pat().encode(), local_type=local_type), source(), identities(False))
+    assert (message.type, message.text, message.parse_status) == ("system", '"Alice" patted "Bob"', "ok")
+    assert message.sender_id is not None
+    group = decode_message(row(b"alice:\n" + pat().encode(), local_type=local_type), source(), identities())
+    assert (group.type, group.text, group.sender_id) == ("system", '"Alice" patted "Bob"', message.sender_id)
+
+
+def test_pat_without_a_readable_title_or_with_another_subtype_is_not_system():
+    from wechat_bridge.adapters.messages import decode_message
+    empty = decode_message(row(pat("").encode(), local_type=PAT_TYPE), source(), identities(False))
+    assert (empty.type, empty.text, empty.diagnostic_codes) == ("unsupported", None, ("unsupported_system_variant",))
+    mismatch = decode_message(row(pat().encode(), local_type=(57 << 32) | 49), source(), identities(False))
+    assert mismatch.diagnostic_codes == ("appmsg_type_mismatch",)
+    no_patinfo = pat().replace("<patinfo>", "<other>").replace("</patinfo>", "</other>")
+    plain = decode_message(row(no_patinfo.encode(), local_type=PAT_TYPE), source(), identities(False))
+    assert plain.diagnostic_codes == ("unsupported_app_message",)
+
+
+def test_in_notice_action_links_keep_only_their_label():
+    link = '<_wc_custom_link_ href="weixin://synthetic/token" title="a > b">Re-edit</_wc_custom_link_>'
+    plain = _notice("You recalled a message " + link, group=False)
+    assert plain.text == "You recalled a message Re-edit"
+    recall = '<sysmsg type="revokemsg"><revokemsg><content><![CDATA[You recalled a message ' + link + ']]></content></revokemsg></sysmsg>'
+    message = _notice(recall)
+    assert (message.type, message.text) == ("system", "You recalled a message Re-edit")
+    assert "weixin://" not in message.text
+
+
+@pytest.mark.parametrize("value", ["x <_wc_custom_link_ href='a'>open", "x <_wc_custom_link_ href='a>label</_wc_custom_link_>",
+                                   "x </_wc_custom_link_> y", "x <_wc_custom_link_ " + "a" * 2000 + ">l</_wc_custom_link_>"])
+def test_broken_action_links_are_refused(value):
+    message = _notice(value, group=False)
+    assert (message.text, message.diagnostic_codes) == (None, ("unsupported_system_variant",))
+
+
+def test_a_longer_tag_name_is_not_an_action_link():
+    from wechat_bridge.adapters.messages import _link_labels
+    assert _link_labels("<_wc_custom_link_x>a</_wc_custom_link_x>") == "<_wc_custom_link_x>a</_wc_custom_link_x>"
+
+
+@pytest.mark.parametrize("payload", ["\ufeff" + '<sysmsg type="x"/>', "\nother@chatroom:\n<sysmsg/>",
+                                     "Notice text then other@chatroom:\n<sysmsg/>"])
+def test_hidden_xml_never_becomes_text(payload):
+    message = _notice(payload, group=False)
+    assert (message.type, message.text) == ("unsupported", None)
+
+
+def test_bom_before_a_recall_notice_is_ignored():
+    from tests.support.samples import REVOKE
+    assert _notice("\ufeff" + REVOKE, group=False).text == '"Alice" recalled a message'
+
+
+def test_profile_separator_expansion_is_bounded_before_joining():
+    from tests.support.samples import template, profile_link
+    message = _notice(template("$names$", profile_link("names", *["a"] * 200, separator="x" * 100)))
+    assert (message.text, message.parse_status) == (None, "malformed")
+    assert "payload_too_large" in message.diagnostic_codes
+
+
+def test_a_value_that_may_be_an_element_is_refused():
+    from tests.support.samples import template, profile_link
+    for nickname in ("<msg><token>t</token></msg>", '<a title=">"/>', '<a title=">">x</a>', "<Alice>"):
+        refused = _notice(template("$username$ joined", profile_link("username", nickname)))
+        assert (refused.text, refused.diagnostic_codes) == (None, ("unsupported_system_template",))
+    assert _notice(template("$username$ joined", profile_link("username", "<3 Alice"))).text == "<3 Alice joined"
+    from wechat_bridge.adapters.messages import readable
+    from wechat_bridge.core.errors import BridgeError
+    for value in ('<a title=">"/>', "<a/>", "<b>x</b>"):
+        with pytest.raises(BridgeError):
+            readable(value)
+
+
+def _elapsed(call):
+    import time
+    started = time.perf_counter()
+    call()
+    return time.perf_counter() - started
+
+
+@pytest.mark.parametrize("value", [
+    "<a" + ".a" * 2040,  # quadratic for the fork's element pattern
+    "<_wc_custom_link_ " * 220,  # unclosed links, quadratic for a lazy pattern
+    "<_wc_custom_link_>" * 220 + "x",
+    "$" + "a" * 4000,
+])
+def test_notice_checks_are_linear_just_under_the_cap(value):
+    from wechat_bridge.adapters.messages import MAX_NOTICE_TEXT, _link_labels, readable
+    from wechat_bridge.core.errors import BridgeError
+    assert len(value) <= MAX_NOTICE_TEXT
+
+    def run():
+        try:
+            readable(value)
+        except BridgeError:
+            pass
+    assert _elapsed(run) < 0.05
+    big = value * (1048576 // len(value))
+    assert _elapsed(lambda: _link_labels(big)) < 0.5
+
+
+@pytest.mark.parametrize("build", [
+    lambda big: _notice('<sysmsg type="revokemsg"><revokemsg><content>' + big + '</content></revokemsg></sysmsg>', group=False),
+    lambda big: decode_message_pat(big),
+    lambda big: _notice(template_with_nickname(big)),
+])
+def test_one_mebibyte_adversarial_values_decode_fast(build):
+    big = "&lt;a" + ".a" * 500000
+    message = None
+
+    def run():
+        nonlocal message
+        message = build(big)
+    assert _elapsed(run) < 0.5
+    assert message.text is None and "payload_too_large" in message.diagnostic_codes
+
+
+def decode_message_pat(title):
+    from wechat_bridge.adapters.messages import decode_message
+    return decode_message(row(pat(title).encode(), local_type=PAT_TYPE), source(), identities(False))
+
+
+def template_with_nickname(nickname):
+    from tests.support.samples import template, profile_link
+    return template("$n$ joined", profile_link("n", "x")).replace("<![CDATA[x]]>", nickname)

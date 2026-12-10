@@ -105,7 +105,10 @@ _GROUPS = {
         "wxgf_decode_failed", "internal_error",
         # The experimental CDN download: never retried automatically, so an agent cannot loop on the network.
         "cdn_fields_missing", "cdn_url_refused", "cdn_request_failed", "cdn_too_large", "cdn_decrypt_failed",
-        "cdn_write_failed"),
+        "cdn_write_failed",
+        # System notices and pats the bridge cannot read as text: the message stays with text null.
+        "unsupported_system_message", "unsupported_system_type", "unsupported_system_template",
+        "unsupported_system_variant", "unsupported_system_prefix"),
 }
 
 # The send path (send/). No send code maps to retry_later: a send is never retried automatically.
