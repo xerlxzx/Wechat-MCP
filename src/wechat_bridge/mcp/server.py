@@ -1,4 +1,7 @@
-"""Typed tools over stdio; stdout is protocol only. Every tool only reads, except the experimental CDN download and send_message, which only `serve --enable-send` registers."""
+"""Typed tools over stdio; stdout is protocol only. Every tool only reads, except the experimental CDN download and send_message, which only `serve --enable-send` registers.
+
+Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
+"""
 from contextlib import asynccontextmanager
 import base64
 from importlib import metadata
