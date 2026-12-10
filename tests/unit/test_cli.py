@@ -86,7 +86,7 @@ def test_serve_without_config_starts_degraded_and_prints_nothing(tmp_path, capsy
                         lambda config, **kwargs: started.update(config=config, **kwargs))
     state = tmp_path.resolve() / 'missing'
     assert main(['--state-dir', str(state), 'serve']) == 0
-    assert started == {'config': None, 'state_dir': state, 'watch': True}
+    assert started == {'config': None, 'state_dir': state, 'watch': True, 'enable_send': False}
     output = capsys.readouterr()
     assert output.out == '' and output.err == ''
 
