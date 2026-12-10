@@ -20,6 +20,50 @@ def _field(data, number):
     return fields[0].value
 
 
+_FILTERED = object()  # marker: the full hardlink read failed for this adapter
+
+
+def _hardlinks(adapter):
+    """Lazy per-adapter maps of hardlink.db: (file_name, file_size) -> file rows and rowid -> dir2id row.
+
+    Each table is read once in rowid order. Raw column values are the keys, so a
+    dict lookup matches the SQL equality the per-file queries used. Only the
+    columns used below are kept, because the file table can be large.
+    Returns None if a full read failed (for example one undecodable row); the
+    failure is remembered once per adapter and callers use the filtered queries.
+    """
+    maps = getattr(adapter, "_hardlink_maps", None)
+    if maps is None:
+        try:
+            files = {}
+            for row in adapter._rows("hardlink/hardlink.db", "file_hardlink_info_v4"):
+                files.setdefault((row["file_name"], row["file_size"]), []).append(
+                    {"bridge_rowid": row["bridge_rowid"], "type": row["type"], "dir1": row["dir1"], "md5": row["md5"]})
+            dirs = {row["bridge_rowid"]: row for row in adapter._rows("hardlink/hardlink.db", "dir2id")}
+            maps = (files, dirs)
+        except BridgeError:
+            maps = _FILTERED
+        adapter._hardlink_maps = maps
+    return None if maps is _FILTERED else maps
+
+
+def _file_hardlinks(adapter, local, size):
+    """Hardlink rows for one file name and size in rowid order, from the maps or the filtered query."""
+    maps = _hardlinks(adapter)
+    if maps is None:
+        return list(adapter._rows("hardlink/hardlink.db", "file_hardlink_info_v4", where="AND file_name=? AND file_size=?", params=(local, size)))
+    return list(maps[0].get((local, size), ()))
+
+
+def _directories(adapter, dir1):
+    """The dir2id row whose rowid equals dir1, as a list of zero or one rows."""
+    maps = _hardlinks(adapter)
+    if maps is None:
+        return list(adapter._rows("hardlink/hardlink.db", "dir2id", where="AND rowid=?", params=(dir1,)))
+    directory = maps[1].get(dir1) if type(dir1) in (int, float) else None
+    return [directory] if directory is not None else []
+
+
 def attachment_refs(adapter, message):
     """Build references for an image or file message from exact resource-table joins.
 
@@ -69,7 +113,7 @@ def attachment_refs(adapter, message):
                 local = _field(nested, 2).decode("utf-8")
                 if not local or "/" in local or "\\" in local or "\0" in local or local in (".", ".."):
                     raise BridgeError("attachment_path_invalid")
-                hardlinks = list(adapter._rows("hardlink/hardlink.db", "file_hardlink_info_v4", where="AND file_name=? AND file_size=?", params=(local, row["size"])))
+                hardlinks = _file_hardlinks(adapter, local, row["size"])
                 # Type 1 is the supported ordinary-file layout. Other classes
                 # may reuse the same filename/size but are not candidates for it.
                 supported = [h for h in hardlinks if h["type"] == 1]
@@ -78,7 +122,7 @@ def attachment_refs(adapter, message):
                 if len(hardlinks) != 1:
                     refs.append(make(row["resource_id"], relative_path=None, mapping_provenance="conflicting" if hardlinks else "unsupported", diagnostic_code="attachment_hardlink_missing" if not hardlinks else None)); continue
                 hardlink = hardlinks[0]
-                dirs = list(adapter._rows("hardlink/hardlink.db", "dir2id", where="AND rowid=?", params=(hardlink["dir1"],)))
+                dirs = _directories(adapter, hardlink["dir1"])
                 digest = hardlink["md5"]
                 if (len(dirs) != 1 or not re.fullmatch(r"[0-9]{4}-[0-9]{2}", dirs[0]["username"] or "")
                         or hardlink["type"] != 1 or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{32}", digest)):

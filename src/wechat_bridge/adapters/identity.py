@@ -56,12 +56,25 @@ class IdentityLookup:
         self._key = identity_key
         self._senders: dict[tuple[str, int], set[str]] = {}
         self._conversations: dict[str, tuple[str, str]] = {}
+        # Per-username caches of the HMAC results; filled only after stable_id succeeds.
+        self._contact_ids: dict[str, str] = {}
+        self._conversation_ids: dict[str, str] = {}
 
     def contact_id(self, username: str) -> str:
-        return stable_id("contact", (self.account_id, username), self._key)
+        if type(username) is str and (cached := self._contact_ids.get(username)) is not None:
+            return cached
+        value = stable_id("contact", (self.account_id, username), self._key)
+        if type(username) is str:
+            self._contact_ids[username] = value
+        return value
 
     def conversation_id(self, username: str) -> str:
-        return stable_id("conversation", (self.account_id, username), self._key)
+        if type(username) is str and (cached := self._conversation_ids.get(username)) is not None:
+            return cached
+        value = stable_id("conversation", (self.account_id, username), self._key)
+        if type(username) is str:
+            self._conversation_ids[username] = value
+        return value
 
     def message_id(self, source) -> str:
         """Message ID from the database incarnation, table and local row."""

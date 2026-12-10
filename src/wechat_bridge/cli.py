@@ -102,7 +102,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         elif args.command == "inspect-schema":
             from .adapters.wechat_4_1 import open_adapter
-            result = open_adapter(load_config(args.state_dir)).public_dict()
+            adapter = open_adapter(load_config(args.state_dir))
+            try:
+                result = adapter.public_dict()
+            finally:
+                adapter.close()
         elif args.command == "prove":
             from .proof import load_selection, run_proof
             report = run_proof(load_config(args.state_dir), load_selection(args.selection))

@@ -239,6 +239,7 @@ def run_proof(config, selection: ProofSelection) -> ProofReport:
     checks = {name: ProofCheck("blocked", ("source_not_readable",)) for name in ("key_coverage", "schema", "ground_truth", *SAMPLES)}
     versions = {"python": platform.python_version(), "decoder": DECODER_VERSION}
     coverage = {}; observations = {}; schemas = []
+    adapter = None
     try:
         synthetic = selection.expectation_basis == "synthetic_fixture"
         # Only the in-process synthetic fixture interface can inject its build.
@@ -272,6 +273,9 @@ def run_proof(config, selection: ProofSelection) -> ProofReport:
     except BridgeError as error:
         target = "schema" if error.code in ("unsupported_build", "unsupported_schema") else "key_coverage"
         checks[target] = ProofCheck("blocked", (error.code,))
+    finally:
+        if adapter is not None:
+            adapter.close()
     status = "failed" if any(c.status == "failed" for c in checks.values()) else "passed" if all(c.status == "passed" for c in checks.values()) else "blocked"
     path = config.state_dir / "proofs" / (str(uuid.uuid4()) + ".json")
     report = ProofReport(status, checks, versions, coverage, observations, path,

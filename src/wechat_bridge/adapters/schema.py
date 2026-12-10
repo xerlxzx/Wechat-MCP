@@ -1,5 +1,6 @@
 """Bounded schema observation and identifier whitelisting."""
 from dataclasses import dataclass, field
+from functools import cached_property
 import hashlib
 import json
 import re
@@ -32,9 +33,17 @@ class SchemaDescriptor:
     fingerprint: str
     observed_at: str
 
+    @cached_property
+    def _tables_by_name(self) -> dict[str, TableSchema]:
+        # Built once per descriptor; setdefault keeps the first table of a repeated name.
+        by_name = {}
+        for t in self.tables:
+            by_name.setdefault(t.name, t)
+        return by_name
+
     def table(self, name: str) -> TableSchema | None:
         """Look up a table by exact name."""
-        return next((t for t in self.tables if t.name == name), None)
+        return self._tables_by_name.get(name)
 
     def quote_table(self, name: str) -> str:
         """Quote a table name only if the schema lists it; raises source_table_not_allowed."""

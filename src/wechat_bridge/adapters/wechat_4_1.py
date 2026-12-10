@@ -3,8 +3,11 @@
 Source usernames and membership come from structured records. Unknown formats
 retain diagnostics rather than inferred relationships.
 """
+from array import array
+from contextlib import contextmanager
 from pathlib import Path
 import plistlib
+import weakref
 import hashlib
 import heapq
 import json
@@ -219,6 +222,33 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
     return adapter
 
 
+# Sort keys pack (time valid, time, local_id) into one int so the pass-1 sort
+# needs no tuples. Valid times map to 1..MAX_TIME-MIN_TIME+1 (under 2**39) and
+# every invalid time to 0, which equals SQL ordering on (valid, sort); local_id
+# is offset into an unsigned 64-bit field.
+_ID_BITS = 64
+_ID_OFFSET = 1 << 63
+_ID_MASK = (1 << _ID_BITS) - 1
+
+
+def _pack_order_key(valid, sort, local_id):
+    if type(local_id) is not int or not -_ID_OFFSET <= local_id < _ID_OFFSET:
+        raise BridgeError("source_identity_invalid")
+    time_key = sort - MIN_TIME + 1 if valid == 1 else 0
+    return (time_key << _ID_BITS) | (local_id + _ID_OFFSET)
+
+
+def _unpack_local_id(key):
+    return (key & _ID_MASK) - _ID_OFFSET
+
+
+def _close_readers(readers):
+    """Close and forget every reader in a cache dict; safe to call twice."""
+    while readers:
+        _, reader = readers.popitem()
+        reader.close()
+
+
 class Wechat41Adapter:
     """Maps WeChat 4.1.15 and 4.2.0 tables to archive records. Reads are bounded and read-only; callers use open_adapter."""
     version = ADAPTER_VERSION
@@ -230,12 +260,37 @@ class Wechat41Adapter:
         self.parse_status = "ok"
         self.observations = {}
         self._conversations = None
+        self._contacts = None
+        self._contacts_by_rowid = None
+        self._chat_rooms = None
+        self._rooms_by_username = None
+        self._members_by_room = None
+        self._hardlink_maps = None
+        # One open reader per relative path, reused for every read of this adapter.
+        self._readers = {}
+        self._finalizer = weakref.finalize(self, _close_readers, self._readers)
 
+    @contextmanager
     def _open(self, relative):
+        """Yield the cached reader for one database, opening it on first use; the reader stays open.
+
+        Callers never nest transactions on one reader: generators yield only outside transactions.
+        """
         if not hasattr(self, "config"):
             raise BridgeError("adapter_not_bound")
-        db = self._dbs[relative]; entry = self._keys[db.database_id]
-        return open_source(db, entry.raw_key, config=self.config, profile=entry.profile)
+        reader = self._readers.get(relative)
+        if reader is None or not reader.ptr:
+            db = self._dbs[relative]; entry = self._keys[db.database_id]
+            reader = open_source(db, entry.raw_key, config=self.config, profile=entry.profile)
+            self._readers[relative] = reader
+        yield reader
+
+    def close(self):
+        """Close every cached source reader; safe to call twice. A later read reopens."""
+        _close_readers(self._readers)
+
+    def __enter__(self): return self
+    def __exit__(self, *args): self.close()
 
     def _rows(self, relative, table, *, where="", params=()):
         quoted = self._schemas[relative].quote_table(table)
@@ -267,23 +322,40 @@ class Wechat41Adapter:
         return value
 
     def contacts(self):
-        """Yield contacts in rowid order; raises source_identity_invalid for a malformed username."""
+        """Yield contacts in rowid order; raises source_identity_invalid for a malformed username.
+
+        The contact table is read once per adapter; a completed read is cached and replayed.
+        """
+        if self._contacts is not None:
+            yield from self._contacts
+            return
+        built = []
         for row in self._rows("contact/contact.db", "contact"):
             username = self._username(row["username"])
             nickname = row["nick_name"] or None; remark = row["remark"] or None
-            yield Contact(self.identities.contact_id(username), username, nickname, remark,
-                          remark or nickname, self._source("contact/contact.db", "contact", row),
-                          self.parse_status, ("schema_partial",) if self.parse_status == "partial" else ())
+            contact = Contact(self.identities.contact_id(username), username, nickname, remark,
+                              remark or nickname, self._source("contact/contact.db", "contact", row),
+                              self.parse_status, ("schema_partial",) if self.parse_status == "partial" else ())
+            built.append(contact)
+            yield contact
+        self._contacts = tuple(built)
+
+    def _chat_room_rows(self):
+        """All chat_room rows in rowid order, read once per adapter."""
+        if self._chat_rooms is None:
+            self._chat_rooms = tuple(self._rows("contact/contact.db", "chat_room"))
+        return self._chat_rooms
 
     def conversations(self):
         """Yield each session or group once; membership is recorded only when the source table supports it."""
         contacts = {c.source_username: c for c in self.contacts()}
-        groups = {self._username(r["username"]): r for r in self._rows("contact/contact.db", "chat_room")}
+        rooms = self._chat_room_rows()
+        groups = {self._username(r["username"]): r for r in rooms}
         member = self._schemas["contact/contact.db"].table("chatroom_member")
         supported = bool(member and member.has(MEMBER) and member.has_rowid)
         seen = set()
         for relative, table in (("session/session.db", "SessionTable"), ("contact/contact.db", "chat_room")):
-            for row in self._rows(relative, table):
+            for row in (self._rows(relative, table) if table == "SessionTable" else rooms):
                 username = self._username(row["username"])
                 if username in seen:
                     continue
@@ -318,12 +390,12 @@ class Wechat41Adapter:
             raise BridgeError("group_not_found")
         if group.membership_status != "recorded":
             raise BridgeError("membership_unsupported")
-        rooms = list(self._rows("contact/contact.db", "chat_room", where="AND username=?", params=(group.source_username,)))
+        rooms = self._rooms_for(group.source_username)
         if len(rooms) != 1:
             raise BridgeError("group_identity_conflicting")
         room = rooms[0]; diagnostics = ()
-        contacts = {int(c.source.local_id): c for c in self.contacts()}
-        member_rows = tuple(self._rows("contact/contact.db", "chatroom_member", where="AND room_id=?", params=(room["id"],)))
+        contacts = self._contact_rowids()
+        member_rows = self._members_for(room["id"])
         recorded_names = {contacts[r["member_id"]].source_username for r in member_rows if r["member_id"] in contacts}
         nicknames = {}
         if room["ext_buffer"]:
@@ -364,6 +436,31 @@ class Wechat41Adapter:
                              self.observations[self._dbs["contact/contact.db"].database_id],
                              parse_status="partial" if codes else "ok", diagnostic_codes=codes)
 
+    def _rooms_for(self, username):
+        """chat_room rows whose username equals username, in rowid order (raw values as keys, like SQL =)."""
+        if self._rooms_by_username is None:
+            grouped = {}
+            for row in self._chat_room_rows():
+                grouped.setdefault(row["username"], []).append(row)
+            self._rooms_by_username = grouped
+        return self._rooms_by_username.get(username, [])
+
+    def _contact_rowids(self):
+        """Contacts keyed by source rowid, built once per adapter."""
+        if self._contacts_by_rowid is None:
+            self._contacts_by_rowid = {int(c.source.local_id): c for c in self.contacts()}
+        return self._contacts_by_rowid
+
+    def _members_for(self, room_id):
+        """chatroom_member rows whose room_id equals room_id, in rowid order; the table is read once."""
+        if self._members_by_room is None:
+            grouped = {}
+            for row in self._rows("contact/contact.db", "chatroom_member"):
+                if row["room_id"] is not None:
+                    grouped.setdefault(row["room_id"], []).append(row)
+            self._members_by_room = {key: tuple(rows) for key, rows in grouped.items()}
+        return self._members_by_room.get(room_id, ()) if room_id is not None else ()
+
     def public_dict(self):
         """Redacted adapter summary: version, build and counts."""
         return {"adapter_version": self.version, "build": self.build, "schema_count": len(self.schemas),
@@ -395,20 +492,30 @@ class Wechat41Adapter:
         return resolve_replies((reply,), {key: tuple(candidates)})[0]
 
     def _message_stream(self, schema, table, username, batch_size):
+        """Yield one table's messages ordered by (time valid, time, local_id) in two passes.
+
+        Pass 1 pages the sort keys with a keyset on local_id (the rowid alias), so no
+        page scans or sorts the whole table. Pass 2 reads full rows by sorted id in
+        batch_size slices. Rows added after pass 1 are not seen and deleted ones are
+        skipped; the importer's source fingerprint rejects a source that moved.
+        Every yield happens outside a transaction, so other reads may use the reader.
+        """
         from .messages import decode_message
         self.identities.add_conversation(schema.database_id, table, username)
-        cursor = None
+        quoted = schema.quote_table(table)
         columns = "local_id,server_id,local_type,real_sender_id,create_time,CAST(message_content AS BLOB) AS message_content,WCDB_CT_message_content," + TIME_VALID + " AS bridge_time_valid," + TIME_SORT + " AS bridge_time_sort"
         if "packed_info_data" in dict(schema.table(table).columns):
             columns += ",packed_info_data"
+        ids = self._sorted_message_ids(schema, quoted)
         with self._open(schema.relative_path) as reader:
-            while True:
-                where = "" if cursor is None else f" WHERE {TIME_VALID}>? OR ({TIME_VALID}=? AND {TIME_SORT}>?) OR ({TIME_VALID}=? AND {TIME_SORT}=? AND local_id>?)"
-                params = (batch_size,) if cursor is None else (cursor[0], cursor[0], cursor[1], cursor[0], cursor[1], cursor[2], batch_size)
+            for start in range(0, len(ids), batch_size):
+                wanted = ids[start:start + batch_size].tolist()
                 with reader.transaction() as tx:
-                    rows = tx.query("SELECT " + columns + " FROM " + schema.quote_table(table) + where + " ORDER BY bridge_time_valid,bridge_time_sort,local_id LIMIT ?", params, max_rows=batch_size)
+                    found = tx.query("SELECT " + columns + " FROM " + quoted + " WHERE local_id IN (" + ",".join("?" for _ in wanted) + ")", tuple(wanted), max_rows=batch_size)
                     observed = now_utc()
                     self.observations[schema.database_id] = observed
+                    by_id = {r["local_id"]: r for r in found}
+                    rows = [by_id[i] for i in wanted if i in by_id]
                     sender_ids = tuple(sorted({r["real_sender_id"] for r in rows if type(r["real_sender_id"]) is int}))
                     if sender_ids:
                         for sender_id in sender_ids:
@@ -418,8 +525,6 @@ class Wechat41Adapter:
                             value = sender["user_name"]
                             if isinstance(value, str) and value and "\0" not in value:
                                 self.identities.add_sender(schema.database_id, sender["rowid"], value)
-                if not rows:
-                    break
                 for row in rows:
                     server = str(row["server_id"]) if row["server_id"] else None
                     source = SourceRef(reader.db.account_id, schema.database_id, table, str(row["local_id"]), server, observed)
@@ -427,7 +532,30 @@ class Wechat41Adapter:
                     if message.reply:
                         message = replace(message, reply=self._resolve_reply(message.reply, username))
                     yield message
-                cursor = rows[-1]["bridge_time_valid"], rows[-1]["bridge_time_sort"], rows[-1]["local_id"]
+
+    def _sorted_message_ids(self, schema, quoted):
+        """Pass 1: local_ids of one message table in (time valid, time, local_id) order.
+
+        Reads 200 keys per short transaction with a keyset on local_id. Keys are packed
+        into one integer each while sorting, and only an int64 array of ids is kept.
+        """
+        keys = []
+        cursor = None
+        with self._open(schema.relative_path) as reader:
+            while True:
+                condition = "1" if cursor is None else "local_id>?"
+                values = () if cursor is None else (cursor,)
+                with reader.transaction() as tx:
+                    rows = tx.query("SELECT local_id," + TIME_VALID + " AS bridge_time_valid," + TIME_SORT + " AS bridge_time_sort FROM " + quoted
+                                    + " WHERE " + condition + " ORDER BY local_id LIMIT 200", values, max_rows=200)
+                    self.observations[schema.database_id] = now_utc()
+                if not rows:
+                    break
+                for row in rows:
+                    keys.append(_pack_order_key(row["bridge_time_valid"], row["bridge_time_sort"], row["local_id"]))
+                cursor = rows[-1]["local_id"]
+        keys.sort()
+        return array("q", (_unpack_local_id(k) for k in keys))
 
     def message_batches(self, conversation_id, *, batch_size=50):
         """Yield tuples of at most batch_size messages merged across shards in a stable order.
