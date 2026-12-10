@@ -10,11 +10,19 @@ from wechat_bridge.core.errors import BridgeError
 
 
 def service_case(tmp_path):
-    from wechat_bridge.archive.importer import refresh_archive
+    from tests.support.live import add_text_index
     from wechat_bridge.mcp.service import ToolService
     case = proof_case(tmp_path)
-    refresh_archive(case.config, adapter_factory=factory)
+    add_text_index(case.config)
     return case, ToolService(case.config)
+
+
+def archive_case(tmp_path):
+    """service_case plus a published v0.2.0 archive, for the archive commands that remain until wave 2."""
+    from wechat_bridge.archive.importer import refresh_archive
+    case, service = service_case(tmp_path)
+    assert refresh_archive(case.config, adapter_factory=factory)['status'] == 'complete'
+    return case, service
 
 
 def attachment_id(service, kind):

@@ -66,6 +66,12 @@ def status_action(environment: dict, status: dict, *, key_error: str | None,
                      stale=status["stale"], watcher_running=watcher_running)
 
 
+def live_status_action(environment: dict, *, key_error: str | None, source_error: str | None) -> str:
+    """Next step for the status tool on the live path: requirements, keys, then the source open."""
+    return for_state(requirements_met=_requirements_met(environment), configured=True, key_error=key_error,
+                     setup_allowed=setup_allowed(environment), source_error=source_error)
+
+
 def error_action(code: str, state_dir: Path, command: str | None = None) -> str:
     """Action for an error code; setup is never suggested on a build that setup refuses."""
     action = for_error(code)
@@ -159,8 +165,10 @@ def main(argv: list[str] | None = None) -> int:
                 ensure_index(archive)
             result = {"status": "indexed", "active_generation": archive.status()["active_generation"]}
         elif args.command == "search":
-            from .search.repository import QueryRepository
-            result = QueryRepository(load_config(args.state_dir)).search_messages(args.query, limit=args.limit)
+            from .core.budget import call_budget
+            from .search.live import LiveRepository
+            with call_budget():
+                result = LiveRepository(load_config(args.state_dir)).search_messages(args.query, limit=args.limit)
         elif args.command == "archive-refresh":
             from .archive.importer import refresh_archive
             result = refresh_archive(load_config(args.state_dir))

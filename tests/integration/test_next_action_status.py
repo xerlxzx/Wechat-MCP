@@ -1,16 +1,14 @@
-"""next_action in status and archive output, including restart_server after a first import."""
+"""next_action in status and archive output; live status needs no archive and no watcher."""
 import asyncio
 import json
 
 from mcp import Client
 
-from tests.integration.test_mcp_service import service_case
+from tests.integration.test_mcp_service import archive_case, service_case
 from tests.unit.test_next_action import ENVIRONMENT
 
 
-def test_status_needs_no_restart_when_a_watcher_runs_or_watching_is_off(tmp_path, monkeypatch):
-    import os
-    from wechat_bridge.archive.watcher import _try_watcher_lock
+def test_live_status_needs_no_archive_and_no_watcher(tmp_path, monkeypatch):
     from wechat_bridge.core.errors import BridgeError
     from wechat_bridge.mcp.server import create_server
     monkeypatch.setattr('wechat_bridge.cli.doctor', lambda state_dir: ENVIRONMENT)
@@ -18,23 +16,18 @@ def test_status_needs_no_restart_when_a_watcher_runs_or_watching_is_off(tmp_path
 
     async def status(server):
         async with Client(server) as client:
-            return (await client.call_tool('status', {})).structured_content['next_action']
+            return (await client.call_tool('status', {})).structured_content
 
-    assert asyncio.run(status(create_server(case.config, watch=True))) == 'none'
-    assert asyncio.run(status(create_server(case.config, watch=False))) == 'none'
-    # A server started before the first import never started its watcher.
+    for watch in (False, True):
+        result = asyncio.run(status(create_server(case.config, watch=watch)))
+        assert result['next_action'] == 'none' and result['ready_for_local_queries'] is True
+        assert result['reading'] == 'live' and result['source_error'] is None
+    assert result['legacy_archive_present'] is True  # the watcher of the second server still writes the archive
+    # A server whose archive watcher never started still answers live.
     def not_ready(config):
         raise BridgeError('archive_not_ready')
     monkeypatch.setattr('wechat_bridge.mcp.server.ArchiveWatcher', not_ready)
-    assert asyncio.run(status(create_server(case.config, watch=True))) == 'restart_server'
-    monkeypatch.undo()
-    monkeypatch.setattr('wechat_bridge.cli.doctor', lambda state_dir: ENVIRONMENT)
-    # Another session's watcher covers this state directory.
-    fd = _try_watcher_lock(case.config)
-    try:
-        assert asyncio.run(status(create_server(case.config, watch=True))) == 'none'
-    finally:
-        os.close(fd)
+    assert asyncio.run(status(create_server(case.config, watch=True)))['next_action'] == 'none'
 
 
 def test_archive_status_cli_reports_restart_until_a_watcher_holds_the_lock(tmp_path, capsys, monkeypatch):
@@ -42,7 +35,7 @@ def test_archive_status_cli_reports_restart_until_a_watcher_holds_the_lock(tmp_p
     from wechat_bridge.archive.watcher import _try_watcher_lock
     from wechat_bridge.cli import main
     monkeypatch.setattr('wechat_bridge.cli.doctor', lambda state_dir: ENVIRONMENT)
-    case, _ = service_case(tmp_path)
+    case, _ = archive_case(tmp_path)
     args = ['--state-dir', str(case.config.state_dir), 'archive-status']
     assert main(args) == 0
     assert json.loads(capsys.readouterr().out)['next_action'] == 'restart_server'
@@ -71,7 +64,7 @@ def test_status_and_archive_status_agree_when_only_the_keys_are_missing(tmp_path
     from wechat_bridge.cli import main
     from wechat_bridge.mcp.server import create_server
     monkeypatch.setattr('wechat_bridge.cli.doctor', lambda state_dir: ENVIRONMENT)
-    case, _ = service_case(tmp_path)
+    case, _ = archive_case(tmp_path)
     (case.config.state_dir / 'keys.json').unlink()
 
     async def status():

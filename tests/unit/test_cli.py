@@ -68,10 +68,9 @@ def test_archive_watch_cancellation_is_redacted(tmp_path, capsys, monkeypatch):
 
 def test_search_cli_is_explicit_private_content_with_limit_validation(tmp_path, capsys):
     from tests.integration.test_importer import import_case
+    from tests.support.live import add_text_index
     from wechat_bridge.cli import main
-    cfg = import_case(tmp_path); args = ['--state-dir', str(cfg.state_dir)]
-    assert main(args + ['archive-refresh']) == 0; capsys.readouterr()
-    assert main(args + ['search-index']) == 0; capsys.readouterr()
+    cfg = add_text_index(import_case(tmp_path)); args = ['--state-dir', str(cfg.state_dir)]
     assert main(args + ['search', '发票', '--limit', '1']) == 0
     result = json.loads(capsys.readouterr().out)
     assert result['items'][0]['excerpt'] == '发票 invoice'

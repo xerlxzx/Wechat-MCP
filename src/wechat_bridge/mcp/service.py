@@ -1,12 +1,19 @@
-"""Verified bounded bytes and safe status, independently of protocol encoding."""
-from functools import cached_property
+"""Verified bounded bytes and safe status, independently of protocol encoding.
 
-from ..archive.importer import archive_status
+Every query runs inside a call budget (core/budget.py). A query that meets a locked or replaced source
+database is retried at most twice with a short backoff, each time on a freshly opened adapter, while
+enough of the budget remains.
+"""
+from functools import cached_property, wraps
+import random
+import time
+
 from ..attachments.resolver import DigestCache, resolve_attachment
+from ..core import budget
 from ..core.config import Config, read_private_json, reject_symlinks
 from ..core.errors import BridgeError
 from ..core.limits import DEFAULT_RECORDS, MAX_RECORDS, MAX_CONTEXT_NEIGHBORS, MAX_QUERY_CHARACTERS
-from ..search.repository import QueryRepository
+from ..search.live import LiveRepository
 from ..core.validate import require_int_range
 from ..source.keys import load_manifest
 from ..attachments.wxgf import available_decoders
@@ -14,6 +21,11 @@ from ..ui_automation import ui_automation_status
 
 DEFAULT_CONTENT_BYTES = 1048576
 MAX_CONTENT_BYTES = 8388608
+# Transient source states that a fresh adapter can clear; never retried for anything that writes.
+RETRY_CODES = frozenset({'source_busy', 'source_changed'})
+RETRY_BACKOFF = (0.15, 0.6)
+# A retry starts only when at least this many seconds of the call budget remain after its pause.
+RETRY_MIN_REMAINING = 1.5
 
 
 def blocked_status(state_dir, code: str) -> dict:
@@ -23,19 +35,56 @@ def blocked_status(state_dir, code: str) -> dict:
             'source': 'local_mac_history', 'read_only': True, 'environment': doctor(state_dir)}
 
 
+class _Budgeted:
+    """Calls each public method of the repository through the service's budget and retry runner."""
+    def __init__(self, target, run):
+        self._target, self._run = target, run
+
+    def __getattr__(self, name):
+        value = getattr(self._target, name)
+        if name.startswith('_') or not callable(value):
+            return value
+
+        @wraps(value)
+        def call(*args, **kwargs):
+            return self._run(lambda: value(*args, **kwargs))
+        return call
+
+
 class ToolService:
     """Query and attachment operations behind the MCP tools; read-only, bounded, redacted status."""
-    def __init__(self, config: Config, *, watcher_running=None):
-        # watcher_running(config) -> True, False or None (unknown); None skips the restart check.
+    def __init__(self, config: Config, *, watcher_running=None, call_seconds=budget.CALL_SECONDS,
+                 sleep=time.sleep, jitter=lambda: random.uniform(0.5, 1.5)):
+        # watcher_running is kept for callers of the archive era; live status does not use it.
         self.config = config
         self._watcher_running = watcher_running
+        self._call_seconds, self._sleep, self._jitter = call_seconds, sleep, jitter
         # Verified digests, so each page of a paged read does not hash the whole file again.
         self._digests = DigestCache(32)
 
     @cached_property
+    def repository(self):
+        """Live repository over WeChat's databases, created on first use; its caches live as long as the service."""
+        return LiveRepository(self.config)
+
+    @cached_property
     def queries(self):
-        """Repository over the archive, created on first use."""
-        return QueryRepository(self.config)
+        """The repository with each call bounded by the call budget and retried on transient source states."""
+        return _Budgeted(self.repository, self.run)
+
+    def run(self, callback):
+        """Run callback inside one call budget; retry RETRY_CODES at most twice while the budget allows."""
+        with budget.call_budget(self._call_seconds):
+            for attempt in range(len(RETRY_BACKOFF) + 1):
+                try:
+                    return callback()
+                except BridgeError as error:
+                    if error.code not in RETRY_CODES or attempt == len(RETRY_BACKOFF):
+                        raise
+                    pause = RETRY_BACKOFF[attempt] * self._jitter()
+                    if budget.remaining() - pause < RETRY_MIN_REMAINING:
+                        raise
+                    self._sleep(pause)
 
     # Reads at most 64 proof files; the newest live proof wins.
     def _acceptance(self) -> dict:
@@ -55,9 +104,11 @@ class ToolService:
         return {'status': 'not_attested'}
 
     def status(self) -> dict:
-        """Archive status, key count, acceptance state, public limits and next_action; no key material or paths."""
-        from ..cli import doctor, saved_key_error, status_action
-        result = archive_status(self.config)
+        """Live readiness, key count, acceptance state, public limits and next_action; no key material or paths.
+
+        A source that cannot be opened is reported as source_error (with its redacted reason), never raised.
+        """
+        from ..cli import doctor, live_status_action, saved_key_error
         try:
             count = len(load_manifest(self.config.state_dir / 'keys.json').entries)
             key_error = None
@@ -68,20 +119,27 @@ class ToolService:
         except (BridgeError, OSError):
             acceptance = {'status': 'unavailable'}
         environment = doctor(self.config.state_dir)
-        watcher = self._watcher_running(self.config) if self._watcher_running else None
+        try:
+            live = self.run(self.repository.source_status)
+            source_error = reason = None
+        except BridgeError as error:
+            live, source_error, reason = {'ready_for_local_queries': False}, error.code, error.reason
         # A missing keys.json reads as invalid_private_state; the action uses the same stat as the CLI.
         action_key_error = saved_key_error(self.config.state_dir) or key_error
-        action = status_action(environment, result, key_error=action_key_error, watcher_running=watcher)
-        return result | {'source': 'local_mac_history', 'read_only': True, 'next_action': action,
-                         'environment': environment,
-                         'saved_key_count': count, 'saved_key_error': key_error,
-                         'source_acceptance': acceptance,
-                         'limits': {'default_records': DEFAULT_RECORDS, 'maximum_records': MAX_RECORDS,
-                                    'context_neighbors': MAX_CONTEXT_NEIGHBORS, 'query_characters': MAX_QUERY_CHARACTERS,
-                                    'default_content_bytes': DEFAULT_CONTENT_BYTES,
-                                    'maximum_content_bytes': MAX_CONTENT_BYTES},
-                         'image_decoding': self._image_decoding(),
-                         'ui_automation': ui_automation_status(self.config)}
+        action = live_status_action(environment, key_error=action_key_error, source_error=source_error)
+        return live | {'source': 'local_mac_history', 'read_only': True, 'reading': 'live',
+                       'source_error': source_error, 'source_error_reason': reason,
+                       'legacy_archive_present': (self.config.state_dir / 'archive.sqlite3').exists(),
+                       'next_action': action, 'environment': environment,
+                       'saved_key_count': count, 'saved_key_error': key_error,
+                       'source_acceptance': acceptance,
+                       'limits': {'default_records': DEFAULT_RECORDS, 'maximum_records': MAX_RECORDS,
+                                  'context_neighbors': MAX_CONTEXT_NEIGHBORS, 'query_characters': MAX_QUERY_CHARACTERS,
+                                  'default_content_bytes': DEFAULT_CONTENT_BYTES,
+                                  'maximum_content_bytes': MAX_CONTENT_BYTES,
+                                  'call_seconds': self._call_seconds},
+                       'image_decoding': self._image_decoding(),
+                       'ui_automation': ui_automation_status(self.config)}
 
     @staticmethod
     def _image_decoding() -> dict:
@@ -91,9 +149,9 @@ class ToolService:
         return {'supported': supported, 'unsupported': unsupported, 'wxgf_decoders': decoders}
 
     def missing_attachments(self, conversation_id: str | None = None, *, kind: str | None = None, limit: int = DEFAULT_RECORDS, cursor: str | None = None) -> dict:
-        """Originals that are not on this Mac, plus how to get each one: open it in WeChat, then refresh."""
+        """Originals that are not on this Mac, plus how to get each one: open it in WeChat, then call again."""
         result = self.queries.list_missing_attachments(conversation_id, kind=kind, limit=limit, cursor=cursor)
-        return result | {'how_to_get': 'Open each item in WeChat on this Mac (conversation, then the message at its time) so WeChat downloads it; the next archive refresh then finds it.',
+        return result | {'how_to_get': 'Open each item in WeChat on this Mac (conversation, then the message at its time) so WeChat downloads it; the next call then finds it.',
                          'open_in_wechat': ui_automation_status(self.config) | {
                                             'command': 'wechat-bridge reveal MESSAGE_ID',
                                             'toggle': 'wechat-bridge ui-automation on|off [--mode background|focus]'}}
@@ -103,6 +161,7 @@ class ToolService:
 
         With offset, source bytes are read from that position, so a file larger
         than max_bytes arrives in parts: follow next_offset until it is None.
+        generation is accepted and ignored: the reference is read live.
         Raises invalid_content_limit, invalid_representation, unsupported_representation,
         invalid_offset or content_too_large.
         """
@@ -111,7 +170,7 @@ class ToolService:
             require_int_range(offset, 0, (1 << 63) - 1, 'invalid_offset')
         if representation not in ('auto', 'source', 'decoded'):
             raise BridgeError('invalid_representation')
-        ref, generation = self.queries.attachment_ref(attachment_id, generation=generation)
+        ref = self.queries.attachment_ref(attachment_id)
         content = ('decoded' if ref.kind == 'image' else 'source') if representation == 'auto' else representation
         if content == 'decoded' and ref.kind != 'image':
             raise BridgeError('unsupported_representation')
@@ -123,7 +182,7 @@ class ToolService:
         with resolve_attachment(ref, self.config, decode=content == 'decoded', max_source_bytes=budget,
                                 digest_cache=self._digests) as result:
             metadata = {'attachment_id': ref.attachment_id, 'message_id': ref.message_id, 'kind': ref.kind,
-                        'generation': generation, 'original_filename': ref.original_filename,
+                        'original_filename': ref.original_filename,
                         'availability': result.availability, 'representation': result.representation,
                         'content_representation': content, 'diagnostic_code': result.diagnostic_code,
                         'source_sha256': result.source_sha256, 'decoded_sha256': result.decoded_sha256,
@@ -149,6 +208,6 @@ class ToolService:
                     raise BridgeError('content_too_large')
                 end = start + len(data)
                 metadata |= {'offset': start, 'total_size': total, 'next_offset': end if end < total else None}
-            uri = f'wechat-attachment://content/{generation}/{attachment_id}/{content}'
+            uri = f'wechat-attachment://content/{attachment_id}/{content}'
             metadata |= {'size': len(data), 'resource_uri': uri + (f'#offset={offset}' if offset else '')}
             return metadata, data

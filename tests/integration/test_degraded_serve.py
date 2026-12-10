@@ -43,11 +43,11 @@ def test_degraded_server_keeps_every_tool_and_reports_the_blocking_code(tmp_path
             for name, arguments in CALLS:
                 result = await client.call_tool(name, arguments)
                 assert result.is_error and result.structured_content == BLOCKED, name
-            # Setup finishes in the same session: tools work at once; the watcher needs a restart.
+            # Setup finishes in the same session: tools read live at once; no restart is needed.
             (state / 'config.moved').rename(state / 'config.json')
             status = await client.call_tool('status', {})
             assert not status.is_error and status.structured_content['ready_for_local_queries']
-            assert status.structured_content['next_action'] == 'restart_server'
+            assert status.structured_content['next_action'] == 'none'
             assert not (await client.call_tool('list_contacts', {})).is_error
             assert not (state / '.archive-watcher.lock').exists()
     asyncio.run(scenario())
