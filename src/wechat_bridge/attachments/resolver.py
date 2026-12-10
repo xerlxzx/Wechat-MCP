@@ -1,9 +1,11 @@
 """No-follow descriptor reads pinned beneath the selected account's media roots."""
+from collections import OrderedDict
 import errno
 import hashlib
 import os
 from pathlib import PurePosixPath
 import stat
+import threading
 
 from ..core.config import reject_symlinks
 from ..core.errors import BridgeError
@@ -57,6 +59,33 @@ def hash_stream(stream, max_bytes):
     return size, sha.hexdigest(), md5.hexdigest()
 
 
+class DigestCache:
+    """Bounded LRU of verified (size, sha256, md5), keyed by attachment id and the descriptor's file identity.
+
+    An entry is stored only after a full hash matched the mapping, so a hit means
+    the same device, inode, size, mtime and ctime as a verified file. Any change
+    to the identity is a miss and forces a full re-verify.
+    """
+    def __init__(self, capacity=32):
+        self._capacity = capacity
+        self._entries = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key):
+        with self._lock:
+            value = self._entries.get(key)
+            if value is not None:
+                self._entries.move_to_end(key)
+            return value
+
+    def put(self, key, value):
+        with self._lock:
+            self._entries[key] = value
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._capacity:
+                self._entries.popitem(last=False)
+
+
 class VerifiedStream:
     """Check the pinned descriptor around every consumer read."""
     def __init__(self, stream, identity):
@@ -88,12 +117,14 @@ class VerifiedStream:
         self._stream.close()
 
 
-def resolve_attachment(ref, config, *, decode=True, max_source_bytes=None):
+def resolve_attachment(ref, config, *, decode=True, max_source_bytes=None, digest_cache=None):
     """Resolve a reference to verified bytes or an explicit non-available result.
 
     Failures map to availability and diagnostic_code instead of raising, except
     content_too_large and invalid_content_limit. Size and digest are checked
     against the mapping, and the file identity is re-checked after hashing and decoding.
+    With a DigestCache, a descriptor whose identity matches an earlier verified
+    hash of the same attachment is not hashed again; the mapping checks still run.
     """
     if max_source_bytes is not None:
         require_int_range(max_source_bytes, 1, MAX_FILE_BYTES, 'invalid_content_limit')
@@ -120,12 +151,20 @@ def resolve_attachment(ref, config, *, decode=True, max_source_bytes=None):
             budget = min(budget, max_source_bytes)
         if before[2] > budget:
             raise BridgeError("content_too_large")
-        size, sha, digest = hash_stream(stream, budget)
-        if before != file_identity(os.fstat(stream.fileno())):
-            raise BridgeError("source_changed")
+        # Keyed by the opened descriptor's identity, never a path stat.
+        cache_key = (ref.attachment_id, before)
+        cached = digest_cache.get(cache_key) if digest_cache is not None else None
+        if cached is None:
+            size, sha, digest = hash_stream(stream, budget)
+            if before != file_identity(os.fstat(stream.fileno())):
+                raise BridgeError("source_changed")
+        else:
+            size, sha, digest = cached
         if (ref.expected_size is not None and size != ref.expected_size
                 or ref.expected_digest is not None and digest != ref.expected_digest.lower()):
             raise BridgeError("attachment_identity_mismatch")
+        if digest_cache is not None and cached is None:
+            digest_cache.put(cache_key, (size, sha, digest))
         result.source_sha256 = sha
         result.verification_basis = "size_and_digest" if ref.expected_digest else "direct_mapping_and_size" if ref.expected_size is not None else "direct_mapping"
         # Thumbnail suffixes stay thumbnails; they never satisfy an original request.

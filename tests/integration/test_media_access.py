@@ -143,3 +143,100 @@ def test_status_reports_wxgf_support_and_ui_automation(tmp_path, monkeypatch, de
     assert ('WXGF' in decoding['supported']) == bool(decoders)
     assert ('WXGF' in decoding['unsupported']) == (not decoders)
     assert status['ui_automation'] == {'enabled': False, 'mode': 'background'}
+
+
+def counted_hashes(monkeypatch):
+    from wechat_bridge.attachments import resolver
+    calls = []
+    real = resolver.hash_stream
+
+    def counting(stream, max_bytes):
+        calls.append(max_bytes)
+        return real(stream, max_bytes)
+    monkeypatch.setattr(resolver, 'hash_stream', counting)
+    return calls
+
+
+def test_later_pages_reuse_the_verified_digest(tmp_path, monkeypatch):
+    _, service = service_case(tmp_path)
+    aid = attachment_id(service, 'file')
+    calls = counted_hashes(monkeypatch)
+    first, data = service.attachment(aid, max_bytes=3, offset=0)
+    assert data == b'tes' and len(calls) == 1
+    last, data = service.attachment(aid, max_bytes=3, offset=3)
+    assert data == b't' and len(calls) == 1
+    assert {k: v for k, v in last.items() if k not in ('offset', 'next_offset', 'size', 'resource_uri')} == \
+        {k: v for k, v in first.items() if k not in ('offset', 'next_offset', 'size', 'resource_uri')}
+
+
+def test_a_modified_file_is_refused_on_a_later_page(tmp_path, monkeypatch):
+    import os
+    case, service = service_case(tmp_path)
+    aid = attachment_id(service, 'file')
+    path = case.config.account_root / 'msg/file/2023-11/test.bin'
+    service.attachment(aid, max_bytes=3, offset=0)
+    stat = path.stat()
+    path.write_bytes(b'evil')  # same size; the mtime is restored, the ctime still moves
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    metadata, data = service.attachment(aid, max_bytes=3, offset=3)
+    assert data is None and metadata['availability'] == 'identity_mismatch'
+
+
+def test_a_changed_identity_forces_a_full_verify(tmp_path, monkeypatch):
+    from tests.integration.test_attachment_io import ref
+    from tests.support.schemas import account_case
+    from wechat_bridge.attachments.resolver import DigestCache, resolve_attachment
+    cfg = account_case(tmp_path)
+    path = cfg.account_root / 'msg/file/test.bin'
+    path.write_bytes(b'test')
+    cache, calls = DigestCache(), counted_hashes(monkeypatch)
+
+    def read():
+        with resolve_attachment(ref('msg/file/test.bin'), cfg, digest_cache=cache) as result:
+            return result.availability, result.handle.read() if result.handle else None
+    assert read() == ('original_available', b'test') and len(calls) == 1
+    assert read() == ('original_available', b'test') and len(calls) == 1
+    path.write_bytes(b'test')  # same bytes, new identity: verified again
+    assert read() == ('original_available', b'test') and len(calls) == 2
+    path.write_bytes(b'evil')  # same size, wrong digest: verified again and refused
+    assert read() == ('identity_mismatch', None) and len(calls) == 3
+    assert read() == ('identity_mismatch', None) and len(calls) == 4  # a refusal is never cached
+
+
+def test_a_swapped_file_is_refused(tmp_path, monkeypatch):
+    import os
+    case, service = service_case(tmp_path)
+    aid = attachment_id(service, 'file')
+    path = case.config.account_root / 'msg/file/2023-11/test.bin'
+    service.attachment(aid, max_bytes=3, offset=0)
+    replacement = path.with_name('replacement.bin')
+    replacement.write_bytes(b'evil')
+    os.replace(replacement, path)
+    metadata, data = service.attachment(aid, max_bytes=3, offset=3)
+    assert data is None and metadata['availability'] == 'identity_mismatch'
+
+
+def test_a_page_read_after_a_cache_hit_still_checks_the_file(tmp_path, monkeypatch):
+    from wechat_bridge.attachments.resolver import DigestCache
+    case, service = service_case(tmp_path)
+    aid = attachment_id(service, 'file')
+    path = case.config.account_root / 'msg/file/2023-11/test.bin'
+    service.attachment(aid, max_bytes=3, offset=0)
+    real_get = DigestCache.get
+
+    def rewrite_after_hit(self, key):
+        value = real_get(self, key)
+        if value is not None:
+            path.write_bytes(b'evil')  # after the identity was taken, before the page is read
+        return value
+    monkeypatch.setattr(DigestCache, 'get', rewrite_after_hit)
+    assert code_of(lambda: service.attachment(aid, max_bytes=3, offset=3)) == 'source_changed'
+
+
+def test_digest_cache_is_bounded():
+    from wechat_bridge.attachments.resolver import DigestCache
+    cache = DigestCache(2)
+    cache.put('a', 1); cache.put('b', 2)
+    assert cache.get('a') == 1
+    cache.put('c', 3)
+    assert (cache.get('a'), cache.get('b'), cache.get('c')) == (1, None, 3)

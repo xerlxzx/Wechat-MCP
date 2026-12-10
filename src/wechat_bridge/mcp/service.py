@@ -2,7 +2,7 @@
 from functools import cached_property
 
 from ..archive.importer import archive_status
-from ..attachments.resolver import resolve_attachment
+from ..attachments.resolver import DigestCache, resolve_attachment
 from ..core.config import Config, read_private_json, reject_symlinks
 from ..core.errors import BridgeError
 from ..core.limits import DEFAULT_RECORDS, MAX_RECORDS, MAX_CONTEXT_NEIGHBORS, MAX_QUERY_CHARACTERS
@@ -29,6 +29,8 @@ class ToolService:
         # watcher_running(config) -> True, False or None (unknown); None skips the restart check.
         self.config = config
         self._watcher_running = watcher_running
+        # Verified digests, so each page of a paged read does not hash the whole file again.
+        self._digests = DigestCache(32)
 
     @cached_property
     def queries(self):
@@ -115,9 +117,11 @@ class ToolService:
             raise BridgeError('unsupported_representation')
         if content == 'decoded' and offset is not None:
             raise BridgeError('invalid_offset')
-        # Paged reads verify the whole file once, then return one window of it.
+        # Paged reads verify the whole file once, then return one window of it; later
+        # pages of the unchanged file reuse the verified digest.
         budget = max_bytes if content == 'source' and offset is None else None
-        with resolve_attachment(ref, self.config, decode=content == 'decoded', max_source_bytes=budget) as result:
+        with resolve_attachment(ref, self.config, decode=content == 'decoded', max_source_bytes=budget,
+                                digest_cache=self._digests) as result:
             metadata = {'attachment_id': ref.attachment_id, 'message_id': ref.message_id, 'kind': ref.kind,
                         'generation': generation, 'original_filename': ref.original_filename,
                         'availability': result.availability, 'representation': result.representation,
