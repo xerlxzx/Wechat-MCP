@@ -41,3 +41,20 @@ def stand_in_installed_release(monkeypatch, tmp_path_factory):
     path.write_bytes(plistlib.dumps({"CFBundleVersion": "270102", "CFBundleShortVersionString": "4.1.15"}))
     monkeypatch.setattr(wechat_4_1, "INFO_PLIST", path)
     monkeypatch.setattr(release, "INFO_PLIST", path)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def host_access_guard():
+    """For the whole session, any open, listdir, scandir or stat of the host's WeChat paths fails."""
+    from tests.support import host_guard
+    host_guard.install()
+    yield host_guard
+    host_guard.uninstall()
+
+
+@pytest.fixture(autouse=True)
+def no_host_access(host_access_guard):
+    """Fail the test if it reached a guarded path, even when the code under test caught the error."""
+    yield
+    hits, host_access_guard.violations[:] = list(host_access_guard.violations), []
+    assert not hits, f"host access during the test: {hits}"
