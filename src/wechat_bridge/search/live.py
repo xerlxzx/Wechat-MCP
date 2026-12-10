@@ -84,6 +84,11 @@ def valid_time(value):
     return type(value) is int and MIN_TIME <= value <= MAX_TIME
 
 
+def _public(record):
+    """public_record without the cached search_text, which only filters by name."""
+    return {k: v for k, v in public_record(record).items() if k != 'search_text'}
+
+
 def _budget(items):
     total = 0
     for item in items:
@@ -395,7 +400,7 @@ class LiveRepository:
         with self._source() as adapter:
             records = self._contacts(adapter)['records']
             selected = [r for r in records if (not query or query in r['search_text']) and (not last or r['contact_id'] > last[0])][:limit + 1]
-            items = [public_record(r) for r in selected[:limit]]
+            items = [_public(r) for r in selected[:limit]]
             _budget(items)
             token = self._token(bound, [selected[limit - 1]['contact_id']]) if len(selected) > limit else None
             return self._result(items, next_cursor=token)
@@ -411,7 +416,7 @@ class LiveRepository:
             _, people = self._people(adapter)
             selected = [r for r in people['records'] if (not query or query in r['search_text']) and (kind is None or r['kind'] == kind)
                         and (not last or r['conversation_id'] > last[0])][:limit + 1]
-            items = [public_record(r) for r in selected[:limit]]
+            items = [_public(r) for r in selected[:limit]]
             _budget(items)
             token = self._token(bound, [selected[limit - 1]['conversation_id']]) if len(selected) > limit else None
             return self._result(items, next_cursor=token)
@@ -423,7 +428,7 @@ class LiveRepository:
             record = self._people(adapter)[1]['by_id'].get(conversation_id)
             if record is None:
                 raise BridgeError('conversation_not_found')
-            return public_record(record)
+            return _public(record)
 
     def get_group(self, conversation_id: str, *, limit: int = DEFAULT_RECORDS, cursor: str | None = None) -> dict:
         """Group record plus a page of locally observed members, ordered by member contact ID; raises group_not_found."""
@@ -448,7 +453,7 @@ class LiveRepository:
             items = [public_record(m) for _, m in selected[:limit]]
             _budget(items)
             token = self._token(bound, selected[limit - 1][0]) if len(selected) > limit else None
-            return self._result(items, next_cursor=token, group=public_record(group))
+            return self._result(items, next_cursor=token, group=_public(group))
 
     # ---- messages ---------------------------------------------------------------------------------------------
 
@@ -761,7 +766,10 @@ class LiveRepository:
             else:
                 state = self._attachment_index(adapter, people)
                 refs = []
-                start = prefix(last[0]) if last else 0
+                start = 0
+                if last:
+                    # A scan point covers every ID with its prefix, so resume after that prefix.
+                    start = prefix(last[0]) + (1 if last[0].endswith(SCAN_POINT_FILL) else 0)
                 entries = state['index'].items_from(start)
                 done = False
                 while not done:

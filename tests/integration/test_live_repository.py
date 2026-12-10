@@ -113,25 +113,40 @@ def test_system_notice_search_scans_newest_first(tmp_path, monkeypatch):
     assert {i["type"] for i in items} == {"system"}
 
 
-def test_soft_deadline_pages_are_partial_and_resume_without_loss_or_repeats(tmp_path, monkeypatch):
+def soft_deadline_case(tmp_path, monkeypatch):
+    """A live case with extra search candidates, one of them stale in the text index."""
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES"
+          "(3,2003,1,1,1700001000,'alpha one',0),(4,2004,1,1,1700001100,'alpha two',0),"
+          "(5,2005,1,1,1700001200,'alpha three',0),(6,2006,1,1,1700001300,'alpha four',0)")
+    sync_text_index(cfg)
+    write(cfg, "message/message_0.db", f"UPDATE {DIRECT_TABLE} SET message_content='beta four' WHERE local_id=6")
+    return repository
+
+
+@pytest.mark.parametrize("scanner", ["timeline", "search", "attachments", "missing"])
+def test_each_scanner_returns_partial_pages_near_the_deadline_without_loss_or_repeats(tmp_path, monkeypatch, scanner):
     from wechat_bridge.search import live
-    _, repository = live_case(tmp_path, monkeypatch)
+    repository = soft_deadline_case(tmp_path, monkeypatch)
     room = conversation(repository, "group")
-    calls = [
-        lambda: pages(repository.get_messages, room, limit=2),
-        lambda: pages(repository.get_messages, room, type="image", limit=1),
-        lambda: pages(repository.search_messages, "line", limit=1),
-        lambda: pages(repository.list_attachments, limit=2),
-        lambda: pages(repository.list_missing_attachments, limit=1),
-    ]
-    complete = [call()[0] for call in calls]
+    call = {
+        # 'unsupported' has no SQL filter, so rows are dropped after decoding.
+        "timeline": lambda: pages(repository.get_messages, room, type="unsupported", limit=1),
+        # The stale candidate is dropped on its decoded text.
+        "search": lambda: pages(repository.search_messages, "alpha", limit=2),
+        "attachments": lambda: pages(repository.list_attachments, limit=2),
+        "missing": lambda: pages(repository.list_missing_attachments, limit=1),
+    }[scanner]
+    complete, _ = call()
+    assert complete
+    monkeypatch.setattr(live, "DECODE_BATCH", 1)
     monkeypatch.setattr(live.budget, "soft_expired", lambda: True)
-    partial = False
-    for call, expected in zip(calls, complete):
-        items, results = call()
-        assert without_times(items) == without_times(expected)
-        partial |= any(r["scan_incomplete"] for r in results)
-    assert partial
+    items, results = call()
+    assert any(r["scan_incomplete"] for r in results)
+    assert without_times(items) == without_times(complete)
+    if scanner == "search":
+        # Same position; shorter text first; then newest first.
+        assert [i["excerpt"] for i in items] == ["alpha two", "alpha one", "alpha three"]
 
 
 def test_missing_attachments_are_newest_first_with_where_to_find_them(tmp_path, monkeypatch):
