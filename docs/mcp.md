@@ -125,8 +125,36 @@ and `unreadable` give `run_verify_keys`. `verify-keys` then adds the key from a
 saved master secret, or asks for setup consent when it cannot.
 `unsupported_schema` gives `wait_for_project_update`.
 Timelines, context and attachments do not need the index. A search with
-`type` `system` reads group notices from the message tables instead, newest
-first.
+`type` `system` reads system notices and pats from the message tables instead,
+newest first. A search without `type` `system` uses WeChat's index, which may
+not hold them.
+
+### Message types
+
+Each message has a `type` and its raw WeChat type in `source_type`.
+
+| `type` | Source | `text` |
+| --- | --- | --- |
+| `text` | Plain text | The text |
+| `image` | Image | `null` |
+| `file` | File | The file name |
+| `reply` | A reply that quotes another message | The reply text; the quote is in `reply` |
+| `voice`, `video` | Voice or video message | `null` |
+| `system` | A system notice from WeChat (raw type 10000), or a pat | One readable line, for example `"Alice" invited "Bob" to the group` |
+| `unsupported` | A type or variant the bridge cannot read | `null`, with a code in `diagnostic_codes` |
+
+A system notice has `sender_id` `null`, because WeChat writes it and no member
+sends it. A pat keeps the `sender_id` of the member who sent the pat. The text
+of a system notice comes from plain notice text, a recall notice, or a group
+notice template filled with the member names that the notice holds. The text never holds XML or
+WeChat IDs. A notice or pat that the bridge cannot read this way stays in the
+timeline as `unsupported`, with `text` `null` and one of these codes:
+`unsupported_system_message`, `unsupported_system_type` (another kind of
+notice), `unsupported_system_template` (a template whose names are missing or
+ambiguous), `unsupported_system_variant` (empty text, or text that holds markup),
+`unsupported_system_prefix` (markup after a line that is not a known user name),
+or `payload_too_large` (notice text over 4,096 characters, or a member name over
+256 characters).
 
 ## Limits
 
