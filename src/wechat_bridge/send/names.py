@@ -27,7 +27,8 @@ _ZWJ = "‍"
 _SKIN_TONES = range(0x1F3FB, 0x1F400)
 
 
-def _ignorable(c: str) -> bool:
+def ignorable(c: str) -> bool:
+    """True for a Unicode Default_Ignorable_Code_Point; the send text check uses it too."""
     point = ord(c)
     return any(low <= point <= high for low, high in _DEFAULT_IGNORABLE)
 
@@ -36,7 +37,7 @@ def name_key(value: str) -> str:
     """The look-alike skeleton of a name; see the module docstring."""
     folded = unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", value).casefold())
     return "".join(c for c in folded
-                   if not (c.isspace() or unicodedata.category(c) in _DROPPED_CATEGORIES or _ignorable(c)))
+                   if not (c.isspace() or unicodedata.category(c) in _DROPPED_CATEGORIES or ignorable(c)))
 
 
 def emoji_joiner(value: str, index: int) -> bool:
@@ -54,6 +55,6 @@ def unsafe_name(value: str) -> bool:
         if c == _ZWJ and emoji_joiner(value, index):
             continue
         category = unicodedata.category(c)
-        if category in _UNSAFE_CATEGORIES or (_ignorable(c) and category != "Mn"):
+        if category in _UNSAFE_CATEGORIES or (ignorable(c) and category != "Mn"):
             return True
     return False

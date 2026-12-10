@@ -111,6 +111,12 @@ def test_sent_direct_and_group_chat_in_order_on_the_checked_process(tmp_path):
     'a\u200bb', 'a\u200cb', 'a\u2060b', 'a\u2061b', 'a\u2062b', 'a\u2063b', 'a\u2064b',   # zero-width
     'a\ufeffb', 'a\u180eb', 'a\u00adb',                                     # BOM, Mongolian separator, soft hyphen
     'a\u200db', '\u200d\U0001f600', '\U0001f600\u200d', '\u4f60\u200d\u597d',     # ZWJ outside an emoji pair
+    'a\ufe00b', 'a\ufe0db', 'a\ufe0f', 'a\ufe0e', '\ufe0fa', '\u4f60\ufe0f', '1\ufe0f',     # variation selectors off an emoji
+    'a\u2028b', 'a\u2029b',                                                 # line and paragraph separators (Zl, Zp)
+    'a\u3164b', 'a\u115fb', 'a\u1160b', 'a\uffa0b',                         # Hangul fillers (default ignorable)
+    'a\ufff9b', 'a\ufffab', 'a\ufffbb',                                     # interlinear annotation (Cf)
+    'a\U0001d173b', 'a\U0001d17ab', 'a\u034fb', 'a\u17b4b',                 # other default ignorables
+    'a\U000e0020b', 'a\U000e0fffb',                                        # tag and ignorable plane-14 tail
 ])
 def test_invalid_text_is_refused_before_any_ui_step(tmp_path, text):
     sender, driver, *_ = build(tmp_path)
@@ -121,7 +127,8 @@ def test_invalid_text_is_refused_before_any_ui_step(tmp_path, text):
 @pytest.mark.parametrize('text', [
     '\u4f60\u597d\uff0c\u4e16\u754c', 'hello\nworld', '\u2764\ufe0f', '\u263a\ufe0e',
     '\U0001f468\u200d\U0001f469\u200d\U0001f467', '\U0001f469\U0001f3fd\u200d\U0001f4bb',
-    '\U0001f3f3\ufe0f\u200d\U0001f308', 'caf\u0065\u0301',
+    '\U0001f3f3\ufe0f\u200d\U0001f308', 'caf\u0065\u0301', '\u00a9\ufe0f', '1\ufe0f\u20e3', '#\ufe0f\u20e3',
+    '\u4f60\u597d\n\u2764\ufe0f\n', 'a b\u3000c',
 ])
 def test_emoji_joiners_variation_selectors_and_cjk_are_accepted(text):
     assert check_text(text) == text

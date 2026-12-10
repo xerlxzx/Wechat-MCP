@@ -9,7 +9,7 @@ import unicodedata
 from ..core.errors import BridgeError
 from .driver import UiDriver, UiError, WindowState
 from .log import SendLog
-from .names import emoji_joiner, unsafe_name
+from .names import emoji_joiner, ignorable, unsafe_name
 
 MAX_TEXT_CHARACTERS = 2000
 CONFIRM_SECONDS = 3.0
@@ -44,28 +44,41 @@ def ui_refusal(code: str) -> str:
     return UI_REFUSALS.get(code, "refused_ui_unavailable")
 
 
-# Code points that can hide or reorder text in a message: bidi controls, zero-width and invisible characters (a
-# hidden-bit channel), tag characters (hidden ASCII) and the variation selectors supplement (hidden bytes).
-# U+FE0E and U+FE0F stay allowed, and U+200D only between two emoji (names.emoji_joiner).
-_HIDDEN = frozenset({0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A),
-                     0x00AD, 0x180E, 0x200B, 0x200C, *range(0x2060, 0x2065), 0xFEFF})
-_HIDDEN_RANGES = ((0xE0000, 0xE007F), (0xE0100, 0xE01EF))
-# Controls (except newline), surrogates, private use and unassigned code points (Python's Unicode data).
-_TEXT_CATEGORIES = frozenset({"Cc", "Cs", "Co", "Cn"})
+# A message may not hold a code point that can hide or reorder text: every Default_Ignorable_Code_Point and every
+# character in Cc (C0 and C1 controls, except newline), Cf, Zl, Zp, Co, Cn (unassigned in Python's Unicode data) and
+# Cs. Exceptions: U+FE0E and U+FE0F directly after an emoji base (a symbol, So, or a keycap digit, # or * followed by
+# U+20E3), and U+200D between two emoji (names.emoji_joiner).
+_TEXT_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cn", "Cs"})
+_PRESENTATION = ("\ufe0e", "\ufe0f")
+_KEYCAP_BASES = frozenset("0123456789#*")
 
 
-def _hidden(c: str) -> bool:
-    point = ord(c)
-    return (point in _HIDDEN or any(low <= point <= high for low, high in _HIDDEN_RANGES)
-            or (c != "\n" and unicodedata.category(c) in _TEXT_CATEGORIES))
+def _presentation_selector(text: str, index: int) -> bool:
+    if index == 0:
+        return False
+    before = text[index - 1]
+    if unicodedata.category(before) == "So":
+        return True
+    return before in _KEYCAP_BASES and text[index + 1:index + 2] == "\u20e3"
+
+
+def _hidden(text: str, index: int) -> bool:
+    c = text[index]
+    if c == "\n" or not (unicodedata.category(c) in _TEXT_CATEGORIES or ignorable(c)):
+        return False
+    if c in _PRESENTATION:
+        return not _presentation_selector(text, index)
+    if c == "\u200d":
+        return not emoji_joiner(text, index)
+    return True
 
 
 def check_text(text) -> str:
-    """Non-empty text of at most 2000 characters with no control character except newline and no code point that
-    hides or reorders text (see _HIDDEN and _TEXT_CATEGORIES); raises invalid_text."""
+    """Non-empty text of at most 2000 characters with no code point that can hide or reorder text (see
+    _TEXT_CATEGORIES); raises invalid_text."""
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT_CHARACTERS:
         raise BridgeError("invalid_text")
-    if any(_hidden(c) or (c == "\u200d" and not emoji_joiner(text, i)) for i, c in enumerate(text)):
+    if any(_hidden(text, i) for i in range(len(text))):
         raise BridgeError("invalid_text")
     return text
 
