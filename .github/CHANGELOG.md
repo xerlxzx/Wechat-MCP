@@ -94,6 +94,19 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   dictionary, now gives `source_version_unavailable` instead of an
   unhandled exception.
 
+### Fixed
+
+- **Group system notices no longer leak source usernames or raw markup.** In
+  a group, a system notice (`source_type` `10000`) that starts with a
+  `name:` line naming the room, a member or another source username now drops
+  that line. A notice whose body is markup, such as a template notice, is now
+  kept as an `unsupported` record with `unsupported_message_type` and no text,
+  as direct-chat markup notices already were. Before, both reached `text` in
+  `get_messages`, `get_context` and `search_messages`, and the search index.
+  The adapter version is now `-v4`; the next `archive-refresh`, or the next
+  refresh by the watcher, rebuilds every row and its search entries. The
+  previous generation keeps the old rows until the refresh after that.
+
 ## [0.1.2] - 2026-10-24
 
 ### Fixed

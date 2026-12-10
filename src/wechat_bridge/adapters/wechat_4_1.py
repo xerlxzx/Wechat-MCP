@@ -25,7 +25,7 @@ from .models import Contact, Conversation, Membership, SourceRef
 from .schema import SchemaDescriptor, MSG_TABLE, inspect_schema
 from .wire import parse_fields
 
-ADAPTER_VERSION = "wechat-4.1.15-4.2.0-270102-270135-270348-v3"
+ADAPTER_VERSION = "wechat-4.1.15-4.2.0-270102-270135-270348-v4"
 # SUPPORTED_RELEASES (source/release.py) binds each accepted build to its exact version string.
 SUPPORTED_BUILDS = frozenset(SUPPORTED_RELEASES)
 # A build missing from SUPPORTED_RELEASES is accepted provisionally only when its
@@ -493,6 +493,25 @@ class Wechat41Adapter:
         key = (reply.account_id, reply.conversation_id, reply.target_server_id)
         return resolve_replies((reply,), {key: tuple(candidates)})[0]
 
+    @staticmethod
+    def _notice_prefix_usernames(tx, rows):
+        """Name2Id usernames of this shard that open a system notice as a "name:\\n" prefix."""
+        from .messages import decode_payload, payload_text
+        prefixes = set()
+        for row in rows:
+            if row["local_type"] == 10000:
+                try:
+                    head, sep, _ = payload_text(decode_payload(row["message_content"], row["WCDB_CT_message_content"])).partition(":\n")
+                except BridgeError:
+                    continue
+                if sep and head:
+                    prefixes.add(head)
+        if not prefixes:
+            return frozenset()
+        found = tx.query("SELECT DISTINCT user_name FROM Name2Id WHERE user_name IN (" + ",".join("?" for _ in prefixes) + ")",
+                         tuple(sorted(prefixes)), max_rows=len(prefixes))
+        return frozenset(r["user_name"] for r in found)
+
     def _message_stream(self, schema, table, username, batch_size):
         """Yield one table's messages ordered by (time valid, time, local_id) in two passes.
 
@@ -527,10 +546,12 @@ class Wechat41Adapter:
                             value = sender["user_name"]
                             if isinstance(value, str) and value and "\0" not in value:
                                 self.identities.add_sender(schema.database_id, sender["rowid"], value)
+                    shard_usernames = self._notice_prefix_usernames(tx, rows) if username.endswith("@chatroom") else frozenset()
                 for row in rows:
                     server = str(row["server_id"]) if row["server_id"] else None
                     source = SourceRef(reader.db.account_id, schema.database_id, table, str(row["local_id"]), server, observed)
-                    message = decode_message(row | {"timestamp_unit": "seconds"}, source, self.identities)
+                    message = decode_message(row | {"timestamp_unit": "seconds", "bridge_shard_usernames": shard_usernames},
+                                             source, self.identities)
                     if message.reply:
                         message = replace(message, reply=self._resolve_reply(message.reply, username))
                     yield message

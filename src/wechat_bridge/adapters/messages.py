@@ -119,7 +119,17 @@ def decode_message(row, source, identities) -> Message:
         base_type = raw_type & 0xffffffff if type(raw_type) is int else None
         if raw_type == 1:
             message = replace(message, type="text", text=text)
-        elif raw_type == 10000 and not text.lstrip().startswith("<"):
+        elif raw_type == 10000:
+            # A group notice may still carry a source username prefix (the room's or a
+            # member's); drop it. Markup after any prefix is never returned as text.
+            head, sep, body = text.partition(":\n")
+            while kind == "group" and sep and (head == username or head.startswith("wxid_")
+                                               or head.endswith(("@chatroom", "@openim"))
+                                               or head in row.get("bridge_shard_usernames", ())):
+                text = body
+                head, sep, body = text.partition(":\n")
+            if text.lstrip().startswith("<") or (sep and body.lstrip().startswith("<")):
+                raise BridgeError("unsupported_message_type")
             message = replace(message, type="system", text=text)
         elif base_type == 3:
             root = parse_xml(data)

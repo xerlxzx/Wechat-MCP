@@ -153,3 +153,32 @@ def test_normalized_search_excerpt_contains_original_match(tmp_path, prefix, ori
     assert hit['excerpt'] in text
     assert len(hit['excerpt']) <= 240
     assert hit['excerpt_is_partial']
+
+
+def test_group_notice_markup_and_usernames_stay_out_of_text_and_index(tmp_path):
+    import json
+    from wechat_bridge.archive.importer import refresh_archive
+    from wechat_bridge.archive.store import Archive
+    from wechat_bridge.search.repository import QueryRepository
+    cfg = import_case(tmp_path)
+    template = ('fictional-room@chatroom:\n<sysmsg type="sysmsgtemplate"><template>$a$ joined</template>'
+                '<username>wxid_synthetic0</username></sysmsg>')
+    with Engine(cfg.account_root / 'db_storage/message/message_0.db') as writer:
+        writer.run(f"INSERT INTO {TABLE}(local_id,server_id,local_type,real_sender_id,create_time,message_content,WCDB_CT_message_content) "
+                   f"VALUES(3,126,10000,1,1700000002,'{template}',0),"
+                   f"(4,127,10000,1,1700000003,'fictional-bob:\nsynthetic notice',0),"
+                   f"(5,128,10000,3,1700000004,'plain synthetic notice',0)")
+    assert refresh_archive(cfg, adapter_factory=factory)['status'] == 'complete'
+    with Archive(cfg).connection() as db:
+        messages = [json.loads(r['data']) for r in db.execute('SELECT data FROM messages')]
+        indexed = [r[0] for r in db.execute('SELECT normalized FROM record_search WHERE kind="messages"')]
+    notices = {m['source']['local_id']: m for m in messages if m['source_type'] == '10000'}
+    assert notices['3']['text'] is None and notices['3']['parse_status'] == 'unsupported'
+    assert notices['4']['text'] == 'synthetic notice'
+    assert notices['5']['text'] == 'plain synthetic notice'
+    for value in [json.dumps(messages)] + indexed:
+        assert 'wxid' not in value and 'sysmsg' not in value and 'fictional-bob' not in value
+    repo = QueryRepository(cfg)
+    for query in ('wxid_synthetic0', 'synthetic0', 'sysmsg', 'fictional-bob'):
+        assert repo.search_messages(query)['items'] == []
+    assert len(repo.search_messages('synthetic notice')['items']) == 2
