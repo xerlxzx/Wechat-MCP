@@ -50,7 +50,7 @@ def run_probe(tmp_path, body, *, root=None, headers=""):
         create_database(root / "fixture.db", wal=False).close()
     lldb_python = subprocess.check_output(["/usr/bin/lldb", "-P"], text=True).strip()
     result = subprocess.run([
-        "/usr/bin/python3", str(Path(lldb_capture.__file__)),
+        "/usr/bin/python3", "-s", str(Path(lldb_capture.__file__)),
         "--exe", str(executable),
         "--out", str(directory / "captured.json"),
         "--owned", str(directory / "owned.json"), "--timeout", "10",
@@ -107,7 +107,7 @@ def test_native_capture_hands_over_nothing_once_setup_run_has_gone(tmp_path):
         "child = subprocess.Popen(sys.argv[3:], stdin=subprocess.PIPE, stdout=log, stderr=log,\n"
         "                         start_new_session=True)\n"
         "child.stdin.write(sys.argv[1].encode() + b'\\n'); child.stdin.close()\n")
-    subprocess.run([sys.executable, str(wrapper), str(root), str(log), "/usr/bin/python3",
+    subprocess.run([sys.executable, str(wrapper), str(root), str(log), "/usr/bin/python3", "-s",
                     str(Path(lldb_capture.__file__)), "--exe", str(executable),
                     "--out", str(directory / "captured.json"), "--owned", str(directory / "owned.json"),
                     "--timeout", "20"],
