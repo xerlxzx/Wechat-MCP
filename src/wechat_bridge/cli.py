@@ -212,12 +212,14 @@ def main(argv: list[str] | None = None) -> int:
                     from .setup.capture import run_capture
                     outcome = run_capture(plan)
                     result = {"status": outcome.status, "recovery_status": outcome.recovery_status,
-                              "key_copies_removed": outcome.key_copies_removed}
+                              "key_copies_removed": outcome.key_copies_removed,
+                              "app_copy_removed": outcome.app_copy_removed}
                     result["next_action"] = setup_outcome_action(outcome.status, outcome.recovery_status, args.state_dir)
                 else:
                     from .setup.recovery import recover_setup
                     outcome = recover_setup(plan)
-                    result = {"status": outcome.status, "key_copies_removed": outcome.key_copies_removed}
+                    result = {"status": outcome.status, "key_copies_removed": outcome.key_copies_removed,
+                              "app_copy_removed": outcome.app_copy_removed}
                     result["next_action"] = (doctor_action(doctor(args.state_dir), args.state_dir)
                                              if outcome.status == "recovered"
                                              else setup_outcome_action(outcome.status, "recovered", args.state_dir))

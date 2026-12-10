@@ -216,3 +216,120 @@ def test_only_the_cli_and_setup_load_the_secret():
                    if p.name != "keys.py" and any(name in p.read_text(encoding="utf-8") for name in
                        ("load_master_secrets", "verify_with_master_secrets", "MASTER_SECRETS_FILE")))
     assert users == ["cli.py"]
+
+
+def setup_case(tmp_path, secrets):
+    """A prepared setup whose fake capture returns derived keys plus the given master-secret candidates."""
+    from tests.support.setup import FakeBackend
+    from wechat_bridge.setup.prepare import prepare_setup
+    cfg = account(tmp_path)
+    inventory = discover(cfg)
+    backend = FakeBackend(tmp_path)
+    backend.candidates = {db.relative_path: {"enc_key": k.derive_entry(db, PASSPHRASE).raw_key.hex()}
+                          for db in inventory.databases}
+    backend.master_secrets = [s.hex() for s in secrets]
+    backend.running = False
+    return prepare_setup(cfg, inventory, backend=backend), backend
+
+
+def no_secret_in_plan(plan):
+    return not any(PASSPHRASE.hex().encode() in p.read_bytes() or PASSPHRASE in p.read_bytes()
+                   for p in plan.directory.rglob("*") if p.is_file() and not p.is_symlink())
+
+
+def test_capture_stores_a_confirmed_secret_and_leaves_no_copy(tmp_path):
+    from wechat_bridge.setup.capture import run_capture
+    plan, backend = setup_case(tmp_path, [PASSPHRASE])
+    assert run_capture(plan, backend=backend).status == "verified"
+    assert k.load_master_secrets(plan.config) == {account_id(plan.config): PASSPHRASE}
+    assert stat.S_IMODE((plan.config.state_dir / k.MASTER_SECRETS_FILE).stat().st_mode) == 0o600
+    assert not (plan.directory / "captured.json").exists()
+    assert no_secret_in_plan(plan)
+
+
+def test_partial_capture_stores_the_secret_and_leaves_no_copy(tmp_path):
+    from wechat_bridge.setup.capture import run_capture
+    plan, backend = setup_case(tmp_path, [PASSPHRASE])
+    backend.candidates.popitem()   # one database has no key: coverage stays partial
+    assert run_capture(plan, backend=backend).status == "partial_coverage"
+    assert not (plan.directory / "captured.json").exists()
+    assert no_secret_in_plan(plan)
+    assert list(k.load_master_secrets(plan.config).values()) == [PASSPHRASE]
+
+
+def test_unconfirmed_candidate_is_dropped(tmp_path):
+    from wechat_bridge.setup.capture import run_capture
+    plan, backend = setup_case(tmp_path, [b"not a real passphrase"])
+    assert run_capture(plan, backend=backend).status == "verified"
+    assert k.load_master_secrets(plan.config) == {}
+    assert not (plan.config.state_dir / k.MASTER_SECRETS_FILE).exists()
+
+
+@pytest.mark.parametrize("rows", [["zz"], "00ff", [7], ["00" * 257], [""]])
+def test_malformed_candidates_fail_capture_without_storing(tmp_path, rows):
+    from wechat_bridge.setup.capture import run_capture
+    plan, backend = setup_case(tmp_path, [])
+    backend.master_secrets = rows
+    assert run_capture(plan, backend=backend).status == "invalid_capture_output"
+    assert k.load_master_secrets(plan.config) == {}
+
+
+def test_secret_is_scrubbed_when_a_later_step_fails(tmp_path):
+    from wechat_bridge.setup.capture import run_capture
+    plan, backend = setup_case(tmp_path, [PASSPHRASE])
+    backend.master_secrets = [PASSPHRASE.hex(), "zz"]      # one real secret beside a malformed row
+    assert run_capture(plan, backend=backend).status == "invalid_capture_output"
+    assert no_secret_in_plan(plan)
+    assert k.load_master_secrets(plan.config) == {}
+
+
+def test_secret_is_scrubbed_when_the_capture_step_itself_fails_after_writing(tmp_path):
+    from wechat_bridge.setup.capture import run_capture
+    plan, backend = setup_case(tmp_path, [PASSPHRASE])
+    write = backend.capture
+    def write_then_time_out(p):
+        write(p)
+        raise BridgeError("capture_timeout")
+    backend.capture = write_then_time_out
+    assert run_capture(plan, backend=backend).status == "capture_timeout"
+    assert no_secret_in_plan(plan)
+    assert k.load_master_secrets(plan.config) == {}
+
+
+def test_secret_is_scrubbed_when_the_source_changed_mid_capture(tmp_path):
+    from wechat_bridge.setup.capture import run_capture
+    plan, backend = setup_case(tmp_path, [PASSPHRASE])
+    write = backend.capture
+    def write_then_rebuild(p):
+        write(p)
+        rebuild(p.config, "contact/contact.db")
+    backend.capture = write_then_rebuild
+    assert run_capture(plan, backend=backend).status == "source_changed"
+    assert no_secret_in_plan(plan)
+    assert k.load_master_secrets(plan.config) == {}
+
+
+def test_a_killed_helpers_temp_file_is_removed_on_a_failed_capture(tmp_path):
+    from wechat_bridge.setup.capture import run_capture
+    plan, backend = setup_case(tmp_path, [PASSPHRASE])
+    def die_mid_write(p):
+        (p.directory / "captured.new").write_text(PASSPHRASE.hex())
+        raise BridgeError("capture_timeout")
+    backend.capture = die_mid_write
+    assert run_capture(plan, backend=backend).status == "capture_timeout"
+    assert not (plan.directory / "captured.new").exists()
+
+
+def test_setup_run_output_holds_no_secret(tmp_path, capsys, monkeypatch):
+    from wechat_bridge.cli import main
+    from wechat_bridge.setup import capture, prepare
+    plan, backend = setup_case(tmp_path, [PASSPHRASE])
+    real = capture.run_capture
+    monkeypatch.setattr(capture, "run_capture", lambda p, **kw: real(p, backend=backend))
+    monkeypatch.setattr(prepare, "load_setup", lambda cfg, plan_id: plan)  # the plan names a fake app
+    main(["--state-dir", str(plan.config.state_dir), "setup", "run", "--plan-id", plan.plan_id])
+    output = capsys.readouterr().out
+    result = json.loads(output)
+    assert result.get("status") == "verified", result
+    assert result["app_copy_removed"] is True
+    assert PASSPHRASE.hex() not in output and PASSPHRASE.decode() not in output
