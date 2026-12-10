@@ -101,8 +101,8 @@ successful open, or it is refused (see
 [Provisional builds](../docs/compatibility.md#provisional-builds)). Support
 depends on a build number plus explicit required column mappings and identity
 constraints, in `src/wechat_bridge/adapters/wechat_4_1.py` (`select_adapter`).
-One adapter exists today, for the 4.1.15 and 4.2.0 line. A different major format needs a
-new adapter module, which is a design change to discuss first.
+One adapter exists today, for the 4.1.15 and 4.2.0 line. A different major
+format needs a new adapter module, which is a design change to discuss first.
 
 1. **Collect evidence with ordinary reads only**, on your own account:
    `uv run wechat-bridge doctor` (build number), `verify-keys` (saved keys
@@ -110,9 +110,10 @@ new adapter module, which is a design change to discuss first.
    declared-type and primary-key structure against the tested build. See the
    build 270135 entry in [docs/compatibility.md](../docs/compatibility.md) for the
    level of evidence expected.
-2. **Schema identical:** add the build and its version to `SUPPORTED_RELEASES`, bump
-   `ADAPTER_VERSION`, update the module docstring, and add or extend a test that
-   covers selecting the adapter for the new build.
+2. **Schema identical:** add the build and its version to
+   `SUPPORTED_RELEASES`, bump `ADAPTER_VERSION`, update the module docstring,
+   and add or extend a test that covers selecting the adapter for the new
+   build.
 3. **Schema differs:** add the new required mappings and hand-authored synthetic
    schemas under `tests/support/`; do not copy a real schema dump that embeds
    your data. Unknown interpreted columns report `partial`; missing mandatory

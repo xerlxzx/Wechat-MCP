@@ -94,8 +94,8 @@ Steps 6 and 7 run at query time and never touch the source databases.
   `identity`, `wire`).
 - **Does:** checks the installed build (270102 or 270135 of 4.1.15, or 270348
   of 4.2.0; an unlisted 4.x build only provisionally, when its schema matches
-  the recorded one), observes each schema against a whitelist, decodes message content (including
-  Zstandard text, XML and protobuf), and derives opaque IDs
+  the recorded one), observes each schema against a whitelist, decodes message
+  content (including Zstandard text, XML and protobuf), and derives opaque IDs
   (`<kind>_<64 hex>`) with keyed HMAC-SHA256 from the secret in `identity.json`.
   `attachments/mapping` turns resource and hardlink rows into attachment
   references.

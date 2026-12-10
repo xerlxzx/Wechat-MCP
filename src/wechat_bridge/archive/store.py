@@ -6,7 +6,7 @@ import sqlite3
 
 from ..core.clock import now_utc
 from ..core.config import Config, check_private_fd, ensure_private_dir, reject_symlinks
-from ..core.errors import BridgeError
+from ..core.errors import BridgeError, REFUSAL_REASONS
 from ..core.serialize import compact_json
 
 KINDS = {'contacts': 'contact_id', 'conversations': 'conversation_id',
@@ -200,11 +200,17 @@ class Archive:
                 keep.append(previous[0])
             db.execute('DELETE FROM generations WHERE generation NOT IN (' + ','.join('?' for _ in keep) + ')', keep)
 
-    def fail(self, generation: int, code: str) -> None:
-        """Mark a building generation failed with `code` and drop its rows; the active generation is untouched."""
+    def fail(self, generation: int, code: str, *, reason: str | None = None) -> None:
+        """Mark a building generation failed with `code` and drop its rows; the active generation is untouched.
+
+        reason, a redacted REFUSAL_REASONS word, is kept in the failed generation's metadata.
+        """
+        if reason is not None and reason not in REFUSAL_REASONS:
+            raise BridgeError('invalid_parameters')
         with self.connection(write=True) as db:
             self._require_building(db, generation)
-            db.execute('UPDATE generations SET state="failed",error=? WHERE generation=?', (code, generation))
+            db.execute('UPDATE generations SET state="failed",error=?,metadata=? WHERE generation=?',
+                       (code, encode({'reason': reason}) if reason else None, generation))
             # Failed stages retain diagnostics, not a second partial archive.
             for kind in KINDS:
                 db.execute(f'DELETE FROM {kind} WHERE generation=?', (generation,))
@@ -216,13 +222,18 @@ class Archive:
             latest = db.execute('SELECT * FROM generations ORDER BY generation DESC LIMIT 1').fetchone()
             row = db.execute('SELECT * FROM generations WHERE generation=?', (active,)).fetchone()
             metadata = json.loads(row['metadata']) if row else {}
+            failed = bool(latest and latest['state'] == 'failed')
+            failure = json.loads(latest['metadata']) if failed and latest['metadata'] else {}
             return {'active_generation': active, 'account_id': row['account_id'] if row else None,
                     'published_at': row['published_at'] if row else None,
-                    'last_refresh_error': latest['error'] if latest and latest['state'] == 'failed' else None,
+                    'last_refresh_error': latest['error'] if failed else None,
+                    'last_refresh_reason': failure.get('reason') if failure.get('reason') in REFUSAL_REASONS else None,
                     'refresh_in_progress': bool(latest and latest['state'] == 'building'),
                     'counts': metadata.get('counts', {}), 'coverage': metadata.get('coverage', {}),
                     'source_observations': metadata.get('source_observations', {}),
-                    'adapter_status': metadata.get('adapter_status'), 'source_fingerprint': metadata.get('source_fingerprint')}
+                    'adapter_status': metadata.get('adapter_status'), 'adapter_version': metadata.get('adapter_version'),
+                    'source_fingerprint': metadata.get('source_fingerprint')}
+
 
 
 class ArchiveWriter:

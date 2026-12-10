@@ -29,8 +29,8 @@ returns the same fields plus the saved key count.
 | You see | What it means | Safe next step |
 | --- | --- | --- |
 | `invalid_private_state` | `config.json` is missing or unreadable. | Run `uv run wechat-bridge discover`. It reads no messages. |
-| `setup_required` | `keys.json` does not exist. No capture has finished on this Mac. | Run the setup procedure once. If you had keys before, stop: do not recreate the file, and see [setup.md](setup.md#when-to-run-setup). |
-| `key_coverage_incomplete`, or `verify-keys` exits 2 with `"ready": false` | A required database has no verified key. WeChat may have created a new message shard. | Run `verify-keys` again and read `issues`. If a required database still shows `missing_key`, run setup once. Saved keys stay in place. |
+| `setup_required` | `keys.json` does not exist. No capture has finished on this Mac. | Run the setup procedure once, on WeChat 4.1.15 only: setup is not validated on 4.2.0. If you had keys before, stop: do not recreate the file, and see [setup.md](setup.md#when-to-run-setup). |
+| `key_coverage_incomplete`, or `verify-keys` exits 2 with `"ready": false` | A required database has no verified key. WeChat may have created a new message shard. | Run `verify-keys` again and read `issues`. If a required database still shows `missing_key` on 4.1.15, run setup once; saved keys stay in place. On 4.2.0, do not run setup: it is not validated there. The bridge keeps serving the last complete archive; wait for a project update. |
 | `invalid_key_manifest` | `keys.json` failed validation. | Do not edit or delete it. Stop and report. Deleting it forces a new capture. |
 | `unsupported_build` | The installed WeChat is not 4.1.15 build 270102 or 270135 or 4.2.0 build 270348, and either its schema does not match the recorded schema, no recorded schema exists, or its saved keys are missing or incomplete. | Wait for a project update. Setup cannot fix this and no downgrade is needed. See [compatibility.md](compatibility.md). |
 | `source_version_unavailable` | The bridge could not read `/Applications/WeChat.app/Contents/Info.plist`. | Check that WeChat is installed in `/Applications`, then run `doctor`. |
@@ -63,6 +63,7 @@ returns the same fields plus the saved key count.
 | You see | What it means | Safe next step |
 | --- | --- | --- |
 | `archive_refresh_in_progress` | Another refresh (the `serve` watcher or a manual run) holds `.archive-import.lock`. | Wait a minute and run `archive-status`. |
+| `archive-refresh` prints `"status": "failed"` with `unsupported_build` and a `reason`, or `archive-status` shows `last_refresh_reason` | An unlisted WeChat build was refused. The reason is one fixed word. | Look up the reason in [compatibility.md](compatibility.md#provisional-builds) and follow its action. Do not run setup. The previous generation stays in use. |
 | `archive-refresh` prints `"status": "failed"` with `source_changed` | WeChat wrote data while the import ran. No partial generation is published. | Run `archive-refresh` again. The previous generation stays in use. |
 | `source_shard_missing` | A message database seen before is gone. The bridge does not infer deletion from absence. | Stop and report. Do not delete `archive.sqlite3` or `inventory.json`. |
 | `message_table_mapping_incomplete` | The source holds a message table that no conversation maps to. Publication stays blocked. | Stop and report. The prior generation remains active. |
