@@ -7,7 +7,9 @@ and files.
 
 It reads your history and does nothing else. It cannot send messages, cannot
 post anything to your account, and does not talk to any cloud service. Your
-messages stay on your Mac.
+messages stay on your Mac. One optional helper, off unless you turn it on,
+can bring WeChat to the front and open a chat for you; it types only the chat
+name into WeChat's search field.
 
 > **Status: experimental.** It works on WeChat 4.1.15 (builds 270102 and
 > 270135) on macOS 27 with an Apple silicon Mac. Other WeChat versions are
@@ -125,6 +127,18 @@ uv sync --locked
 `sqlcipher` is the library that opens WeChat's encrypted databases. `uv sync`
 installs the project's Python code and downloads Python 3.14 when your Mac
 lacks it. Expect a minute or two of output that ends without an error.
+
+#### Optional WXGF decoding
+
+Most newer WeChat images use the WXGF format. To see them as images, install
+one decoder:
+
+- `uv sync --locked --extra heif`: decodes inside the bridge and is the
+  fastest. Its binary package is GPLv2; see
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- `brew install ffmpeg`: a separate program that the bridge runs.
+
+Without either, WXGF images arrive as raw files with a label.
 
 ### 3. Check your setup
 
@@ -397,14 +411,21 @@ freshness report. The report contains counts and no message text.
 - Retrieve files that exist on your Mac, with checks that the bytes match.
 - Retrieve static images (JPEG, PNG, WebP) and thumbnails, each labeled as
   an original or a thumbnail.
+- Decode WeChat's WXGF images to JPEG when a WXGF decoder is installed
+  (see [Optional WXGF decoding](#optional-wxgf-decoding)).
+- Read files of any size up to 200 MiB in parts.
+- List the files and images that never reached this Mac, with the chat,
+  sender and time, so you can open each one in WeChat to download it. An
+  optional helper, off by default, can open the chat for you.
 
 Limits to expect:
 
-- Newer image originals use WeChat's WXGF format. The bridge cannot decode
-  them yet and returns the raw file with a label.
-- A file or image that never downloaded to this Mac is not available.
+- Without a WXGF decoder, WXGF originals arrive as raw files with a label.
+  WXGF images with transparency or animation stay raw in every case.
+- A file or image that never downloaded to this Mac is not available until
+  you open it in WeChat.
 - Messages that exist on your phone alone are not available.
-- Each attachment transfer stops at 8 MiB.
+- Each attachment reply holds at most 8 MiB; larger files arrive in parts.
 - The WeChat builds named at the top are the supported ones.
 - The bridge has not passed its source acceptance check: that check needs a
   full-resolution original image and independent confirmation of sample
@@ -460,6 +481,8 @@ The state directory defaults to `~/Library/Application Support/WechatBridge`
 | `search-index` | Build the search index for an existing archive |
 | `search QUERY [--limit N]` | Print matching message excerpts |
 | `serve [--no-watch]` | Run the MCP server over stdio |
+| `ui-automation on\|off\|status` | Turn the optional WeChat-opening helper on or off (off by default) |
+| `reveal MESSAGE_ID` | Open the conversation of a message in WeChat; needs the helper on and Accessibility permission |
 | `prove --selection PATH` | Source-acceptance proof against a private selection (maintainer tool) |
 
 Output is JSON. Exit codes: `0` ok, `2` blocked, not ready or any
@@ -469,7 +492,7 @@ Output is JSON. Exit codes: `0` ok, `2` blocked, not ready or any
 
 `status`, `list_conversations`, `list_contacts`, `get_group`,
 `search_messages`, `get_messages`, `get_context`, `list_attachments`,
-`get_attachment`. Arguments, limits, paging and error codes are in
+`list_missing_attachments`, `get_attachment`. Arguments, limits, paging and error codes are in
 [docs/mcp.md](docs/mcp.md). A generic client definition:
 
 ```json

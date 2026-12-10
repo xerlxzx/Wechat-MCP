@@ -67,7 +67,7 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `status` | none | Readiness, coverage/freshness, environment, saved key count, latest live proof status, limits, supported image formats |
+| `status` | none | Readiness, coverage/freshness, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), and whether the UI automation helper is on (`ui_automation.enabled`) |
 | `list_conversations` | `query`, `kind` (`direct`\|`group`), `limit`, `cursor` | Conversations |
 | `list_contacts` | `query`, `limit`, `cursor` | Contacts; duplicate names keep distinct IDs |
 | `get_group` | `conversation_id`, `limit`, `cursor` | Group metadata and locally observed membership (not a historical roster) |
@@ -75,7 +75,8 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 | `get_messages` | `conversation_id`, `sender_id`, `start`, `end`, `type`, `limit`, `cursor` | Chronological timeline, including unsupported messages and unknown senders |
 | `get_context` | `message_id`, `before` (10), `after` (10), `generation` | A message plus at most 100 combined neighbors |
 | `list_attachments` | `message_id`, `kind` (`image`\|`file`), `representation` (`original`\|`thumbnail`), `availability`, `limit`, `cursor` | Attachment metadata; `local_unverified` means bytes not yet checked |
-| `get_attachment` | `attachment_id`, `representation` (`auto`\|`source`\|`decoded`), `max_bytes`, `generation` | Verified bytes plus metadata (hashes, labels, resource URI) |
+| `list_missing_attachments` | `conversation_id`, `kind` (`image`\|`file`), `limit`, `cursor` | Original files and images that are not on this Mac, newest first. Each item holds the attachment, its message (time, type, a 240-character excerpt), the conversation and the sender, so the user can open it in WeChat to download it. The reply also holds `how_to_get` and `open_in_wechat` (helper state and CLI command) |
+| `get_attachment` | `attachment_id`, `representation` (`auto`\|`source`\|`decoded`), `max_bytes`, `generation`, `offset` | Verified bytes plus metadata (hashes, labels, resource URI). Source replies also carry `offset`, `total_size` and `next_offset` |
 
 Filter values: message `type` is one of `text`, `image`, `file`, `reply`,
 `unsupported`, `voice`, `video`; attachment `availability` is one of
@@ -95,8 +96,9 @@ Other values return `invalid_filter`.
 | Metadata reply wire size | 1 MiB | `mcp/server.py` |
 | Binary reply wire size (base64 + metadata) | 12 MiB | `mcp/server.py` |
 
-Exceeding a content bound returns `content_too_large`; chunked transfer is not
-implemented.
+Exceeding a content bound returns `content_too_large`. A source file larger
+than `max_bytes` (up to 200 MiB for files and 50 MiB for images) can be read
+in parts with `offset`; see [Large files](#large-files).
 
 ## Attachment delivery
 
@@ -104,11 +106,51 @@ implemented.
 - Supported decoded images arrive as MCP image content. Files and explicitly
   requested source bytes arrive as embedded binary resources.
 - The server preserves original/thumbnail and source/decoded labels. A client
-  can fetch an unsupported original (for example WXGF) as labeled source bytes
-  and nothing else.
+  can fetch an unsupported original (for example an animated image) as labeled
+  source bytes and nothing else.
+- WXGF images (WeChat's HEVC-based format) decode to JPEG when a WXGF decoder
+  is installed: the optional `heif` extra (pillow-heif, in process) or an
+  `ffmpeg` binary. `decoder_version` is `wxgf-hevc-jpeg95-v1`, because the
+  picture is re-encoded at JPEG quality 95. A WXGF file with an alpha layer
+  or more than one picture stays unsupported (`unsupported_image_format`):
+  a first frame never stands in for the image. With no decoder installed, the
+  image reports `wxgf_decoder_unavailable` and its source bytes stay
+  available. `ffmpeg` is looked up at `/opt/homebrew/bin`, `/usr/local/bin`,
+  then `PATH`; set `WECHAT_BRIDGE_FFMPEG` to an absolute path to override.
 - Resource URIs are generation-bound:
   `wechat-attachment://content/{generation}/{attachment_id}/{representation}`.
   When that generation has been removed, list attachments again.
+
+## Large files
+
+Pass `offset` with `representation` `source` (or `auto` for a file) to read a
+source file in parts. The first call uses `offset: 0`. Each reply returns at
+most `max_bytes` bytes and the fields `offset`, `total_size` and
+`next_offset`; call again with `next_offset` until it is `null`. The bridge
+verifies the whole file (size, digest and file identity) on each call and
+reads only the requested range into memory. An offset below 0 or past the end,
+or an offset on a decoded image, returns `invalid_offset`. Without `offset`,
+the old rule holds: a file larger than `max_bytes` returns
+`content_too_large`.
+
+## Opening a missing file in WeChat
+
+The bridge never downloads anything. `list_missing_attachments` tells the user
+where each missing original is (conversation, sender, time and excerpt), and
+WeChat downloads it when the user opens it. The next refresh then finds it.
+
+An optional helper can take the user to the conversation:
+`wechat-bridge reveal <message_id>`. It is off by default; turn it on with
+`wechat-bridge ui-automation on` (and off with `off`). It needs macOS
+Accessibility permission for the app that runs the command (System Settings >
+Privacy & Security > Accessibility). It brings WeChat to the front, presses
+Cmd+F, checks that the focused control is WeChat's search field, puts the
+conversation name there and presses Return. It never types message text and
+never touches the message box. On success it reports `search_submitted`:
+WeChat does not expose which conversation opened, so the user checks the
+name. If any check fails it stops with a fixed code
+(see [troubleshooting.md](troubleshooting.md#mcp-tool-errors)). The helper is
+CLI only; no MCP tool drives the user interface.
 
 ## Paging
 

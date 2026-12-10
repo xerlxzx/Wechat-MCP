@@ -161,7 +161,7 @@ with keys saved before the update.
 | Messages | Text, Zstandard text, image, file, reply | System variants and unknown types stay as unsupported records |
 | Replies | Local originals resolve, including across shards | Unresolved references stay explicit; quoted names are content, not identity |
 | Groups | Recorded membership and group nicknames | Groups without recorded membership report it as unsupported |
-| Images | Static JPEG/PNG/WebP, legacy XOR, verified V1/V2 DAT | Animated, WXGF, HEVC; never replaced by a first frame |
+| Images | Static JPEG/PNG/WebP, legacy XOR, verified V1/V2 DAT; single-picture WXGF (to JPEG) when the `heif` extra or `ffmpeg` is installed | Animated, alpha WXGF, other HEVC; never replaced by a first frame |
 | Files | Any type, retrieved with size/MD5/SHA-256 and mutation checks | No document text extraction |
 | Sources | `contact/contact.db`, `session/session.db`, `message/message_resource.db`, `hardlink/hardlink.db` and every `message/message_<n>.db` shard, each with its own key | Auxiliary KVDB unhandled; no atomic account-wide snapshot |
 

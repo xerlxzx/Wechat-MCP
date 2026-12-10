@@ -28,6 +28,41 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   in `archive-status` and the `status` tool.
 - `archive-status` and the `status` tool show the `adapter_version` that built
   the active generation. Older generations show `null`.
+- WXGF images (WeChat's HEVC-based image format) now decode to JPEG when a
+  WXGF decoder is installed: the optional `heif` extra (`pillow-heif==1.9.0`,
+  in process) or an `ffmpeg` binary. `decoder_version` is
+  `wxgf-hevc-jpeg95-v1`. WXGF with an alpha layer or more than one picture
+  stays `unsupported_image_format`. In a private test, all local still WXGF
+  images decoded with each decoder.
+- A WXGF image in a `.dat` file whose AES key has more than one XOR byte
+  candidate is refused with `image_key_ambiguous` instead of guessed, because
+  a wrong XOR byte can still decode to a damaged picture.
+- MCP tool `list_missing_attachments` (`conversation_id`, `kind`, `limit`,
+  `cursor`): original files and images that are not on this Mac, newest
+  first, with conversation, sender, time and excerpt, plus `how_to_get` and
+  `open_in_wechat`.
+- `get_attachment` argument `offset`: reads a source file in parts. Source
+  replies now carry `offset`, `total_size` and `next_offset`.
+- `status` fields `image_decoding.wxgf_decoders` and `ui_automation.enabled`.
+  `image_decoding.supported` lists `WXGF` when a decoder is installed;
+  `image_decoding.unsupported` now names `WXGF_alpha` and `WXGF_animated`
+  instead of `WXGF` and `HEVC`.
+- CLI commands `reveal <message_id>` and `ui-automation on|off|status`: an
+  optional macOS Accessibility helper, off by default, that opens a
+  conversation in WeChat. It types only the conversation name into WeChat's
+  verified search field, presses Return, and sends no other input. When a
+  check fails it stops with `ui_automation_unverified` and a fixed `reason`
+  (`not_frontmost`, `search_field_not_found`, `search_field_not_verified` or
+  `search_value_not_set`).
+- Optional extra `heif` (`uv sync --locked --extra heif`). The pillow-heif
+  binary wheels are GPLv2 because they bundle x265; the MIT core does not
+  need them. See `THIRD_PARTY_NOTICES.md`.
+- Error codes: `invalid_offset`, `wxgf_decoder_unavailable`,
+  `wxgf_decode_failed`, `image_key_ambiguous`, `ui_automation_disabled`,
+  `ui_automation_permission_missing`, `wechat_window_unavailable`,
+  `ui_automation_unverified`, `ui_automation_timeout`,
+  `ui_automation_unavailable`, `ui_automation_failed`,
+  `conversation_name_unavailable`.
 
 ### Changed
 
@@ -43,6 +78,7 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   the write lock, so read tools keep working while a refresh publishes. A
   search reads a row-ID range instead of the generation and kind index tokens,
   and a search with many candidates ranks them in two phases.
+- The MCP server now has ten read-only tools.
 
 ## [0.1.2] - 2026-10-24
 

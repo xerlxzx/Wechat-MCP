@@ -33,10 +33,11 @@ invariant; read it before editing the module.
 | `archive/` | Private owner-only SQLite archive (separate from the source). Full bounded reconciliation into a *generation*; publish only a complete, stable-source generation via one atomic pointer. Failed/interrupted imports keep the prior generation; current + previous are retained. | `store`, `importer`, `reconcile`, `watcher` |
 | `search/` | FTS index built inside the import transaction; NFKC/casefold literal substring matching over Unicode unigrams/bigrams; small indexed queries with no decryption or import at query time; authenticated opaque cursors bound to method, filters, limit and a pinned generation. | `index`, `tokenize`, `repository`, `cursor` |
 | `attachments/` | Exact resource/hardlink joins on tested layouts; no-follow descriptor reads pinned beneath the account's media roots with size/digest/streaming SHA-256 checks; static image decoding; Media key material is separate from database keys. | `mapping`, `resolver`, `images`, `models` |
-| `mcp/` | `service` produces verified bounded bytes and safe status independently of protocol; `server` exposes nine typed read-only tools over stdio (stdout is protocol only). See [mcp.md](mcp.md). | `service`, `server` |
+| `mcp/` | `service` produces verified bounded bytes and safe status independently of protocol; `server` exposes ten typed read-only tools over stdio (stdout is protocol only). See [mcp.md](mcp.md). | `service`, `server` |
 | `setup/` | One-time key capture, never called by retrieval. Expiring plan → ad-hoc-signed *copy* of WeChat under Apple LLDB → page-authenticated, natively verified keys → idempotent recovery. See [setup.md](setup.md). | `prepare`, `capture`, `lldb_capture`, `recovery`, `lock`, `system` |
 | `proof.py` | Source-acceptance gate: private selection of samples with explicit expected values; redacted public report. | none |
 | `cli.py` | `wechat-bridge` entry point; lazy-imports each subsystem per command. | none |
+| `ui_automation.py` | Optional macOS Accessibility helper behind `reveal`; off by default, state in `ui-automation.json`. | none |
 
 Shared foundation modules live in the `core/` package and import nothing above
 it. The top-level modules `cli.py` and `proof.py` sit above the layers they
@@ -89,6 +90,7 @@ Private state lives outside the repository, by default in
 | `keys.json` | Verified per-database keys. Never print, copy or commit. |
 | `identity.json` | Identity secret. Deleting it changes every stable ID. |
 | `image-material.json` | Optional explicit image-key candidates; when absent, material is derived from known app-data locations |
+| `ui-automation.json` | Optional `{"version": 1, "enabled": true\|false}` switch for the `reveal` helper; absent or unreadable means off |
 | `adapter-schemas.json` | Schema observation written each time an adapter opens |
 | `archive.sqlite3` (+ WAL/SHM) | Archive generations and search index |
 | `setup/<plan-id>/`, `setup/active.json` | Setup plans, journals, capture diagnostics; the plan that owns setup now |
@@ -170,7 +172,9 @@ holder leaves no stale lock.
   generation.
 - **Attachments:** files ≤ 200 MiB; images ≤ 50 MiB encoded/decoded and ≤ 40 M
   pixels. Static JPEG/PNG/WebP, legacy XOR and verified V1/V2 DAT decode;
-  animated, WXGF and HEVC are unsupported. A thumbnail never stands in for an
+  single-picture WXGF decodes to JPEG through `attachments/wxgf.py` when the
+  optional pillow-heif extra or an `ffmpeg` binary is installed; animated and
+  alpha WXGF and other HEVC files are unsupported. A thumbnail never stands in for an
   original, and a first frame is never labeled an original. Media key material
   is derived only from documented app-data locations or an owner-only
   `image-material.json` in private state; no debugger runs during reads, and

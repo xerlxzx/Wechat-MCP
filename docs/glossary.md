@@ -63,7 +63,7 @@ shows. It needs a full-resolution original image and independently confirmed
 samples, and it is blocked. Results are best effort until it passes. See
 `prove` in [architecture.md](architecture.md#key-contracts).
 
-**MCP.** Model Context Protocol. The bridge serves nine read-only tools to a
+**MCP.** Model Context Protocol. The bridge serves ten read-only tools to a
 client over stdio. See [mcp.md](mcp.md).
 
 **Opaque ID.** An identifier of the form `<kind>_<64 hex>`, derived by keyed
@@ -109,6 +109,8 @@ SQLCipher merges it on read, and the bridge never merges pages itself. See
 kept under `setup/<plan-id>/` as a recovery artifact. See
 [uninstall.md](uninstall.md).
 
-**WXGF.** WeChat's newer proprietary image container. The bridge cannot decode
-it and returns the raw file with a label. See
-[compatibility.md](compatibility.md).
+**WXGF.** WeChat's newer proprietary image container: a short header in front
+of one HEVC picture (two with an alpha layer). With a WXGF decoder installed
+(the `heif` extra or `ffmpeg`), the bridge decodes a single-picture WXGF to
+JPEG; otherwise, and for alpha or animated WXGF, it returns the raw file with
+a label. See [mcp.md](mcp.md#attachment-delivery).
