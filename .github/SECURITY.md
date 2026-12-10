@@ -174,6 +174,10 @@ against such a process.
   another app at that moment can land in WeChat.
 - A program that controls a pseudo-terminal can type the `send` or `unblock`
   answer for the terminal commands.
+- The typed terminal confirmation for `enable-cdn-download` and for
+  `--allow-unvalidated-build` stops MCP tools and agents that only use MCP
+  tools. It does not stop another program that runs as the same user. That
+  program can fake a terminal or write `cdn-download.json` itself.
 - The check that WeChat holds the configured account has not been tested
   against a running WeChat.
 - **Older setups may leave key copies and a disabled app copy.**

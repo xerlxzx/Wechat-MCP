@@ -408,6 +408,10 @@ or MCP tool that turns it on. `wechat-bridge disable-cdn-download` turns it off
 at once and needs no confirmation. The switch is `cdn-download.json` in the
 state folder; a missing or unreadable file means off.
 
+The typed confirmation stops MCP tools and agents that only use MCP tools. It
+does not stop another program that runs as the same user. That program can
+fake a terminal or write `cdn-download.json` itself.
+
 `download_from_cdn` (MCP) and `wechat-bridge cdn-download ATTACHMENT_ID
 [--output FOLDER]` (CLI) download one image or file:
 

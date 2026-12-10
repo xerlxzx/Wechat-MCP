@@ -117,7 +117,7 @@ class SystemBackend:
     def preflight(self):
         """Report LLDB and platform readiness (arm64 macOS, not root)."""
         self.lldb_python = command(["/usr/bin/lldb", "-P"])[0].decode().strip()
-        command(["/usr/bin/python3", "-c", "import lldb"], env=helper_environment(self.lldb_python))
+        command(["/usr/bin/python3", "-s", "-c", "import lldb"], env=helper_environment(self.lldb_python))
         return {"lldb_ready": True, "platform_ready": platform.system() == "Darwin"
                 and platform.machine() == "arm64" and os.geteuid() != 0}
 
@@ -178,7 +178,7 @@ class SystemBackend:
         env = helper_environment(self.lldb_python)
         # The account path goes on stdin so it never shows in the process list.
         db_root = str(plan.config.account_root / "db_storage")
-        args = ["/usr/bin/python3", str(helper), "--exe", str(plan.copy_path / "Contents/MacOS/WeChat"),
+        args = ["/usr/bin/python3", "-s", str(helper), "--exe", str(plan.copy_path / "Contents/MacOS/WeChat"),
                 "--out", str(plan.directory / "captured.json"), "--owned", str(plan.directory / "owned.json"),
                 "--timeout", "150"]
         fd = os.open(plan.directory / "capture.log", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
