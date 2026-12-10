@@ -38,6 +38,9 @@ from .query import CONTENT_TRUST, MAX_QUERY_BYTES, attachment_availability, publ
 from .tokenize import normalize, source_offset
 
 MESSAGE_TYPES = ('text', 'image', 'file', 'reply', 'unsupported', 'voice', 'video', 'system')
+# Types that a search reads from the message tables, not from WeChat's text index, newest first.
+SCAN_TYPES = ('system', 'pat')
+MESSAGE_TYPES += ('pat',)
 # Largest group of messages that share one sort value across a conversation's tables. Paging orders a group
 # by message ID, so the group is held in memory; a larger group fails with timeline_tie_limit.
 MAX_TIE_GROUP = 20000
@@ -726,9 +729,9 @@ class LiveRepository:
                 tables = list(adapter.message_tables(conversation.source_username))
             else:
                 tables = [(s, t) for s, t in adapter.all_message_tables() if t in people['tables']]
-            if normalized is not None and type != 'system':
+            if normalized is not None and type not in SCAN_TYPES:
                 return self._search(adapter, people, normalized, conversation, sender_id, lower, upper, type, limit, last, bound, accept)
-            descending = normalized is not None  # system-notice search is newest first
+            descending = normalized is not None  # a SCAN_TYPES search is newest first
             if normalized is not None:
                 base = accept
                 accept = lambda m: base(m) and bool(m.text) and normalized in normalize(m.text)
@@ -829,8 +832,8 @@ class LiveRepository:
     def search_messages(self, query: str, **filters) -> dict:
         """Literal substring search with conversation, sender, time and type filters; ranked, cursor-paginated.
 
-        Candidates come from WeChat's own text index. type='system' scans the message tables instead and
-        returns system notices newest first. Raises text_index_unavailable when the index cannot be read.
+        Candidates come from WeChat's own text index. type='system' and type='pat' scan the message tables
+        instead and return newest first. Raises text_index_unavailable when the index cannot be read.
         """
         return self._messages(query, **filters)
 

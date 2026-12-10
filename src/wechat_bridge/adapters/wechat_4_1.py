@@ -27,7 +27,7 @@ from .models import Contact, Conversation, Membership, SourceRef
 from .schema import SchemaDescriptor, MSG_TABLE, cached_schema, inspect_schema
 from .wire import parse_fields
 
-ADAPTER_VERSION = "wechat-4.1.15-4.2.0-270102-270135-270348-v4"
+ADAPTER_VERSION = "wechat-4.1.15-4.2.0-270102-270135-270348-v5"
 # SUPPORTED_RELEASES (source/release.py) binds each accepted build to its exact version string.
 SUPPORTED_BUILDS = frozenset(SUPPORTED_RELEASES)
 # A build missing from SUPPORTED_RELEASES is accepted provisionally only when its
@@ -73,7 +73,11 @@ TIME_VALID = f"(typeof(create_time)='integer' AND create_time BETWEEN {MIN_TIME}
 # assigned in Python to rows of the separate invalid-time stream, never written in SQL.
 NO_TIME = -(1 << 63)
 # Source types each decoded message type can come from: a superset, decoding decides the final type.
-RAW_TYPE_SQL = {"text": "local_type=1", "system": "local_type=10000", "image": "(local_type & 4294967295)=3",
+# A pat is type 49 with subtype 62 in the high 32 bits, or with no subtype (decoding refuses any other subtype
+# as appmsg_type_mismatch, so no other type 49 row can become a pat). Only a notice (10000) is a system message.
+PAT_TYPE_SQL = f"local_type IN (49,{(62 << 32) | 49})"
+RAW_TYPE_SQL = {"text": "local_type=1", "system": "local_type=10000", "pat": PAT_TYPE_SQL,
+                "image": "(local_type & 4294967295)=3",
                 "file": "(local_type & 4294967295)=49", "reply": "(local_type & 4294967295)=49",
                 "voice": "(local_type & 4294967295)=34", "video": "(local_type & 4294967295)=43"}
 # Messages that can decode to an image or a file: any type 3, and type 49 with subtype 6 or no subtype.
@@ -913,15 +917,19 @@ class Wechat41Adapter:
     @staticmethod
     def _notice_prefix_usernames(tx, rows):
         """Name2Id usernames of this shard that open a system notice as a "name:\\n" prefix."""
-        from .messages import decode_payload, payload_text
+        from .messages import LEADING, MAX_NOTICE_PREFIXES, MAX_NOTICE_TEXT, decode_payload, payload_text
         prefixes = set()
         for row in rows:
             if row["local_type"] == 10000:
                 try:
-                    head, sep, _ = payload_text(decode_payload(row["message_content"], row["WCDB_CT_message_content"])).partition(":\n")
+                    body = payload_text(decode_payload(row["message_content"], row["WCDB_CT_message_content"]))
                 except BridgeError:
                     continue
-                if sep and head:
+                # The decoder strips up to MAX_NOTICE_PREFIXES "name:\n" lines one after another.
+                for _ in range(MAX_NOTICE_PREFIXES):
+                    head, sep, body = body.lstrip(LEADING).partition(":\n")
+                    if not sep or not head or len(head) > MAX_NOTICE_TEXT:
+                        break
                     prefixes.add(head)
         if not prefixes:
             return frozenset()
