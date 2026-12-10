@@ -15,7 +15,9 @@ Off by default. Two paths, chosen when the owner turns it on:
 Neither path types message text or touches the message box. Each check that
 fails stops the helper with a fixed code and reason.
 """
+import re
 import subprocess
+from collections import Counter
 
 from .core.config import Config, read_private_json, write_private_json
 from .core.errors import BridgeError
@@ -211,6 +213,51 @@ BACKGROUND_SCRIPT = (
     'end matches',
 )
 
+# Diagnostic probe: read-only. It reads only roles and action names, performs no action, sets no
+# value, sends no key and never activates WeChat. The walk is bounded (depth 10, 800 elements).
+PROBE_SCRIPT = (
+    'property budget : 800',
+    'property out : {}',
+    'on run argv',
+    'tell application "System Events"',
+    'if not UI elements enabled then return "accessibility_permission"',
+    f'set wechat to first process whose bundle identifier is "{WECHAT_BUNDLE}"',
+    'set n to count of windows of wechat',
+    'if n is 0 then return "windows:0"',
+    'set win to window 1 of wechat',
+    'end tell',
+    'set out to {"windows:" & n}',
+    'set budget to 800',
+    'my walk(win, 0)',
+    "set AppleScript's text item delimiters to linefeed",
+    'return out as text',
+    'end run',
+    'on walk(el, depth)',
+    'if depth > 10 or budget < 1 then return',
+    'try',
+    'tell application "System Events" to set kids to UI elements of el',
+    'on error',
+    'return',
+    'end try',
+    'repeat with k in kids',
+    'set budget to budget - 1',
+    'if budget < 1 then exit repeat',
+    'try',
+    'tell application "System Events" to set end of out to "R:" & (role of (contents of k))',
+    'end try',
+    'try',
+    'tell application "System Events" to set acts to name of every action of (contents of k)',
+    'repeat with a in acts',
+    'set end of out to "A:" & (contents of a)',
+    'end repeat',
+    'end try',
+    'my walk(contents of k, depth + 1)',
+    'end repeat',
+    'end walk',
+)
+# Only tokens shaped like an Accessibility role or action name may leave the process.
+AX_TOKEN = re.compile(r"AX[A-Za-z]{1,48}")
+
 # Script outcomes and the public code each one maps to. Codes carry no names, text or stderr.
 OUTCOMES = {
     "accessibility_permission": ("ui_automation_permission_missing", None),
@@ -311,3 +358,31 @@ def reveal(config: Config, message_id: str, *, runner=subprocess.run) -> dict:
             "conversation_id": message["conversation_id"], "conversation_name": name,
             "message_id": message_id, "utc_timestamp": message.get("utc_timestamp"),
             "next_step": "Check that WeChat opened the conversation with this name; if not, pick it from the search results. Then scroll to the message time and open the file or image to download it."}
+
+
+def probe(config: Config, *, runner=subprocess.run) -> dict:
+    """Diagnostic: count the Accessibility roles and action names in WeChat window 1; read-only.
+
+    Output holds only counts keyed by AX role or action names and whether a window is on the
+    current Space; any other text the script returns is dropped and only counted. Raises
+    ui_automation_disabled, ui_automation_permission_missing, ui_automation_timeout,
+    ui_automation_unavailable or ui_automation_failed.
+    """
+    if not ui_automation_enabled(config):
+        raise BridgeError("ui_automation_disabled")
+    output = _run(PROBE_SCRIPT, "probe", runner)
+    if output == "accessibility_permission":
+        raise BridgeError("ui_automation_permission_missing")
+    lines = output.splitlines()
+    windows = 0
+    if lines and lines[0].startswith("windows:") and lines[0][8:].isdigit():
+        windows = int(lines.pop(0)[8:])
+    roles, actions, dropped = Counter(), Counter(), 0
+    for line in lines:
+        kind, _, token = line.partition(":")
+        if kind in ("R", "A") and AX_TOKEN.fullmatch(token):
+            (roles if kind == "R" else actions)[token] += 1
+        else:
+            dropped += 1
+    return {"window_on_current_space": windows > 0, "windows": windows, "elements": sum(roles.values()),
+            "roles": dict(sorted(roles.items())), "actions": dict(sorted(actions.items())), "dropped_lines": dropped}

@@ -60,7 +60,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   and stops with `wechat_window_unavailable` (reason
   `window_not_on_current_space`) when no WeChat window is on the current
   Space. `reveal` output names the `path` and `action`; `status` shows
-  `ui_automation.mode`.
+  `ui_automation.mode`. `ui-automation probe` is a read-only diagnostic that
+  prints only counts of Accessibility roles and action names for WeChat
+  window 1.
 - Optional extra `heif` (`uv sync --locked --extra heif`). The pillow-heif
   binary wheels are GPLv2 because they bundle x265; the MIT core does not
   need them. See `THIRD_PARTY_NOTICES.md`.

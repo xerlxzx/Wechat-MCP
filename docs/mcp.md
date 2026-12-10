@@ -168,6 +168,11 @@ opened, so the user checks the name. If any check fails it stops with a fixed
 code and reason (see [troubleshooting.md](troubleshooting.md#mcp-tool-errors)).
 The helper is CLI only; no MCP tool drives the user interface.
 
+Diagnostic: `wechat-bridge ui-automation probe` (helper on) is read-only. It
+counts the Accessibility roles and action names in WeChat window 1 and reports
+whether a window is on the current Space. It performs no action, sets no value,
+sends no key, and prints no labels, values or text.
+
 ## Paging
 
 Cursors are opaque, authenticated, and bound to the method, filters, limit and

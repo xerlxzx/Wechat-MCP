@@ -230,3 +230,66 @@ def test_cli_toggle_and_disabled_reveal(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out) == {"ui_automation": {"enabled": True, "mode": "focus"}}
     assert main(state + ["ui-automation", "off"]) == 0
     capsys.readouterr()
+
+
+def strings_in(value):
+    """Every string in a JSON-like value, keys included."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            yield from strings_in(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from strings_in(item)
+    elif isinstance(value, str):
+        yield value
+
+
+def test_probe_output_holds_only_role_and_action_names(tmp_path):
+    import re
+    from wechat_bridge.ui_automation import probe
+    case, _ = enabled_case(tmp_path, "background")
+    leaky = "\n".join(["windows:2", "R:AXWindow", "R:AXGroup", "R:AXGroup", "A:AXPress", "R:AXButton",
+                       "R:Fictional group", "A:AXPress now", "R:AX secret", "A:AXRaise\textra", "plain message text",
+                       "R:AXStaticText", "A:" + "AX" + "x" * 60])
+    result = probe(case.config, runner=Runner(leaky))
+    assert result == {"window_on_current_space": True, "windows": 2, "elements": 5,
+                      "roles": {"AXButton": 1, "AXGroup": 2, "AXStaticText": 1, "AXWindow": 1},
+                      "actions": {"AXPress": 1}, "dropped_lines": 6}
+    keys = {"window_on_current_space", "windows", "elements", "roles", "actions", "dropped_lines"}
+    for text in strings_in(result):
+        assert text in keys or re.fullmatch(r"AX[A-Za-z]{1,48}", text), text
+    assert "Fictional" not in json.dumps(result) and "message" not in json.dumps(result)
+
+
+def test_probe_counts_are_exact(tmp_path):
+    from wechat_bridge.ui_automation import probe
+    case, _ = enabled_case(tmp_path, "background")
+    result = probe(case.config, runner=Runner("windows:1\nR:AXWindow\nR:AXGroup\nR:AXGroup\nA:AXPress\nR:secret"))
+    assert result == {"window_on_current_space": True, "windows": 1, "elements": 3,
+                      "roles": {"AXGroup": 2, "AXWindow": 1}, "actions": {"AXPress": 1}, "dropped_lines": 1}
+
+
+def test_probe_without_a_window_on_this_space(tmp_path):
+    from wechat_bridge.ui_automation import probe
+    case, _ = enabled_case(tmp_path, "background")
+    result = probe(case.config, runner=Runner("windows:0"))
+    assert result["window_on_current_space"] is False and result["roles"] == {} and result["elements"] == 0
+
+
+def test_probe_is_off_with_the_switch_and_maps_permission(tmp_path):
+    from wechat_bridge.ui_automation import probe, set_ui_automation
+    case, _ = enabled_case(tmp_path, "background")
+    assert code_of(lambda: probe(case.config, runner=Runner("accessibility_permission"))) == "ui_automation_permission_missing"
+    set_ui_automation(case.config, False)
+    runner = Runner("windows:1")
+    assert code_of(lambda: probe(case.config, runner=runner)) == "ui_automation_disabled" and runner.calls == []
+
+
+def test_probe_script_is_read_only():
+    from wechat_bridge.ui_automation import PROBE_SCRIPT
+    text = "\n".join(PROBE_SCRIPT)
+    for forbidden in ("perform action", "set value", "keystroke", "key code", "frontmost", "activate",
+                      "description", "title", "value of", "AXPlaceholderValue", "static text", "name of k"):
+        assert forbidden not in text, forbidden
+    assert text.count("name of every action") == 1 and "role of (contents of k)" in text
