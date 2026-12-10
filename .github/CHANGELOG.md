@@ -39,6 +39,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   builds 270102 and 270135 with `setup_build_unvalidated`, before they copy or
   launch anything. This includes 4.2.0 build 270348, which still reads with
   keys saved before the update.
+- A truncated or malformed `Info.plist`, or one whose root is not a
+  dictionary, now gives `source_version_unavailable` instead of an
+  unhandled exception.
 
 ## [0.1.2] - 2026-10-24
 

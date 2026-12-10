@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 import time
 import uuid
-from xml.parsers.expat import ExpatError
 
 from ..core.config import Config, ensure_private_dir, read_private_json, write_private_json
 from ..core.errors import BridgeError
@@ -51,11 +50,7 @@ def require_validated_build(app_path: Path):
 
     Raises source_version_unavailable or setup_build_unvalidated.
     """
-    try:
-        build, version = read_installed_release(app_path / "Contents/Info.plist")
-    except (ExpatError, AttributeError, ValueError):
-        # Truncated XML, a malformed value, or a plist whose root is not a dictionary.
-        raise BridgeError("source_version_unavailable") from None
+    build, version = read_installed_release(app_path / "Contents/Info.plist")
     if not isinstance(build, str) or not isinstance(version, str):
         raise BridgeError("setup_build_unvalidated")
     if build not in SETUP_VALIDATED_BUILDS or SUPPORTED_RELEASES.get(build) != version:

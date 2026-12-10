@@ -1,6 +1,7 @@
 """Installed WeChat release: the supported build table and the Info.plist reader."""
 from pathlib import Path
 import plistlib
+from xml.parsers.expat import ExpatError
 
 from ..core.errors import BridgeError
 
@@ -16,11 +17,15 @@ INFO_PLIST = Path("/Applications/WeChat.app/Contents/Info.plist")
 def read_installed_release(path: Path):
     """Return (build, version) from an app's Info.plist; either may be a non-string value or None.
 
-    Raises source_version_unavailable when the file cannot be read or is not a plist.
+    Raises source_version_unavailable when the file cannot be read, is not a
+    well-formed plist, or its root is not a dictionary.
     """
     try:
         with Path(path).open("rb") as stream:
             info = plistlib.load(stream)
-    except (OSError, plistlib.InvalidFileException):
+    # InvalidFileException is a ValueError; a malformed XML value also raises ValueError.
+    except (OSError, ValueError, ExpatError):
         raise BridgeError("source_version_unavailable") from None
+    if not isinstance(info, dict):
+        raise BridgeError("source_version_unavailable")
     return info.get("CFBundleVersion"), info.get("CFBundleShortVersionString")
