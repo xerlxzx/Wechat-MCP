@@ -164,3 +164,31 @@ def test_cli_setup_required_on_an_unvalidated_build_says_wait(tmp_path, capsys, 
                                                "sqlcipher_library": str(tmp_path / "lib.dylib")})
     assert main(["--state-dir", str(state), "verify-keys"]) == 2
     assert json.loads(capsys.readouterr().out) == {"error": "setup_required", "next_action": "wait_for_project_update"}
+
+
+def test_reason_actions_use_the_vocabulary_and_known_reasons():
+    from wechat_bridge.core.errors import REFUSAL_REASONS
+    from wechat_bridge.core.next_action import REASON_ACTIONS
+    assert set(REASON_ACTIONS.values()) <= ACTIONS
+    assert {reason for _, reason in REASON_ACTIONS} <= REFUSAL_REASONS
+    assert {code for code, _ in REASON_ACTIONS} <= set(ERROR_ACTIONS)
+
+
+@pytest.mark.parametrize("reason, expected", [
+    ("not_present", "ask_user"), ("key_missing", "run_verify_keys"),
+    ("unsupported_schema", "wait_for_project_update"), ("unreadable", "run_verify_keys"), (None, "run_verify_keys")])
+def test_text_index_action_depends_on_the_reason(reason, expected):
+    assert for_error("text_index_unavailable", reason=reason) == expected
+
+
+def test_a_tool_error_on_a_build_that_setup_refuses_never_suggests_setup(tmp_path, monkeypatch):
+    from tests.support.proof import installed_build
+    from wechat_bridge.mcp.server import _error
+    assert _error("setup_required").structured_content["next_action"] == "ask_user_consent_for_setup"
+    installed_build(monkeypatch, tmp_path, "280001", "4.3.0")
+    from wechat_bridge.adapters import wechat_4_1
+    from wechat_bridge.source import release
+    monkeypatch.setattr(release, "INFO_PLIST", wechat_4_1.INFO_PLIST)
+    assert _error("setup_required").structured_content == {"error": "setup_required", "next_action": "wait_for_project_update"}
+    reply = _error("text_index_unavailable", reason="key_missing").structured_content
+    assert reply == {"error": "text_index_unavailable", "next_action": "run_verify_keys", "reason": "key_missing"}

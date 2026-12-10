@@ -43,7 +43,7 @@ An agent can act on it without parsing the tables below. The words are:
 | `ask_user_consent_for_setup` | Key capture is needed. Ask the person first, as [setup.md](setup.md) says. |
 | `run_setup_recover` | Run `uv run wechat-bridge setup recover --plan-id <plan>`. |
 | `run_archive_refresh` | Run `uv run wechat-bridge archive-refresh`. Only the archive commands return it. |
-| `restart_server` | Start a new agent session so `serve` starts its archive watcher. Only `archive-status` returns it. |
+| `restart_server` | No current command returns it. It stays in the list for older clients. |
 | `retry_later` | Wait, then retry once. |
 | `fix_request` | Change the tool arguments. |
 | `ask_user` | Only the person can act (permission, sign-in, WeChat window). |
@@ -54,8 +54,9 @@ The table that maps each code to one word is in
 `src/wechat_bridge/core/next_action.py`. [mcp.md](mcp.md#next-action) explains
 each word.
 
-`archive-status` cannot tell "no session is open" from "a server runs without a
-watcher". So `restart_server` means: restart the server if one runs.
+`archive-status` reports `"no_longer_updated": true`. Nothing updates the
+archive now, and its `next_action` is `none` once the requirements and keys
+are in place.
 
 ## Setup and key errors
 
@@ -63,7 +64,7 @@ watcher". So `restart_server` means: restart the server if one runs.
 | --- | --- | --- |
 | `invalid_private_state` | `config.json` is missing or unreadable. | Run `uv run wechat-bridge discover`. It reads no messages. |
 | `setup_required` | `keys.json` does not exist. No capture has finished on this Mac. | Run the setup procedure once, on WeChat 4.1.15 build 270102 or 270135 only; setup refuses every other build. If you had keys before, stop: do not recreate the file, and see [setup.md](setup.md#when-to-run-setup). |
-| `key_coverage_incomplete`, or `verify-keys` exits 2 with `"ready": false` | A required database has no verified key. WeChat may have created a new message shard. | Run `verify-keys` again and read `issues`. If a required database still shows `missing_key` on 4.1.15 build 270102 or 270135, run setup once; saved keys stay in place. On any other build, do not run setup, because setup refuses it. The tools return this code until the key is saved. |
+| `key_coverage_incomplete`, or `verify-keys` exits 2 with `"ready": false` | A database has no verified key. WeChat may have created a new message shard. | Run `verify-keys` again and follow its `next_action`; it adds a key from a saved master secret when it can. If a database still shows `missing_key` on 4.1.15 build 270102 or 270135, run setup once; saved keys stay in place. On any other build, do not run setup, because setup refuses it. When only message shards lack a key, the tools read the other shards and mark each result with `key_coverage_incomplete`. A core database without a key blocks every tool until the key is saved. |
 | `invalid_key_manifest` | `keys.json` failed validation. | Do not edit or delete it. Stop and report. Deleting it forces a new capture. |
 | `invalid_master_secrets` | `verify-keys` needed a derived key, and `master_secrets.json` failed validation. | Delete `master_secrets.json`, then run `verify-keys` again. `keys.json` stays valid. The next setup run saves a new secret. Report the code. |
 | `unsupported_build` | The installed WeChat is not on the supported list (4.1.15 builds 270102 and 270135, 4.2.0 build 270348), and the provisional rule refused it: no recorded schema exists, its schema does not match the recorded schema, or its saved keys are missing or incomplete. A listed build paired with the wrong version string is also refused. | Wait for a project update. Setup cannot fix this and no downgrade is needed. See [compatibility.md](compatibility.md). |
@@ -123,7 +124,7 @@ people ask about most:
 | You see | What it means | Safe next step |
 | --- | --- | --- |
 | `cursor_expired` | The cursor came from v0.2.0, which read an archive. | Repeat the first request without a cursor. |
-| `text_index_unavailable` | Search cannot read WeChat's text index. `reason` is `not_present` (WeChat has not created `message_fts.db`), `key_missing` (no saved key for it), `unsupported_schema` or `unreadable`. | For `key_missing`, run `verify-keys` and read `issues`. Timelines, context and attachments still work. |
+| `text_index_unavailable` | Search cannot read WeChat's text index. `reason` is `not_present` (WeChat has not created `message_fts.db`), `key_missing` (no saved key for it), `unsupported_schema` or `unreadable`. | Follow `next_action`. `not_present` gives `ask_user`, `key_missing` and `unreadable` give `run_verify_keys`, and `unsupported_schema` gives `wait_for_project_update`. `verify-keys` asks for setup consent when it cannot add the key itself. Timelines, context and attachments still work. |
 | `timeline_tie_limit` | More than 20,000 messages in one conversation share the same time. The bridge does not page such a group. | Stop and report the code. |
 | `invalid_cursor` | The cursor was altered, or you changed a filter or `limit` between pages. | Start again without a cursor and keep the filters fixed while paging. |
 | `invalid_arguments`, `invalid_filter` | An unknown argument, or a `kind`, `type`, `representation` or `availability` outside the allowed values. | Check the argument table in [mcp.md](mcp.md#tools). |
@@ -184,7 +185,7 @@ WeChat.
 | --- | --- | --- |
 | A new message is absent | The tools read WeChat's databases at each call. WeChat may not have written the message to disk yet. | Wait a few seconds and call again. |
 | A page has fewer items than `limit` and `scan_incomplete` is `true` | The scan stopped near the end of the call budget. | Call again with `next_cursor`. Items are not lost or repeated. |
-| `archive-status` shows `next_action` `restart_server` | No archive existed when `serve` started, so no archive watcher started. The tools do not need it. | Nothing, unless you use the archive commands. |
+| `archive-status` shows `"no_longer_updated": true` | `serve` no longer updates the archive, and no tool reads it. | Nothing. Run `archive-refresh` by hand only if you still use the archive. |
 | Search returns no results | Matching is a literal substring, after Unicode normalization and case folding. It is not fuzzy or semantic. The query is at most 256 characters. | Try a shorter word. Check the filters (`conversation_id`, `start`, `end`, `type`). Check `coverage` and `text_index_status` in the `status` tool. |
 | A message you saw on your phone is absent | Messages that never synced to this Mac do not exist locally. `complete_phone_history` is always `false`. | Nothing to fix. The bridge reports what the Mac holds. |
 | An image arrives as a labeled thumbnail or source bytes | The original is WXGF with no decoder installed, WXGF with an alpha layer or more than one picture, another animated or HEVC image, or not downloaded to this Mac. The bridge never swaps a thumbnail in for an original. | Read `availability` and `diagnostic_code` on the attachment. See [compatibility.md](compatibility.md). |

@@ -15,7 +15,7 @@ ACTIONS = frozenset({
     "ask_user_consent_for_setup",  # Key capture is needed: explain it and wait for the person's yes.
     "run_setup_recover",           # Run `wechat-bridge setup recover --plan-id <plan>` for the unrecovered plan.
     "run_archive_refresh",         # Run `wechat-bridge archive-refresh`.
-    "restart_server",              # Start a new agent session so `serve` restarts and starts its archive watcher.
+    "restart_server",              # Only archive-status: no archive watcher holds the lock; serve no longer starts one.
     "retry_later",                 # A busy or transient state: wait, then retry once.
     "fix_request",                 # Change the arguments of this call (see docs/mcp.md).
     "ask_user",                    # Only the person can act (permission, sign-in, open WeChat).
@@ -30,7 +30,8 @@ _GROUPS = {
         "sqlcipher_unavailable", "setup_command_failed", "source_version_unavailable", "wxgf_decoder_unavailable"),
     "run_discover": ("invalid_private_state",),
     "select_account": ("account_selection_required", "account_selection_conflict"),
-    # text_index_unavailable carries a reason; verify-keys shows the status of the index database.
+    # text_index_unavailable: the action for reasons key_missing and unreadable; REASON_ACTIONS holds the others.
+    # verify-keys derives a missing key from a saved master secret and asks for setup only when that fails.
     "run_verify_keys": ("key_coverage_incomplete", "key_or_format_mismatch", "text_index_unavailable"),
     # Every code whose next step is another key capture.
     "ask_user_consent_for_setup": (
@@ -126,14 +127,22 @@ _SEND_GROUPS = {
 
 ERROR_ACTIONS = {code: action for groups in (_GROUPS, _SEND_GROUPS) for action, codes in groups.items() for code in codes}
 
+# (code, reason) pairs whose action differs from the code's own action. Each reason is a REFUSAL_REASONS word.
+REASON_ACTIONS = {
+    # WeChat has not created message_fts.db yet; only WeChat itself builds it.
+    ("text_index_unavailable", "not_present"): "ask_user",
+    ("text_index_unavailable", "unsupported_schema"): "wait_for_project_update",
+}
 
-def for_error(code: str, *, setup_allowed: bool | None = None) -> str:
-    """The action for one error code; DEFAULT_ACTION for an unknown code.
 
+def for_error(code: str, *, setup_allowed: bool | None = None, reason: str | None = None) -> str:
+    """The action for one error code and its reason; DEFAULT_ACTION for an unknown code.
+
+    A (code, reason) pair in REASON_ACTIONS wins over the code's own action.
     setup_allowed=False (the installed WeChat build is not validated for setup)
     turns ask_user_consent_for_setup into wait_for_project_update.
     """
-    action = ERROR_ACTIONS.get(code, DEFAULT_ACTION)
+    action = REASON_ACTIONS.get((code, reason)) or ERROR_ACTIONS.get(code, DEFAULT_ACTION)
     if action == "ask_user_consent_for_setup" and setup_allowed is False:
         return "wait_for_project_update"
     return action

@@ -19,13 +19,13 @@ from ..core.clock import now_utc
 from ..core.config import Config, read_private_json, write_private_json
 from ..core.errors import BridgeError
 from ..core.validate import require_int_range
-from ..source.discovery import discover, MESSAGE_SHARD
+from ..source.discovery import discover, source_path, MESSAGE_SHARD
 from ..source.keys import load_manifest, verify_keys
 from ..source.reader import open_source
 from ..source.release import INFO_PLIST, SUPPORTED_RELEASES, read_installed_release
 from .identity import IdentityLookup, load_identity_key
 from .models import Contact, Conversation, Membership, SourceRef
-from .schema import SchemaDescriptor, MSG_TABLE, inspect_schema
+from .schema import SchemaDescriptor, MSG_TABLE, cached_schema, inspect_schema
 from .wire import parse_fields
 
 ADAPTER_VERSION = "wechat-4.1.15-4.2.0-270102-270135-270348-v4"
@@ -185,36 +185,41 @@ def _recorded_signature(config: Config) -> set:
     return shapes
 
 
-def open_adapter(config: Config, *, build: str | None = None):
+def open_adapter(config: Config, *, build: str | None = None, skip_unreadable_shards: bool = False):
     """Discover, verify the saved keys and return a bound adapter; never runs setup or touches WeChat.
 
     An installed build missing from SUPPORTED_RELEASES is tried provisionally (see
     PROVISIONAL_VERSION); setup and schema failures on that path raise
     unsupported_build with a redacted reason (PROVISIONAL_REFUSALS), so an unlisted
     build never leads to setup. An explicit build argument is allowlist-only.
+    With skip_unreadable_shards (the MCP tools), a message shard without a verified key is left
+    out and counted in adapter.unreadable_shard_count; a core database without one, or no readable
+    shard, still raises key_coverage_incomplete. Without it every required database needs a key.
     Raises setup_required, source_busy, key_coverage_incomplete, unsupported_build or source_version_unavailable.
     """
     if build is not None:
-        return _open_adapter(config, build)
+        return _open_adapter(config, build, skip_unreadable_shards=skip_unreadable_shards)
     build, version = read_installed_release(INFO_PLIST)
     if not isinstance(build, str) or not isinstance(version, str):
         raise BridgeError("unsupported_build")
     if build in SUPPORTED_RELEASES:
         if SUPPORTED_RELEASES[build] != version:
             raise BridgeError("unsupported_build")
-        return _open_adapter(config, build)
+        return _open_adapter(config, build, skip_unreadable_shards=skip_unreadable_shards)
     if not PROVISIONAL_VERSION.fullmatch(version) or not PROVISIONAL_BUILD.fullmatch(build):
         raise BridgeError("unsupported_build", reason="invalid_version")
     recorded = _recorded_signature(config)
     try:
-        return _open_adapter(config, build, provisional_version=version, recorded=recorded)
+        return _open_adapter(config, build, provisional_version=version, recorded=recorded,
+                             skip_unreadable_shards=skip_unreadable_shards)
     except BridgeError as error:
         if error.code in PROVISIONAL_REFUSALS:
             raise BridgeError("unsupported_build", reason=PROVISIONAL_REFUSALS[error.code]) from None
         raise
 
 
-def _open_adapter(config: Config, build: str, *, provisional_version: str | None = None, recorded: set | None = None):
+def _open_adapter(config: Config, build: str, *, provisional_version: str | None = None, recorded: set | None = None,
+                  skip_unreadable_shards: bool = False):
     inventory = discover(config)
     path = config.state_dir / "keys.json"
     if not path.exists():
@@ -223,16 +228,15 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
     # A locked required database is transient: report it before coverage, never as a key problem.
     if any(item.required and item.status == "busy" for item in coverage.databases):
         raise BridgeError("source_busy")
-    if not coverage.ready:
+    if not coverage.ready and not skip_unreadable_shards:
         raise BridgeError("key_coverage_incomplete")
+    skipped = _unreadable_shards(inventory, coverage)
     owners = {d.database_id: d.relative_path for d in inventory.databases}
     entries = {e.database_id: e for e in coverage.verified_entries if owners.get(e.database_id) == e.relative_path}
     schemas = []
     for db in inventory.databases:
-        if db.required:
-            key = entries[db.database_id]
-            with open_source(db, key.raw_key, config=config, profile=key.profile) as reader:
-                schemas.append(inspect_schema(reader))
+        if db.required and db.relative_path not in skipped:
+            schemas.append(_schema(db, entries[db.database_id], config))
     adapter = select_adapter(build, tuple(schemas), provisional_version=provisional_version)
     if provisional_version is not None:
         unknown = _schema_signature([s.private_dict() for s in schemas]) - recorded
@@ -241,10 +245,42 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
             raise BridgeError("unsupported_build", reason="new_table" if new_table else "schema_changed")
     adapter.config, adapter.inventory, adapter.coverage = config, inventory, coverage
     adapter._keys = entries
-    adapter._dbs = {d.relative_path: d for d in inventory.databases if d.required}
+    adapter._dbs = {d.relative_path: d for d in inventory.databases if d.required and d.relative_path not in skipped}
+    adapter.skipped_shards, adapter.unreadable_shard_count = skipped, len(skipped)
     adapter.identities = IdentityLookup(inventory.account_id, load_identity_key(config))
-    _record_schemas(config, {"version": 1, "adapter_version": adapter.version, "schemas": [s.private_dict() for s in schemas]})
+    if not skipped:
+        # A partial open is never the baseline for provisional builds.
+        _record_schemas(config, {"version": 1, "adapter_version": adapter.version, "schemas": [s.private_dict() for s in schemas]})
     return adapter
+
+
+def _unreadable_shards(inventory, coverage) -> frozenset:
+    """Paths of the message shards that have no verified key and are left out of this open.
+
+    The core databases (contact, session, message_resource, hardlink) and at least one message
+    shard must be verified; otherwise raises key_coverage_incomplete. Call after the busy check.
+    """
+    if coverage.ready:
+        return frozenset()
+    skipped = frozenset(db.relative_path for db, item in zip(inventory.databases, coverage.databases)
+                        if db.required and item.status != "verified")
+    shards = [db.relative_path for db in inventory.databases if db.required and MESSAGE_SHARD.fullmatch(db.relative_path)]
+    if (not skipped or "required_source_missing" in coverage.issues
+            or any(not MESSAGE_SHARD.fullmatch(path) for path in skipped) or set(shards) <= skipped):
+        raise BridgeError("key_coverage_incomplete")
+    return skipped
+
+
+def _schema(db, key, config: Config) -> SchemaDescriptor:
+    """One database's schema; an unchanged file reuses the inspection of an earlier call (schema.SCHEMA_CACHE)."""
+    def inspect():
+        with open_source(db, key.raw_key, config=config, profile=key.profile) as reader:
+            return inspect_schema(reader)
+    try:
+        path = source_path(db, config)
+    except BridgeError:
+        return inspect()  # open_source raises the same code.
+    return cached_schema(db, path, inspect)
 
 
 def _record_schemas(config: Config, value: dict) -> None:
@@ -319,6 +355,9 @@ def _close_readers(readers):
 class Wechat41Adapter:
     """Maps WeChat 4.1.15 and 4.2.0 tables to archive records. Reads are bounded and read-only; callers use open_adapter."""
     version = ADAPTER_VERSION
+    # Message shards without a verified key, left out of every read of this adapter (see _unreadable_shards).
+    skipped_shards = frozenset()
+    unreadable_shard_count = 0
 
     def __init__(self, build, schemas):
         self.build = build
@@ -808,7 +847,7 @@ class Wechat41Adapter:
                 status = "busy" if error.code in ("source_busy", "query_timeout") else "unreadable"
             else:
                 try:
-                    schema = inspect_schema(reader)
+                    schema = cached_schema(db, source_path(db, self.config), lambda: inspect_schema(reader))
                 except BridgeError as error:
                     reader.close()
                     if error.code == "call_timeout":

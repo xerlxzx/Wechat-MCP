@@ -1,9 +1,12 @@
 """Bounded schema observation and identifier whitelisting."""
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from functools import cached_property
 import hashlib
 import json
+import os
 import re
+import threading
 from ..core.clock import now_utc
 from ..core.errors import BridgeError
 
@@ -82,3 +85,77 @@ def inspect_schema(reader) -> SchemaDescriptor:
                      t.primary_key, t.rowid_alias or "", t.has_rowid) for t in tables})
     fingerprint = hashlib.sha256(json.dumps(shape, separators=(",", ":")).encode()).hexdigest()
     return SchemaDescriptor(reader.db.database_id, reader.db.relative_path, tuple(tables), fingerprint, now_utc())
+
+
+class SchemaCache:
+    """Inspected schemas per database file, reused while the file is unchanged; memory only.
+
+    One entry per absolute path holds (signature, descriptor). The signature is the database ID, the
+    header salt and (inode, size, mtime_ns) of the .db file and of its -wal, so any write, checkpoint or
+    replacement inspects again. At most `limit` paths are kept, least recently used first out.
+    """
+
+    def __init__(self, limit: int = 256):
+        self.limit = limit
+        self._entries = OrderedDict()
+        self._lock = threading.Lock()
+
+    def __len__(self):
+        return len(self._entries)
+
+    @staticmethod
+    def signature(db, path):
+        """(database ID, salt, .db stat, -wal stat or None), or None when the .db cannot be read."""
+        parts = [db.database_id, db.salt_hex]
+        for suffix in ("", "-wal"):
+            try:
+                info = os.stat(str(path) + suffix, follow_symlinks=False)
+            except FileNotFoundError:
+                if not suffix:
+                    return None
+                parts.append(None)
+                continue
+            except OSError:
+                return None
+            parts.append((info.st_ino, info.st_size, info.st_mtime_ns))
+        return tuple(parts)
+
+    def get(self, path, signature):
+        if signature is None:
+            return None
+        with self._lock:
+            hit = self._entries.get(str(path))
+            if hit is None or hit[0] != signature:
+                return None
+            self._entries.move_to_end(str(path))
+            return hit[1]
+
+    def put(self, path, signature, descriptor) -> None:
+        with self._lock:
+            self._entries[str(path)] = (signature, descriptor)
+            self._entries.move_to_end(str(path))
+            while len(self._entries) > self.limit:
+                self._entries.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+
+SCHEMA_CACHE = SchemaCache()
+
+
+def cached_schema(db, path, inspect, cache: SchemaCache | None = None) -> SchemaDescriptor:
+    """The cached schema of one database while its files are unchanged, else inspect().
+
+    The files are checked before and after inspect(); a result is kept only when both checks agree.
+    cache defaults to SCHEMA_CACHE.
+    """
+    cache = SCHEMA_CACHE if cache is None else cache
+    signature = cache.signature(db, path)
+    schema = cache.get(path, signature)
+    if schema is None:
+        schema = inspect()
+        if signature is not None and cache.signature(db, path) == signature:
+            cache.put(path, signature, schema)
+    return schema

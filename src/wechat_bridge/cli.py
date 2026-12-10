@@ -60,26 +60,17 @@ def doctor_action(environment: dict, state_dir: Path) -> str:
     return "run_verify_keys" if action == "none" else action
 
 
-def status_action(environment: dict, status: dict, *, key_error: str | None,
-                  watcher_running: bool | None) -> str:
-    """Next step for archive-status and the status tool, from one shared priority order."""
-    return for_state(requirements_met=_requirements_met(environment), configured=True, key_error=key_error,
-                     setup_allowed=setup_allowed(environment), archive_ready=status["ready_for_local_queries"],
-                     refresh_error=status["last_refresh_error"], source_error=status["source_error"],
-                     stale=status["stale"], watcher_running=watcher_running)
-
-
 def live_status_action(environment: dict, *, key_error: str | None, source_error: str | None) -> str:
-    """Next step for the status tool on the live path: requirements, keys, then the source open."""
+    """Next step for the status tool and archive-status on the live path: requirements, keys, then the source open."""
     return for_state(requirements_met=_requirements_met(environment), configured=True, key_error=key_error,
                      setup_allowed=setup_allowed(environment), source_error=source_error)
 
 
-def error_action(code: str, state_dir: Path, command: str | None = None) -> str:
-    """Action for an error code; setup is never suggested on a build that setup refuses."""
-    action = for_error(code)
+def error_action(code: str, state_dir: Path, command: str | None = None, reason: str | None = None) -> str:
+    """Action for an error code and its reason; setup is never suggested on a build that setup refuses."""
+    action = for_error(code, reason=reason)
     if action == "ask_user_consent_for_setup":
-        action = for_error(code, setup_allowed=setup_allowed(doctor(state_dir)))
+        action = for_error(code, reason=reason, setup_allowed=setup_allowed(doctor(state_dir)))
     if command == "discover" and action == "run_discover":
         return "stop_and_report"  # discover itself could not create or read config.json.
     return action
@@ -303,11 +294,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if result["status"] == "complete" else 2
         elif args.command == "archive-status":
             from .archive.importer import archive_status
-            from .archive.watcher import watcher_running
             cfg = load_config(args.state_dir)
             result = archive_status(cfg)
-            result["next_action"] = status_action(doctor(cfg.state_dir), result, key_error=saved_key_error(cfg.state_dir),
-                                                  watcher_running=watcher_running(cfg))
+            # Nothing updates the archive any more and no tool reads it: only the live path can need a step.
+            result["no_longer_updated"] = True
+            result["next_action"] = live_status_action(doctor(cfg.state_dir), key_error=saved_key_error(cfg.state_dir),
+                                                       source_error=None)
             print(json.dumps(result))
             return 0 if result["ready_for_local_queries"] else 2
         elif args.command == "archive-watch":
@@ -384,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
                     from .mcp.service import ToolService
                     result = ToolService(cfg).cdn_download(args.attachment_id, output_dir=args.output)
                 except BridgeError as error:
-                    action = error_action(error.code, args.state_dir, args.command)
+                    action = error_action(error.code, args.state_dir, args.command, reason=error.reason)
                     print(json.dumps(error.public_dict() | {"next_action": action, "warning": cdn.WARNING}))
                     return 2
         elif args.command == "reveal":
@@ -408,6 +400,14 @@ def main(argv: list[str] | None = None) -> int:
             result = coverage.public_dict()
             result["next_action"] = (keys_verified_action(cfg) if coverage.ready
                                      else error_action("partial_coverage", args.state_dir))
+            from .adapters.wechat_4_1 import TEXT_INDEX_DB
+            from .source.discovery import MESSAGE_SHARD
+            if result["next_action"] == "none" and any(
+                    (db.relative_path == TEXT_INDEX_DB or MESSAGE_SHARD.fullmatch(db.relative_path))
+                    and item.status in ("missing_key", "key_or_format_mismatch")
+                    for db, item in zip(inventory.databases, coverage.databases)):
+                # The master secret could not add a key the tools need (the text index or a shard): only a capture can.
+                result["next_action"] = error_action("partial_coverage", args.state_dir)
             print(json.dumps(result))
             return 0 if coverage.ready else 2
         else:
@@ -416,7 +416,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except BridgeError as error:
         try:
-            action = error_action(error.code, args.state_dir, args.command)
+            action = error_action(error.code, args.state_dir, args.command, reason=error.reason)
         except Exception:
             action = for_error(error.code)
         print(json.dumps(error.public_dict() | {"next_action": action}),

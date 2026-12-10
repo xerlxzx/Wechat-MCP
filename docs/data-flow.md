@@ -43,7 +43,7 @@ direction, see [architecture.md](architecture.md).
  WeChat media files (never written)
 ```
 
-Steps 1 to 5 run at import time (`archive-refresh`, or the `serve` watcher)
+Steps 1 to 5 run at import time (`archive-refresh` or `archive-watch`)
 and fill the legacy archive, which no tool reads. Every MCP tool, `sql`
 included, reads the source databases at call time through `search/live.py`.
 
@@ -70,9 +70,10 @@ included, reads the source databases at call time through `search/live.py`.
   check every page.
 - **Output:** a coverage report. Verified keys that the registry accepts merge
   into `keys.json` atomically. A failure never removes an existing key.
-- **Bounds:** a missing `keys.json` returns `setup_required`; incomplete
-  required coverage returns `key_coverage_incomplete`. Neither starts a
-  debugger.
+- **Bounds:** a missing `keys.json` returns `setup_required`. A core database
+  without a verified key, or no readable message shard, returns
+  `key_coverage_incomplete`; the MCP tools skip a message shard without a key.
+  Neither starts a debugger.
 - **Where keys come from:** one-time `setup/` capture, never at query or
   import time. When a database has no working key, `verify-keys` derives one
   from the master secret in `master_secrets.json`, if setup saved one, and
@@ -123,10 +124,10 @@ included, reads the source databases at call time through `search/live.py`.
   generation active.
 - **Bounds:** one importer at a time (`archive_refresh_in_progress` for a
   second); an interrupted run restarts the full scan.
-- **Driver:** the watcher polls file metadata (1 s debounce) and reconciles
+- **Driver:** `archive-watch` polls file metadata (1 s debounce) and reconciles
   every 60 s while the source changes, backing off to hourly while it is
-  untouched, and rests after each refresh to cap its duty cycle at 20%. Queries
-  never trigger an import.
+  untouched, and rests after each refresh to cap its duty cycle at 20%. `serve`
+  runs no watcher, and queries never trigger an import.
 
 ### 6. Search and query
 

@@ -125,7 +125,7 @@ A provisional refusal keeps the code `unsupported_build` and adds a redacted
 | `invalid_baseline` | `adapter-schemas.json` is unreadable, malformed or too large. | Stop and report. Do not edit the file. |
 | `state_permissions` | `adapter-schemas.json` is a link, or other users can read it. | Restore owner-only access (`chmod 600`), then call the tool again. |
 | `missing_key` | `keys.json` does not exist. | Do not run setup on an unlisted build. Wait for a project update. |
-| `key_coverage_incomplete` | A required database, usually a new message shard, has no saved key. | Do not run setup on an unlisted build. Wait for a project update. |
+| `key_coverage_incomplete` | A core database, or every message shard, has no saved key. When only some message shards lack a key, the tools read the others and mark each result with `key_coverage_incomplete`. | Do not run setup on an unlisted build. Wait for a project update. |
 | `schema_changed` | A column, type, primary key or rowid alias differs from the recorded schema, or the adapter does not know a column. | Wait for a project update. |
 | `new_table` | A required database has a table that the recorded schema does not have. | Wait for a project update. |
 

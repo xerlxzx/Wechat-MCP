@@ -61,6 +61,6 @@ def test_mcp_replies_carry_live_fields_and_error_reasons(tmp_path):
         async with Client(create_server(bare.config, watch=False)) as client:
             reply = await client.call_tool("search_messages", {"query": "Known"})
             assert reply.is_error and reply.structured_content == {
-                "error": "text_index_unavailable", "next_action": "run_verify_keys", "reason": "not_present"}
+                "error": "text_index_unavailable", "next_action": "ask_user", "reason": "not_present"}
             assert not (await client.call_tool("list_contacts", {})).is_error
     asyncio.run(scenario())

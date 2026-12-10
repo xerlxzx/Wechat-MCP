@@ -386,8 +386,8 @@ then shows a `next_action` other than `none`, follow it.
 
 From 0.3.0 the tools read WeChat's databases at each call and no longer use
 the archive. An archive from an earlier version stays in the private folder
-and is not read. Keep it for now; a later release removes the archive
-commands.
+and is neither read nor updated by `serve`. Keep it for now; a later release
+removes the archive commands.
 
 ## Try it
 
@@ -609,8 +609,8 @@ Known limits of sending:
 | `recovery_status` is `copy_cleanup_failed` | Setup could not delete its copy of the WeChat app. Run `uv run wechat-bridge setup recover --plan-id PLAN_ID` again |
 | `setup run` prints a `status` of `setup_sign_failed` or `setup_entitlements_mismatch` | Setup could not sign its copy of WeChat correctly. It deleted the copy and did not change the installed app. Do not retry. Report the code |
 | Error `setup_required` | The key file is missing. Run step 5, on WeChat 4.1.15 builds 270102 or 270135 only. On any other build, setup refuses with `setup_build_unvalidated` |
-| Error `key_coverage_incomplete` | A required database has no verified key. Run `verify-keys`, then step 5 if it still fails |
-| Error `text_index_unavailable` from a search | Search cannot read WeChat's text index. Read `reason`; for `key_missing`, run `verify-keys`. Reading conversations still works |
+| Error `key_coverage_incomplete` | A core database or every message shard has no verified key. Run `verify-keys`, then step 5 if it still fails. When only some message shards lack a key, the tools read the others and each result holds `"key_coverage_incomplete": true` |
+| Error `text_index_unavailable` from a search | Search cannot read WeChat's text index. Read `reason` and follow `next_action`; `not_present` means WeChat has not created its index yet. Reading conversations still works |
 | A page has `"scan_incomplete": true` | The scan stopped near the time limit of one call. Ask again with its `next_cursor`; nothing is lost |
 | Assistant says it has no `wechat_bridge` tools | Run `claude mcp list` or `codex mcp list`, and start a new session |
 | A new message is missing | WeChat may not have saved it yet. Ask again in a few seconds |
@@ -704,7 +704,7 @@ The state directory defaults to `~/Library/Application Support/WechatBridge`
 | `search-index` | Legacy: build the search index for an existing archive |
 | `search QUERY [--limit N]` | Print matching message excerpts, read live through WeChat's text index |
 | `sql QUERY (--database PATH \| --conversation-id ID) [--raw]` | Run one read-only SQL statement on the source databases and print the raw rows; see [docs/mcp.md](docs/mcp.md#sql) |
-| `serve [--no-watch] [--enable-send]` | Run the MCP server over stdio; `--no-watch` skips the legacy archive watcher; `--enable-send` adds `send_message` (off by default) |
+| `serve [--no-watch] [--enable-send]` | Run the MCP server over stdio; it starts no archive watcher, and `--no-watch` is accepted and changes nothing; `--enable-send` adds `send_message` (off by default) |
 | `send-message --conversation-id ID --enable-send` | Send one text message from stdin through WeChat after you type the chat's display name and `send` in the terminal |
 | `send-unblock --conversation-id ID` | Allow sends to a chat again after an `unconfirmed` send, after you type `unblock` |
 | `ui-automation on\|off\|status\|probe [--mode background\|focus\|offspace] [--offspace]` | Turn the optional WeChat-opening helper on or off (off by default); `background` and `offspace` never take focus; on WeChat 4.2, or with WeChat on another Space, use `--mode offspace`; `probe` is a read-only diagnostic, and `probe --offspace` reads the windows that the `offspace` path uses |

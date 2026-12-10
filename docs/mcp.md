@@ -13,7 +13,6 @@ fields.
 
 ```sh
 uv run wechat-bridge serve
-uv run wechat-bridge serve --no-watch  # no archive watcher
 ```
 
 `serve --enable-send` also registers `send_message`. It is off by default; read
@@ -23,12 +22,10 @@ Every tool reads WeChat's own databases at the time of the call. The server
 opens them read-only with the saved keys and writes nothing per call. A new
 message is visible on the next call. No import step comes first.
 
-The archive commands (`archive-refresh`, `archive-status`, `search-index`) and
-the archive watcher still work in this release, but no tool reads the archive.
-When an archive exists at startup, `serve` still runs the watcher unless
-`--no-watch` is given. The watcher polls DB/WAL metadata and reconciles every
-60 seconds while the source changes, and hourly while it is untouched. On
-disconnect it receives a stop signal and is joined for up to 8 seconds.
+The archive commands (`archive-refresh`, `archive-status`, `search-index`)
+still work in this release, but no tool reads the archive. `serve` starts no
+archive watcher and leaves an archive from an earlier version untouched.
+`serve --no-watch` is still accepted and changes nothing.
 
 `serve` starts even when setup is incomplete, for example before `discover`
 has created `config.json`. The client then connects and lists the same
@@ -78,20 +75,9 @@ To update the project, check out a new tag and run `uv sync --locked` (see
 does not change. Start new sessions so the clients start the new code.
 
 Each registered client starts its own `serve` process. Each process keeps its
-own in-memory caches. For the archive, concurrent `serve` sessions coordinate
-on `.archive-watcher.lock` so only one runs an active watcher per state
-directory; the others retry the lock every 30 seconds and take over if the
-holder exits. Refreshes from the watcher and from a manual `archive-refresh`
-are serialized by `.archive-import.lock` in the state directory. A manual
-refresh that finds the import lock held returns `archive_refresh_in_progress`
-instead of waiting. The watcher treats that result as `deferred` and tries
-again on its next cycle.
-
-A watcher refresh that fails with `setup_required`, `key_coverage_incomplete`,
-`unsupported_build` or `archive_account_mismatch` is not retried every cycle.
-The watcher waits until `keys.json` changes or an hour passes, because only
-those events can clear the failure and each attempt records a failed
-generation.
+own in-memory caches. A manual `archive-refresh` takes `.archive-import.lock`
+in the state directory. A second refresh that finds the lock held returns
+`archive_refresh_in_progress` instead of waiting.
 
 The `.venv` entry point is an editable install, so it runs whatever branch the
 repository has checked out. Switching branches changes the code that the next
@@ -111,7 +97,7 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`), and `read_only`. `read_only` is `false` while sending or the CDN download is on, and `read_only_exceptions` lists each option that is on (`cdn_download`, `send`); it is `[]` otherwise |
+| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `legacy_archive_present` (an archive file from an earlier version exists), environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`), and `read_only`. `read_only` is `false` while sending or the CDN download is on, and `read_only_exceptions` lists each option that is on (`cdn_download`, `send`); it is `[]` otherwise |
 | `list_conversations` | `query`, `kind` (`direct`\|`group`), `limit`, `cursor` | Conversations |
 | `list_contacts` | `query`, `limit`, `cursor` | Contacts; duplicate names keep distinct IDs |
 | `get_group` | `conversation_id`, `limit`, `cursor` | Group metadata and locally observed membership (not a historical roster) |
@@ -133,7 +119,11 @@ Other values return `invalid_filter`.
 (`message/message_fts.db`) and then checks each one against the decoded
 message, so a stale index entry is never returned. The index needs its key in
 `keys.json`. Without it, search returns `text_index_unavailable` with a
-reason (`not_present`, `key_missing`, `unsupported_schema` or `unreadable`).
+reason, and `next_action` follows the reason. `not_present` means WeChat has
+not created the index yet (`ask_user`). `key_missing` (no saved key opens it)
+and `unreadable` give `run_verify_keys`. `verify-keys` then adds the key from a
+saved master secret, or asks for setup consent when it cannot.
+`unsupported_schema` gives `wait_for_project_update`.
 Timelines, context and attachments do not need the index. A search with
 `type` `system` reads group notices from the message tables instead, newest
 first.
@@ -645,6 +635,21 @@ Message and attachment IDs are found through in-memory indexes. When an ID is
 not in an index, the server rebuilds that index once from the source before
 it returns `message_not_found` or `attachment_not_found`.
 
+When a message shard (`message/message_<n>.db`) has no verified key, the tools
+skip that shard and read the others. Every reply read during that time,
+`sql` and `get_attachment` included, holds `"key_coverage_incomplete": true`.
+The field is absent when every shard is readable. Messages in the skipped
+shard are missing from lists and searches. A lookup that does not find its
+message or attachment returns `key_coverage_incomplete` instead of
+`message_not_found` or `attachment_not_found`, because the record can be in
+the skipped shard. This applies to `get_context`, `list_attachments` with a
+`message_id`, `get_attachment` and `download_from_cdn`. `sql` with a skipped
+shard as `database` also returns `key_coverage_incomplete`. `status` gives the number of skipped shards in
+`unreadable_shard_count`, and its `next_action` is `run_verify_keys`. A core
+database (contact, session, message_resource or hardlink) without a verified
+key, or no readable shard, still returns `key_coverage_incomplete` from every
+tool.
+
 ## Next action
 
 `status`, every tool error, and the CLI commands `doctor`, `archive-status`,
@@ -652,7 +657,8 @@ a failed `archive-refresh` and every CLI error carry a `next_action` field. It
 is one word from a fixed list and never holds a path or private value. The
 list and the table that maps each error code to one action are in
 `src/wechat_bridge/core/next_action.py`. A code that is not in the table gets
-`stop_and_report`.
+`stop_and_report`. For a few codes the action depends on the error's `reason`
+(`REASON_ACTIONS` in the same file), for example `text_index_unavailable`.
 
 | `next_action` | What to do |
 | --- | --- |
@@ -664,7 +670,7 @@ list and the table that maps each error code to one action are in
 | `ask_user_consent_for_setup` | Key capture is needed. Explain it as [setup.md](setup.md) says and wait for the person's yes. No action runs key capture by itself. |
 | `run_setup_recover` | Run `wechat-bridge setup recover --plan-id <plan>` for the unrecovered plan. |
 | `run_archive_refresh` | Run `wechat-bridge archive-refresh`. Only the archive commands return it; the tools do not need an archive. |
-| `restart_server` | No archive watcher runs. Start a new agent session so the client starts `serve` again. Only `archive-status` returns it. |
+| `restart_server` | No current command returns it. It stays in the list for older clients. |
 | `retry_later` | Something is busy. Wait, then retry once. Do not start a second copy of a command that is still running. |
 | `fix_request` | Change the arguments of this call; see [Tools](#tools) and [Paging](#paging). |
 | `ask_user` | Only the person can act: grant a macOS permission, sign in to WeChat, or open a chat by hand. |
@@ -673,17 +679,17 @@ list and the table that maps each error code to one action are in
 
 `doctor` sees only the environment. When nothing is missing it returns
 `run_verify_keys`. On a WeChat build that setup refuses, any action that would
-lead to key capture becomes `wait_for_project_update`. To check for a watcher,
-`archive-status` takes a shared lock on `.archive-watcher.lock` for a moment
-and releases it at once. This cannot tell a `serve` without a watcher from no
-`serve` at all. In both cases it returns `restart_server`.
+lead to key capture becomes `wait_for_project_update`. `archive-status`
+reports `"no_longer_updated": true`, because nothing updates the archive now.
+Its `next_action` covers only the requirements and the saved keys, so it is
+`none` when those are in place.
 
 `verify-keys`, `setup prepare`, `setup run` and `setup recover` also print
 `next_action` in their JSON output, with the same words:
 
 | Command | Result | `next_action` |
 | --- | --- | --- |
-| `verify-keys` | Ready | `none`, or `install_requirements` when `doctor` reports something missing |
+| `verify-keys` | Ready | `none`, or `install_requirements` when `doctor` reports something missing. `ask_user_consent_for_setup` (or `wait_for_project_update` on a build that setup refuses) when `message_fts.db` or a message shard still has no working key after the master secret was tried |
 | `verify-keys` | Not ready | The action for `partial_coverage` (`ask_user_consent_for_setup`) |
 | `setup prepare` | Plan written | `ask_user_consent_for_setup`. It never names a command that runs capture. |
 | `setup run` | Keys verified and WeChat restored | `run_verify_keys` |

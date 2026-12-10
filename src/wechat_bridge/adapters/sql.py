@@ -177,6 +177,8 @@ def _targets(adapter, query, database, conversation_id):
         if not isinstance(database, str) or database in EXCLUDED_DATABASES:
             raise BridgeError("sql_target_not_allowed")
         allowed = database in REQUIRED or MESSAGE_SHARD.fullmatch(database) is not None
+        if database in getattr(adapter, "skipped_shards", ()):
+            raise BridgeError("key_coverage_incomplete")  # The shard exists, but no verified key opens it.
         if not allowed or database not in adapter._dbs:
             raise BridgeError("sql_unknown_database")
         return [(database, None, query)]

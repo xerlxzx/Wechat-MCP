@@ -103,9 +103,9 @@ and locks. The default is `~/Library/Application Support/WechatBridge`. See
 database. Ordinary reads use only these. Verification does not check every
 page. See [architecture.md](architecture.md#key-contracts).
 
-**Watcher.** The background thread in `serve` that polls database and WAL
-metadata and reconciles. One watcher runs per state directory. See
-[mcp.md](mcp.md#launching).
+**Watcher.** The legacy archive watcher that `archive-watch` runs. It polls
+database and WAL metadata and reconciles the archive. `serve` no longer starts
+it. See [mcp.md](mcp.md#launching).
 
 **WAL / SHM.** SQLite's write-ahead log (`-wal`) and shared-memory index
 (`-shm`) beside a database. SQLite appends recent writes to the WAL before it

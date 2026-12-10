@@ -6,14 +6,17 @@ enough of the budget remains.
 
 The switch of the tools to live reads is adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
 """
+from contextvars import ContextVar
 from functools import cached_property, wraps
 import random
 import time
 
+from ..adapters import wechat_4_1
 from ..attachments.resolver import DigestCache, resolve_attachment
 from ..core import budget
 from ..core.config import Config, read_private_json, reject_symlinks
 from ..core.errors import BridgeError
+from ..core.next_action import for_error
 from ..core.limits import DEFAULT_RECORDS, MAX_RECORDS, MAX_CONTEXT_NEIGHBORS, MAX_QUERY_CHARACTERS
 from ..search.live import LiveRepository
 from ..search.query import CONTENT_TRUST
@@ -30,6 +33,25 @@ RETRY_CODES = frozenset({'source_busy', 'source_changed'})
 RETRY_BACKOFF = (0.15, 0.6)
 # A retry starts only when at least this many seconds of the call budget remain after its pause.
 RETRY_MIN_REMAINING = 1.5
+# Lookups that miss while shards are skipped: the record may sit in a skipped shard, so they become
+# key_coverage_incomplete rather than a definite *_not_found.
+SKIPPED_SHARD_MISSES = frozenset({'message_not_found', 'attachment_not_found'})
+# The message shards the adapter of the current attempt left out for want of a verified key ([count]).
+_UNREADABLE_SHARDS: ContextVar = ContextVar('wechat_bridge_unreadable_shards', default=None)
+
+
+def _open_adapter(config):
+    """The live adapter for one call: message shards without a verified key are skipped and counted."""
+    adapter = wechat_4_1.open_adapter(config, skip_unreadable_shards=True)
+    holder = _UNREADABLE_SHARDS.get()
+    if holder is not None:
+        holder[0] = getattr(adapter, 'unreadable_shard_count', 0)
+    return adapter
+
+
+def _flag(result, unreadable):
+    """A dict result read while shards were skipped carries key_coverage_incomplete true; absent otherwise."""
+    return result | {'key_coverage_incomplete': True} if unreadable and isinstance(result, dict) else result
 
 
 def blocked_status(state_dir, code: str) -> dict:
@@ -37,6 +59,20 @@ def blocked_status(state_dir, code: str) -> dict:
     from ..cli import doctor, error_action
     return {'error': code, 'next_action': error_action(code, state_dir), 'ready_for_local_queries': False,
             'source': 'local_mac_history', 'read_only': True, 'environment': doctor(state_dir)}
+
+
+def error_action(code: str, reason: str | None = None) -> str:
+    """next_action of one tool error and its reason; setup is never suggested on a build that setup refuses."""
+    action = for_error(code, reason=reason)
+    if action == 'ask_user_consent_for_setup':
+        from ..cli import setup_allowed
+        from ..source import release
+        try:
+            build, version = release.read_installed_release(release.INFO_PLIST)
+        except BridgeError:
+            return action
+        action = for_error(code, reason=reason, setup_allowed=setup_allowed({'wechat_build': build, 'wechat_version': version}))
+    return action
 
 
 class _Budgeted:
@@ -69,7 +105,7 @@ class ToolService:
     @cached_property
     def repository(self):
         """Live repository over WeChat's databases, created on first use; its caches live as long as the service."""
-        return LiveRepository(self.config)
+        return LiveRepository(self.config, adapter_factory=_open_adapter)
 
     @cached_property
     def queries(self):
@@ -77,18 +113,31 @@ class ToolService:
         return _Budgeted(self.repository, self.run)
 
     def run(self, callback):
-        """Run callback inside one call budget; retry RETRY_CODES at most twice while the budget allows."""
+        """Run callback inside one call budget; retry RETRY_CODES at most twice while the budget allows.
+
+        A dict result read while message shards were skipped carries key_coverage_incomplete true.
+        """
+        return _flag(*self._run(callback))
+
+    def _run(self, callback):
+        """(result, count of message shards skipped by the last attempt) of run()."""
         with budget.call_budget(self._call_seconds):
             for attempt in range(len(RETRY_BACKOFF) + 1):
+                holder = [0]
+                token = _UNREADABLE_SHARDS.set(holder)
                 try:
-                    return callback()
+                    return callback(), holder[0]
                 except BridgeError as error:
+                    if holder[0] and error.code in SKIPPED_SHARD_MISSES:
+                        raise BridgeError('key_coverage_incomplete') from None
                     if error.code not in RETRY_CODES or attempt == len(RETRY_BACKOFF):
                         raise
                     pause = RETRY_BACKOFF[attempt] * self._jitter()
                     if budget.remaining() - pause < RETRY_MIN_REMAINING:
                         raise
                     self._sleep(pause)
+                finally:
+                    _UNREADABLE_SHARDS.reset(token)
 
     # Reads at most 64 proof files; the newest live proof wins.
     def _acceptance(self) -> dict:
@@ -124,14 +173,18 @@ class ToolService:
             acceptance = {'status': 'unavailable'}
         environment = doctor(self.config.state_dir)
         try:
-            live = self.run(self.repository.source_status)
+            live, unreadable = self._run(self.repository.source_status)
             source_error = reason = None
         except BridgeError as error:
             live, source_error, reason = {'ready_for_local_queries': False}, error.code, error.reason
+            unreadable = None
         # A missing keys.json reads as invalid_private_state; the action uses the same stat as the CLI.
         action_key_error = saved_key_error(self.config.state_dir) or key_error
         action = live_status_action(environment, key_error=action_key_error, source_error=source_error)
-        return live | {'source': 'local_mac_history', 'read_only': True, 'reading': 'live',
+        if unreadable and action == 'none':
+            # The other shards are readable; verify-keys can add the missing keys (or says what else to do).
+            action = error_action('key_coverage_incomplete')
+        return _flag(live, unreadable) | {'unreadable_shard_count': unreadable,'source': 'local_mac_history', 'read_only': True, 'reading': 'live',
                        'source_error': source_error, 'source_error_reason': reason,
                        'legacy_archive_present': self._legacy_archive(),
                        'next_action': action, 'environment': environment,
@@ -147,13 +200,10 @@ class ToolService:
                        'cdn_download': cdn.cdn_download_status(self.config)}
 
     def _legacy_archive(self):
-        """True when a v0.2.0 archive with a published generation exists; None when it cannot be read."""
-        if not (self.config.state_dir / 'archive.sqlite3').exists():
-            return False
-        from ..archive.store import Archive
+        """True when an archive file from an earlier version exists; None when the check fails. A stat only, never opened."""
         try:
-            return Archive(self.config).status()['active_generation'] is not None
-        except (BridgeError, OSError):
+            return (self.config.state_dir / 'archive.sqlite3').exists()
+        except OSError:
             return None
 
     @staticmethod
@@ -196,7 +246,7 @@ class ToolService:
             require_int_range(offset, 0, (1 << 63) - 1, 'invalid_offset')
         if representation not in ('auto', 'source', 'decoded'):
             raise BridgeError('invalid_representation')
-        ref = self.queries.attachment_ref(attachment_id)
+        ref, unreadable = self._run(lambda: self.repository.attachment_ref(attachment_id))
         content = ('decoded' if ref.kind == 'image' else 'source') if representation == 'auto' else representation
         if content == 'decoded' and ref.kind != 'image':
             raise BridgeError('unsupported_representation')
@@ -214,6 +264,7 @@ class ToolService:
                         'source_sha256': result.source_sha256, 'decoded_sha256': result.decoded_sha256,
                         'verification_basis': result.verification_basis, 'decoded_available': result.decoded is not None,
                         'mime_type': 'application/octet-stream', 'resource_uri': None}
+            metadata = _flag(metadata, unreadable)
             if result.handle is None:
                 return metadata, None
             if content == 'decoded':
