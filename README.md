@@ -9,7 +9,7 @@ It reads your history and does nothing else. It cannot send messages, cannot
 post anything to your account, and does not talk to any cloud service. Your
 messages stay on your Mac. One optional helper, off unless you turn it on,
 can open a chat in WeChat for you. It puts only the chat name into WeChat's
-search field.
+search field, or presses that chat in WeChat's recent-chat list.
 
 > **Status: experimental.** It needs macOS 27 on an Apple silicon Mac. Setup
 > runs only on WeChat 4.1.15 builds 270102 and 270135. Other builds have
@@ -614,7 +614,7 @@ The state directory defaults to `~/Library/Application Support/WechatBridge`
 | `search-index` | Build the search index for an existing archive |
 | `search QUERY [--limit N]` | Print matching message excerpts |
 | `serve [--no-watch]` | Run the MCP server over stdio |
-| `ui-automation on\|off\|status\|probe [--mode background\|focus]` | Turn the optional WeChat-opening helper on or off (off by default); `background` never takes focus; on WeChat 4.2 `background` does not work, so try `ui-automation on --mode focus` (untested on 4.2); `probe` is a read-only diagnostic |
+| `ui-automation on\|off\|status\|probe [--mode background\|focus\|offspace] [--offspace]` | Turn the optional WeChat-opening helper on or off (off by default); `background` and `offspace` never take focus; on WeChat 4.2, or with WeChat on another Space, use `--mode offspace`; `probe` is a read-only diagnostic, and `probe --offspace` reads the windows that the `offspace` path uses |
 | `reveal MESSAGE_ID` | Open the conversation of a message in WeChat; needs the helper on and Accessibility permission |
 | `prove --selection PATH` | Source-acceptance proof against a private selection (maintainer tool) |
 
