@@ -113,7 +113,14 @@ def attachment_refs(adapter, message):
     source = message.source
     if source.account_id != adapter.inventory.account_id or adapter.identities.message_id(source) != message.message_id:
         raise BridgeError("invalid_source_reference")
-    username = adapter.conversation(message.conversation_id).source_username
+    # The decoder registered the message's table, so the conversation comes from that map, not from a full
+    # conversation list built per adapter.
+    try:
+        conversation_id, username, _ = adapter.identities.conversation(source.database_id, source.table)
+    except BridgeError:
+        raise BridgeError("invalid_source_reference") from None
+    if conversation_id != message.conversation_id:
+        raise BridgeError("invalid_source_reference")
     if not any(s.database_id == source.database_id and t == source.table for s, t in adapter._message_tables(username)):
         raise BridgeError("invalid_source_reference")
     schema = adapter._schemas["message/message_resource.db"]

@@ -49,6 +49,11 @@ class IdentityResult:
     status: str
 
 
+# Bound of each per-username HMAC result cache; a full cache is emptied, so memory stays bounded. The
+# derivation is unchanged: a cache miss computes the same ID again.
+MAX_CACHED_IDS = 65536
+
+
 class IdentityLookup:
     """Resolves source rows to opaque IDs for one account; a sender with several usernames is conflicting, never guessed."""
     def __init__(self, account_id: str, identity_key: bytes):
@@ -65,6 +70,8 @@ class IdentityLookup:
             return cached
         value = stable_id("contact", (self.account_id, username), self._key)
         if type(username) is str:
+            if len(self._contact_ids) >= MAX_CACHED_IDS:
+                self._contact_ids.clear()
             self._contact_ids[username] = value
         return value
 
@@ -73,6 +80,8 @@ class IdentityLookup:
             return cached
         value = stable_id("conversation", (self.account_id, username), self._key)
         if type(username) is str:
+            if len(self._conversation_ids) >= MAX_CACHED_IDS:
+                self._conversation_ids.clear()
             self._conversation_ids[username] = value
         return value
 
