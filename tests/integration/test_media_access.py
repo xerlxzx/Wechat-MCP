@@ -142,4 +142,4 @@ def test_status_reports_wxgf_support_and_ui_automation(tmp_path, monkeypatch, de
     assert decoding['wxgf_decoders'] == decoders
     assert ('WXGF' in decoding['supported']) == bool(decoders)
     assert ('WXGF' in decoding['unsupported']) == (not decoders)
-    assert status['ui_automation'] == {'enabled': False}
+    assert status['ui_automation'] == {'enabled': False, 'mode': 'background'}

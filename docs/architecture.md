@@ -90,7 +90,7 @@ Private state lives outside the repository, by default in
 | `keys.json` | Verified per-database keys. Never print, copy or commit. |
 | `identity.json` | Identity secret. Deleting it changes every stable ID. |
 | `image-material.json` | Optional explicit image-key candidates; when absent, material is derived from known app-data locations |
-| `ui-automation.json` | Optional `{"version": 1, "enabled": true\|false}` switch for the `reveal` helper; absent or unreadable means off |
+| `ui-automation.json` | Optional `{"version": 1, "enabled": true\|false, "mode": "background"\|"focus"}` switch for the `reveal` helper; absent or unreadable means off, and a missing mode means `background` |
 | `adapter-schemas.json` | Schema observation written each time an adapter opens |
 | `archive.sqlite3` (+ WAL/SHM) | Archive generations and search index |
 | `setup/<plan-id>/`, `setup/active.json` | Setup plans, journals, capture diagnostics; the plan that owns setup now |

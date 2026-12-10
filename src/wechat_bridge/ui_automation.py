@@ -1,11 +1,19 @@
 """Optional macOS Accessibility helper that opens a conversation in WeChat for the user.
 
-Off by default. When the owner turns it on, `reveal` brings WeChat to the
-front, opens its search field with Cmd+F, puts the conversation name in that
-field and presses Return to open the top match. It sends no other input: it
-never types message text and never touches the message box. Each step is
-verified first; if WeChat's focused control is not its search field, it stops
-with ui_automation_unverified before it types anything.
+Off by default. Two paths, chosen when the owner turns it on:
+
+- background (default): no keystrokes and no change of the front app. It finds
+  WeChat's search field in the Accessibility tree of a WeChat window on the
+  current Space, sets its value to the conversation name, checks the value,
+  then opens the match with an Accessibility action: AXConfirm on the field,
+  or AXPress on the one result whose label equals the name. A WeChat window on
+  another Space or minimized is not reachable, and the helper stops.
+- focus: brings WeChat to the front, presses Cmd+F, checks the focused field,
+  sets the name and presses Return, checking that WeChat is still frontmost
+  before each key.
+
+Neither path types message text or touches the message box. Each check that
+fails stops the helper with a fixed code and reason.
 """
 import subprocess
 
@@ -15,10 +23,11 @@ from .core.errors import BridgeError
 STATE_FILE = "ui-automation.json"
 WECHAT_BUNDLE = "com.tencent.xinWeChat"
 OSASCRIPT_TIMEOUT = 20
+MODES = ("background", "focus")
 # The conversation name arrives as argv, never as script text, so it cannot inject AppleScript.
 # One script checks and fills in a single run, so focus cannot move between the check and the input.
 # AppleScript "contains" ignores case, so "Search" also matches "search".
-SCRIPT = (
+FOCUS_SCRIPT = (
     'on run argv',
     'set chatName to item 1 of argv',
     'tell application "System Events"',
@@ -57,28 +66,151 @@ SCRIPT = (
 )
 
 
+# Background path: no keystroke, no "frontmost", no app activation. The tree walk is bounded
+# (depth 8, 600 elements per walk). A field or result is used only when exactly one matches.
+BACKGROUND_SCRIPT = (
+    'property budget : 600',
+    'on run argv',
+    'set chatName to item 1 of argv',
+    'tell application "System Events"',
+    'if not UI elements enabled then return "accessibility_permission"',
+    f'set wechat to first process whose bundle identifier is "{WECHAT_BUNDLE}"',
+    'if (count of windows of wechat) is 0 then return "window_not_on_current_space"',
+    'set win to window 1 of wechat',
+    'end tell',
+    'set budget to 600',
+    'set fields to my collect(win, "field", "", 0)',
+    'if (count of fields) is 0 then return "search_field_not_found"',
+    'if (count of fields) > 1 then return "search_field_ambiguous"',
+    'set target to item 1 of fields',
+    'tell application "System Events" to set value of target to chatName',
+    'repeat 10 times',
+    'delay 0.2',
+    'tell application "System Events" to set current to (value of target as text)',
+    'if current is chatName then exit repeat',
+    'end repeat',
+    'tell application "System Events"',
+    'if (value of target as text) is not chatName then return "search_value_not_set"',
+    'set actionNames to name of every action of target',
+    'end tell',
+    'if actionNames contains "AXConfirm" then',
+    'tell application "System Events" to perform action "AXConfirm" of target',
+    'return "ok_confirm"',
+    'end if',
+    'delay 0.6',
+    'set budget to 600',
+    'set rows to my collect(win, "result", chatName, 0)',
+    'if (count of rows) is 0 then return "no_ax_action"',
+    'if (count of rows) > 1 then return "result_ambiguous"',
+    'tell application "System Events" to perform action "AXPress" of (item 1 of rows)',
+    'return "ok_press"',
+    'end run',
+    'on collect(el, kind, wanted, depth)',
+    'set found to {}',
+    'if depth > 8 or budget < 1 then return found',
+    'try',
+    'tell application "System Events" to set kids to UI elements of el',
+    'on error',
+    'return found',
+    'end try',
+    'repeat with k in kids',
+    'set budget to budget - 1',
+    'if budget < 1 then exit repeat',
+    'if my matches(contents of k, kind, wanted) then set end of found to contents of k',
+    'set found to found & my collect(contents of k, kind, wanted, depth + 1)',
+    'end repeat',
+    'return found',
+    'end collect',
+    'on labels(k)',
+    'set out to {}',
+    'tell application "System Events"',
+    'try',
+    'set end of out to (value of attribute "AXPlaceholderValue" of k) as text',
+    'end try',
+    'try',
+    'set end of out to (description of k) as text',
+    'end try',
+    'try',
+    'set end of out to (title of k) as text',
+    'end try',
+    'try',
+    'set end of out to (value of k) as text',
+    'end try',
+    'try',
+    'repeat with c in (static texts of k)',
+    'set end of out to (value of c) as text',
+    'end repeat',
+    'end try',
+    'end tell',
+    'return out',
+    'end labels',
+    'on matches(k, kind, wanted)',
+    'try',
+    'tell application "System Events" to set r to role of k',
+    'on error',
+    'return false',
+    'end try',
+    'if kind is "field" then',
+    'if r is not in {"AXTextField", "AXSearchField", "AXComboBox"} then return false',
+    'set joined to ""',
+    'repeat with t in my labels(k)',
+    'set joined to joined & " " & (contents of t)',
+    'end repeat',
+    'return (joined contains "Search" or joined contains "搜索")',
+    'end if',
+    'if r is in {"AXTextField", "AXSearchField", "AXComboBox", "AXTextArea"} then return false',
+    'try',
+    'tell application "System Events" to set acts to name of every action of k',
+    'on error',
+    'return false',
+    'end try',
+    'if acts does not contain "AXPress" then return false',
+    'return (my labels(k)) contains {wanted}',
+    'end matches',
+)
+
 # Script outcomes and the public code each one maps to. Codes carry no names, text or stderr.
 OUTCOMES = {
-    "accessibility_permission": "ui_automation_permission_missing",
-    "no_window": "wechat_window_unavailable",
+    "accessibility_permission": ("ui_automation_permission_missing", None),
+    "no_window": ("wechat_window_unavailable", None),
+    "window_not_on_current_space": ("wechat_window_unavailable", "window_not_on_current_space"),
 }
-# Failed checks before any typing: ui_automation_unverified with the check as a fixed reason.
-UNVERIFIED = frozenset({"search_field_not_found", "search_field_not_verified", "search_value_not_set", "not_frontmost"})
+# Failed checks before any input: ui_automation_unverified with the check as a fixed reason.
+UNVERIFIED = frozenset({"search_field_not_found", "search_field_not_verified", "search_value_not_set", "not_frontmost",
+                        "search_field_ambiguous", "result_ambiguous", "no_ax_action"})
+SUCCESS = {"ok": "return", "ok_confirm": "confirm", "ok_press": "press"}
+
+
+def _state(config: Config) -> dict:
+    try:
+        state = read_private_json(config.state_dir / STATE_FILE)
+    except (BridgeError, OSError, ValueError):
+        return {}
+    return state if state.get("version") == 1 else {}
 
 
 def ui_automation_enabled(config: Config) -> bool:
     """True only when the owner turned the helper on; a missing or unreadable state file means off."""
-    try:
-        state = read_private_json(config.state_dir / STATE_FILE)
-    except (BridgeError, OSError, ValueError):
-        return False
-    return state.get("version") == 1 and state.get("enabled") is True
+    return _state(config).get("enabled") is True
 
 
-def set_ui_automation(config: Config, enabled: bool) -> dict:
-    """Turn the helper on or off in the private state folder."""
-    write_private_json(config.state_dir / STATE_FILE, {"version": 1, "enabled": bool(enabled)})
-    return {"ui_automation": {"enabled": bool(enabled)}}
+def ui_automation_mode(config: Config) -> str:
+    """The chosen path; a state file without a valid mode means background, the path that never takes focus."""
+    mode = _state(config).get("mode")
+    return mode if mode in MODES else "background"
+
+
+def ui_automation_status(config: Config) -> dict:
+    """Public helper state: on or off, and which path reveal uses."""
+    return {"enabled": ui_automation_enabled(config), "mode": ui_automation_mode(config)}
+
+
+def set_ui_automation(config: Config, enabled: bool, mode: str = "background") -> dict:
+    """Turn the helper on or off in the private state folder; raises invalid_arguments for an unknown mode."""
+    if mode not in MODES:
+        raise BridgeError("invalid_arguments")
+    write_private_json(config.state_dir / STATE_FILE, {"version": 1, "enabled": bool(enabled), "mode": mode})
+    return {"ui_automation": {"enabled": bool(enabled), "mode": mode}}
 
 
 def _run(script, argument: str, runner) -> str:
@@ -118,18 +250,22 @@ def reveal(config: Config, message_id: str, *, runner=subprocess.run) -> dict:
     name = repository.get_conversation(message["conversation_id"]).get("display_name")
     if not name:
         raise BridgeError("conversation_name_unavailable")
-    # `open -b` reopens WeChat's main window even when it was closed to the menu bar.
-    try:
-        runner(["/usr/bin/open", "-b", WECHAT_BUNDLE], stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        raise BridgeError("wechat_window_unavailable") from None
-    outcome = _run(SCRIPT, name, runner)
-    if outcome != "ok":
+    mode = ui_automation_mode(config)
+    if mode == "focus":
+        # `open -b` reopens WeChat's main window even when it was closed to the menu bar.
+        try:
+            runner(["/usr/bin/open", "-b", WECHAT_BUNDLE], stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            raise BridgeError("wechat_window_unavailable") from None
+    outcome = _run(FOCUS_SCRIPT if mode == "focus" else BACKGROUND_SCRIPT, name, runner)
+    if outcome not in SUCCESS:
         if outcome in UNVERIFIED:
             raise BridgeError("ui_automation_unverified", reason=outcome)
-        raise BridgeError(OUTCOMES.get(outcome, "ui_automation_failed"))
+        code, reason = OUTCOMES.get(outcome, ("ui_automation_failed", None))
+        raise BridgeError(code, reason=reason)
     # WeChat does not expose its conversation title to Accessibility, so the helper cannot read back
-    # which chat opened; Return opens the top search match, and the user confirms the name.
-    return {"status": "search_submitted", "conversation_id": message["conversation_id"], "conversation_name": name,
+    # which chat opened; the action opens the search match, and the user confirms the name.
+    return {"status": "search_submitted", "path": mode, "action": SUCCESS[outcome],
+            "conversation_id": message["conversation_id"], "conversation_name": name,
             "message_id": message_id, "utc_timestamp": message.get("utc_timestamp"),
             "next_step": "Check that WeChat opened the conversation with this name; if not, pick it from the search results. Then scroll to the message time and open the file or image to download it."}

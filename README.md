@@ -481,7 +481,7 @@ The state directory defaults to `~/Library/Application Support/WechatBridge`
 | `search-index` | Build the search index for an existing archive |
 | `search QUERY [--limit N]` | Print matching message excerpts |
 | `serve [--no-watch]` | Run the MCP server over stdio |
-| `ui-automation on\|off\|status` | Turn the optional WeChat-opening helper on or off (off by default) |
+| `ui-automation on\|off\|status [--mode background\|focus]` | Turn the optional WeChat-opening helper on or off (off by default); `background` never takes focus |
 | `reveal MESSAGE_ID` | Open the conversation of a message in WeChat; needs the helper on and Accessibility permission |
 | `prove --selection PATH` | Source-acceptance proof against a private selection (maintainer tool) |
 

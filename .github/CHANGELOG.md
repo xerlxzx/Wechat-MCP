@@ -52,8 +52,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   conversation in WeChat. It types only the conversation name into WeChat's
   verified search field, presses Return, and sends no other input. When a
   check fails it stops with `ui_automation_unverified` and a fixed `reason`
-  (`not_frontmost`, `search_field_not_found`, `search_field_not_verified` or
-  `search_value_not_set`).
+  (`not_frontmost`, `search_field_not_found`, `search_field_not_verified`,
+  `search_value_not_set`, `search_field_ambiguous`, `result_ambiguous` or
+  `no_ax_action`). The default `background` path (`ui-automation on --mode
+  background|focus`) sends no keystrokes and never brings WeChat forward: it
+  sets the search field and opens the match through Accessibility actions,
+  and stops with `wechat_window_unavailable` (reason
+  `window_not_on_current_space`) when no WeChat window is on the current
+  Space. `reveal` output names the `path` and `action`; `status` shows
+  `ui_automation.mode`.
 - Optional extra `heif` (`uv sync --locked --extra heif`). The pillow-heif
   binary wheels are GPLv2 because they bundle x265; the MIT core does not
   need them. See `THIRD_PARTY_NOTICES.md`.

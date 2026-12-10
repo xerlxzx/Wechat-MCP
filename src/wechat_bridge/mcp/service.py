@@ -10,7 +10,7 @@ from ..search.repository import QueryRepository
 from ..core.validate import require_int_range
 from ..source.keys import load_manifest
 from ..attachments.wxgf import available_decoders
-from ..ui_automation import ui_automation_enabled
+from ..ui_automation import ui_automation_status
 
 DEFAULT_CONTENT_BYTES = 1048576
 MAX_CONTENT_BYTES = 8388608
@@ -65,7 +65,7 @@ class ToolService:
                                     'default_content_bytes': DEFAULT_CONTENT_BYTES,
                                     'maximum_content_bytes': MAX_CONTENT_BYTES},
                          'image_decoding': self._image_decoding(),
-                         'ui_automation': {'enabled': ui_automation_enabled(self.config)}}
+                         'ui_automation': ui_automation_status(self.config)}
 
     @staticmethod
     def _image_decoding() -> dict:
@@ -78,9 +78,9 @@ class ToolService:
         """Originals that are not on this Mac, plus how to get each one: open it in WeChat, then refresh."""
         result = self.queries.list_missing_attachments(conversation_id, kind=kind, limit=limit, cursor=cursor)
         return result | {'how_to_get': 'Open each item in WeChat on this Mac (conversation, then the message at its time) so WeChat downloads it; the next archive refresh then finds it.',
-                         'open_in_wechat': {'enabled': ui_automation_enabled(self.config),
+                         'open_in_wechat': ui_automation_status(self.config) | {
                                             'command': 'wechat-bridge reveal MESSAGE_ID',
-                                            'toggle': 'wechat-bridge ui-automation on|off'}}
+                                            'toggle': 'wechat-bridge ui-automation on|off [--mode background|focus]'}}
 
     def attachment(self, attachment_id: str, *, representation: str = 'auto', max_bytes: int = DEFAULT_CONTENT_BYTES, generation: int | None = None, offset: int | None = None) -> tuple:
         """Return (metadata, bytes or None) for one attachment, at most max_bytes.

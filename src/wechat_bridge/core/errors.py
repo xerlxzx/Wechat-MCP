@@ -6,7 +6,8 @@
 REFUSAL_REASONS = frozenset({"invalid_version", "no_baseline", "invalid_baseline", "state_permissions",
                              "missing_key", "key_coverage_incomplete", "schema_changed", "new_table",
                              "not_frontmost", "search_field_not_found", "search_field_not_verified",
-                             "search_value_not_set"})
+                             "search_value_not_set", "search_field_ambiguous", "result_ambiguous",
+                             "no_ax_action", "window_not_on_current_space"})
 
 
 class BridgeError(Exception):

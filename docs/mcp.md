@@ -141,16 +141,29 @@ WeChat downloads it when the user opens it. The next refresh then finds it.
 
 An optional helper can take the user to the conversation:
 `wechat-bridge reveal <message_id>`. It is off by default; turn it on with
-`wechat-bridge ui-automation on` (and off with `off`). It needs macOS
-Accessibility permission for the app that runs the command (System Settings >
-Privacy & Security > Accessibility). It brings WeChat to the front, presses
-Cmd+F, checks that the focused control is WeChat's search field, puts the
-conversation name there and presses Return. It never types message text and
-never touches the message box. On success it reports `search_submitted`:
-WeChat does not expose which conversation opened, so the user checks the
-name. If any check fails it stops with a fixed code
-(see [troubleshooting.md](troubleshooting.md#mcp-tool-errors)). The helper is
-CLI only; no MCP tool drives the user interface.
+`wechat-bridge ui-automation on [--mode background|focus]` (and off with
+`off`; `status` shows the state and mode). It needs macOS Accessibility
+permission for the app that runs the command (System Settings > Privacy &
+Security > Accessibility). It has two paths:
+
+- `background` (the default) sends no keystrokes and never brings WeChat to
+  the front, so it does not interrupt work in another app. It finds WeChat's
+  search field in the Accessibility tree of a WeChat window on the current
+  Space, sets the conversation name, checks the value, then opens the match
+  with an Accessibility action: `AXConfirm` on the field, or `AXPress` on the
+  one result whose label equals the name. A WeChat window on another Space or
+  minimized is not reachable: the helper stops with
+  `wechat_window_unavailable` and reason `window_not_on_current_space`.
+- `focus` brings WeChat to the front, presses Cmd+F, checks that the focused
+  control is WeChat's search field, puts the name there and presses Return.
+  It checks that WeChat is still frontmost before each key.
+
+Neither path types message text or touches the message box. On success the
+helper reports `search_submitted`, the `path` that ran and the `action`
+(`confirm`, `press` or `return`). WeChat does not expose which conversation
+opened, so the user checks the name. If any check fails it stops with a fixed
+code and reason (see [troubleshooting.md](troubleshooting.md#mcp-tool-errors)).
+The helper is CLI only; no MCP tool drives the user interface.
 
 ## Paging
 
