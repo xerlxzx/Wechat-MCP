@@ -1,4 +1,4 @@
-"""Nine typed read-only tools over stdio; stdout is protocol only."""
+"""Ten typed read-only tools over stdio; stdout is protocol only."""
 from contextlib import asynccontextmanager
 import base64
 import inspect
@@ -22,6 +22,7 @@ RecordLimit = Annotated[int, Field(strict=True, ge=1, le=MAX_RECORDS)]
 Neighbors = Annotated[int, Field(strict=True, ge=0, le=MAX_CONTEXT_NEIGHBORS)]
 Generation = Annotated[int, Field(strict=True, ge=1, le=(1 << 63) - 1)]
 ContentLimit = Annotated[int, Field(strict=True, ge=1, le=MAX_CONTENT_BYTES)]
+Offset = Annotated[int, Field(strict=True, ge=0, le=(1 << 63) - 1)]
 SearchQuery = Annotated[str, Field(strict=True, min_length=1, max_length=MAX_QUERY_CHARACTERS)]
 NameQuery = Annotated[str, Field(strict=True, max_length=MAX_QUERY_CHARACTERS)]
 ConversationId = Annotated[str, Field(strict=True, pattern=r'^conversation_[0-9a-f]{64}$')]
@@ -58,9 +59,9 @@ def _invoke(callback):
         return _error('internal_error')
 
 
-def _attachment(service, attachment_id, representation, max_bytes, generation):
+def _attachment(service, attachment_id, representation, max_bytes, generation, offset=None):
     try:
-        metadata, data = service.attachment(attachment_id, representation=representation, max_bytes=max_bytes, generation=generation)
+        metadata, data = service.attachment(attachment_id, representation=representation, max_bytes=max_bytes, generation=generation, offset=offset)
         reply = _metadata(metadata)
         if data is None:
             return reply
@@ -80,7 +81,7 @@ def _attachment(service, attachment_id, representation, max_bytes, generation):
 
 
 def create_server(config, *, watch=True):
-    """Build the MCP server with nine read-only tools and one attachment resource.
+    """Build the MCP server with ten read-only tools and one attachment resource.
 
     Unknown tool arguments are rejected with invalid_arguments. With watch=True one
     background watcher per state directory refreshes the archive.
@@ -186,10 +187,16 @@ def create_server(config, *, watch=True):
                        availability=availability, limit=limit, cursor=cursor))
 
     @tool
+    def list_missing_attachments(conversation_id: ConversationId | None = None, kind: str | None = None,
+                                 limit: RecordLimit = DEFAULT_RECORDS, cursor: str | None = None) -> CallToolResult:
+        """Original files/images not on this Mac, newest first, with chat, sender, time and excerpt so the user can open each in WeChat to download it."""
+        return _invoke(lambda: service.missing_attachments(conversation_id, kind=kind, limit=limit, cursor=cursor))
+
+    @tool
     def get_attachment(attachment_id: AttachmentId, representation: str = 'auto', max_bytes: ContentLimit = DEFAULT_CONTENT_BYTES,
-                       generation: Generation | None = None) -> CallToolResult:
-        """Deliver verified file/source bytes or supported decoded image; default1MiB/max8MiB. Auto decodes images; source remains separately labeled. Thumbnails remain thumbnails."""
-        return _attachment(service, attachment_id, representation, max_bytes, generation)
+                       generation: Generation | None = None, offset: Offset | None = None) -> CallToolResult:
+        """Deliver verified file/source bytes or supported decoded image; default1MiB/max8MiB. Auto decodes images (WXGF too, when a decoder exists); source remains separately labeled. Thumbnails remain thumbnails. For larger source files pass offset=0, then each next_offset until it is null."""
+        return _attachment(service, attachment_id, representation, max_bytes, generation, offset)
 
     @server.resource('wechat-attachment://content/{generation}/{attachment_id}/{representation}', mime_type='application/octet-stream')
     def attachment_resource(generation: str, attachment_id: str, representation: str) -> bytes:

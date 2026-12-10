@@ -12,7 +12,7 @@ from tests.integration.test_mcp_service import service_case
 from tests.support.images import png
 
 TOOLS = {'status', 'list_conversations', 'list_contacts', 'get_group', 'search_messages',
-         'get_messages', 'get_context', 'list_attachments', 'get_attachment'}
+         'get_messages', 'get_context', 'list_attachments', 'list_missing_attachments', 'get_attachment'}
 
 
 async def exercise(client):
@@ -49,7 +49,15 @@ async def exercise(client):
             assert base64.b64decode(blocks[0].data) == png()
         resource = await client.read_resource(metadata['resource_uri'])
         assert base64.b64decode(resource.contents[0].blob) == (b'test' if item['kind'] == 'file' else png())
-    for name, arguments in [('search_messages', {'query': 'Known', 'limit': 201}),
+    missing = await client.call_tool('list_missing_attachments', {})
+    assert not missing.is_error and missing.structured_content['items'] == []
+    file_id = next(i['attachment_id'] for i in attachments.structured_content['items'] if i['kind'] == 'file')
+    part = await client.call_tool('get_attachment', {'attachment_id': file_id, 'max_bytes': 3, 'offset': 0})
+    assert part.structured_content['next_offset'] == 3
+    assert base64.b64decode(next(b for b in part.content if b.type == 'resource').resource.blob) == b'tes'
+    for name, arguments in [('get_attachment', {'attachment_id': file_id, 'offset': -1}),
+                            ('list_missing_attachments', {'kind': 'image', 'extra': 1}),
+                            ('search_messages', {'query': 'Known', 'limit': 201}),
                             ('search_messages', {'query': 'Known', 'limit': True}),
                             ('get_context', {'message_id': hit['message_id'], 'before': 80, 'after': 80}),
                             ('list_contacts', {'shell': 'arbitrary command'})]:
@@ -93,7 +101,7 @@ def test_real_stdio_subprocess_handshake_delivery_and_reconnect(tmp_path):
             async with Client(stdio_client(parameters)) as client:
                 await exercise(client)
             async with Client(stdio_client(parameters)) as client:
-                assert len((await client.list_tools()).tools) == 9
+                assert len((await client.list_tools()).tools) == 10
                 assert (await client.call_tool('status', {})).structured_content['active_generation'] is not None
     asyncio.run(scenario())
 
