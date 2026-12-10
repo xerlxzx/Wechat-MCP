@@ -102,32 +102,47 @@ def _budget(items):
 
 
 class IdIndex:
-    """64-bit ID prefixes to int values: a sorted base in two arrays plus a small unsorted tail.
+    """64-bit ID prefixes to int values: a sorted base in two arrays plus an unsorted tail of recent additions.
 
-    About 16 bytes per entry. A prefix can match several values; callers recompute the full ID.
+    About 16 bytes per entry. A prefix can match several values; callers recompute the full ID. An index
+    build adds to the tail and sorts once when it is read; a small tail is searched in place.
     """
     def __init__(self):
-        self._keys, self._values, self._tail = array('Q'), array('q'), {}
+        self._keys, self._values = array('Q'), array('q')
+        self._tail_keys, self._tail_values = array('Q'), array('q')
 
     def __len__(self):
-        return len(self._keys) + sum(len(v) for v in self._tail.values())
+        return len(self._keys) + len(self._tail_keys)
 
     def add(self, key, value):
-        self._tail.setdefault(key, []).append(value)
-        if len(self._tail) > max(4096, len(self._keys) >> 3):
+        self._tail_keys.append(key)
+        self._tail_values.append(value)
+
+    def settle(self):
+        """Sort a large tail into the base."""
+        if len(self._tail_keys) > max(4096, len(self._keys) >> 4):
             self._merge()
 
     def _merge(self):
-        if not self._tail:
+        if not self._tail_keys:
             return
-        pairs = sorted(chain(zip(self._keys, self._values), ((k, v) for k, values in self._tail.items() for v in values)))
-        self._keys, self._values, self._tail = array('Q', (k for k, _ in pairs)), array('q', (v for _, v in pairs)), {}
+        keys, values = self._keys + self._tail_keys, self._values + self._tail_values
+        order = sorted(range(len(keys)), key=keys.__getitem__)
+        self._keys, self._values = array('Q', [keys[i] for i in order]), array('q', [values[i] for i in order])
+        self._tail_keys, self._tail_values = array('Q'), array('q')
 
     def get(self, key):
+        self.settle()
         found, index = [], bisect_left(self._keys, key)
         while index < len(self._keys) and self._keys[index] == key:
             found.append(self._values[index]); index += 1
-        return found + self._tail.get(key, [])
+        at = -1
+        try:
+            while True:
+                at = self._tail_keys.index(key, at + 1)
+                found.append(self._tail_values[at])
+        except ValueError:
+            return found
 
     def items_from(self, key):
         """(prefix, value) pairs in prefix order from key on; the index must not change while iterating."""
@@ -358,11 +373,14 @@ class LiveRepository:
         for table in tables:
             budget.check()
             known = rows.high.get(table, 'new')
-            high = adapter.max_local_id(schema, table)
-            if known not in ('new', None) and (high is None or high < known):
-                return False
-            if known != 'new' and high == known:
-                continue
+            if known == 'new' and kind == 'ids':
+                high = None  # every row is read, so the last one is the high-water mark: no max_local_id query
+            else:
+                high = adapter.max_local_id(schema, table)
+                if known not in ('new', None) and (high is None or high < known):
+                    return False
+                if known != 'new' and high == known:
+                    continue
             above = None if known in ('new', None) else known
             username = people['tables'].get(table) if kind == 'attachments' else None
             for count, local_id in enumerate(adapter.local_ids(schema, table, above=above, where=where)):

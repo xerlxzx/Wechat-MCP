@@ -367,3 +367,19 @@ def test_a_new_resource_row_adds_its_attachment_without_rebuilding_the_shard(tmp
     added = {i["attachment_id"] for i in after} - {i["attachment_id"] for i in before}
     assert len(added) == 1
     assert repository.attachment_ref(added.pop()).message_id in {i["message_id"] for i in after}
+
+
+def test_id_index_lookups_match_a_plain_dict_through_bulk_and_small_additions():
+    import random
+    from wechat_bridge.search.live import IdIndex
+    rng, index, expected = random.Random(7), IdIndex(), {}
+    for value in range(20000):  # one bulk build, sorted once on the first read
+        key = rng.getrandbits(8) if value % 3 == 0 else rng.getrandbits(64)
+        index.add(key, value); expected.setdefault(key, []).append(value)
+    for value in range(20000, 20100):  # a small update stays in the unsorted tail
+        key = rng.choice(list(expected)[:50])
+        index.add(key, value); expected[key].append(value)
+    for key in list(expected)[:500] + [rng.getrandbits(64)]:
+        assert sorted(index.get(key)) == sorted(expected.get(key, []))
+    assert len(index) == 20100
+    assert [k for k, _ in index.items_from(0)] == sorted(k for k, values in expected.items() for _ in values)
