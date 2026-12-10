@@ -106,3 +106,30 @@ def test_ordinary_file_overflow_is_explicit(tmp_path):
     with path.open('wb') as stream: stream.truncate(209715201)
     with pytest.raises(BridgeError,match='content_too_large'):
         resolve_attachment(replace(ref('msg/file/huge.bin'),expected_size=None,expected_digest=None),cfg)
+
+
+def test_plain_image_does_not_load_key_material(tmp_path,monkeypatch):
+    from wechat_bridge.attachments import resolver
+    from wechat_bridge.attachments.models import AttachmentRef
+    cfg=account_case(tmp_path);raw=png();(cfg.account_root/'msg/attach').mkdir(parents=True,exist_ok=True)
+    (cfg.account_root/'msg/attach/plain.dat').write_bytes(raw)
+    def boom(config): raise AssertionError('material must not load')
+    monkeypatch.setattr(resolver,'load_image_material',boom)
+    image=AttachmentRef('attachment_plain','message_test','image','msg/attach/plain.dat',expected_size=len(raw),mapping_provenance='resource_layout')
+    with resolver.resolve_attachment(image,cfg) as result:
+        assert result.decoded.data==raw
+
+
+def test_segmented_dat_still_loads_key_material(tmp_path,monkeypatch):
+    from wechat_bridge.attachments import resolver
+    from wechat_bridge.attachments.images import ImageKeyMaterial
+    from wechat_bridge.attachments.models import AttachmentRef
+    from tests.support.images import dat
+    cfg=account_case(tmp_path);raw=png();key=b'0123456789abcdef';encoded=dat(raw,key=key,variant=b'V2')
+    (cfg.account_root/'msg/attach').mkdir(parents=True,exist_ok=True);(cfg.account_root/'msg/attach/seg.dat').write_bytes(encoded)
+    calls=[]
+    monkeypatch.setattr(resolver,'load_image_material',lambda config: calls.append(1) or ImageKeyMaterial(((key,77),)))
+    image=AttachmentRef('attachment_seg','message_test','image','msg/attach/seg.dat',expected_size=len(encoded),mapping_provenance='resource_layout')
+    with resolver.resolve_attachment(image,cfg) as result:
+        assert result.decoded.data==raw
+    assert calls==[1]

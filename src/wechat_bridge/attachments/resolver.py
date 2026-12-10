@@ -132,7 +132,11 @@ def resolve_attachment(ref, config, *, decode=True, max_source_bytes=None):
         representation = "thumbnail" if ref.relative_path.endswith(("_t.dat", "_h.dat")) else ref.representation
         result.representation = representation
         if ref.kind == "image" and decode:
-            result.decoded = decode_image(stream, material=load_image_material(config))
+            # Only V1/V2 .dat containers use the key material; skip the load for other formats.
+            header = stream.read(6)
+            stream.seek(0)
+            material = load_image_material(config) if header in (b"\x07\x08V1\x08\x07", b"\x07\x08V2\x08\x07") else None
+            result.decoded = decode_image(stream, material=material)
             if before != file_identity(os.fstat(stream.fileno())):
                 raise BridgeError("source_changed")
             result.decoded_sha256 = hashlib.sha256(result.decoded.data).hexdigest()
