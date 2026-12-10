@@ -158,6 +158,11 @@ def build_parser() -> argparse.ArgumentParser:
     automation.add_argument("state", choices=("on", "off", "status", "probe"))
     automation.add_argument("--mode", choices=("background", "focus", "offspace"), default="background")
     automation.add_argument("--offspace", action="store_true", help="probe: read the off-Space window shapes")
+    automation.add_argument("--chat", action="store_true", help="probe: count the message rows and controls of chat windows")
+    fetch = subs.add_parser("fetch", help="download one missing original file through WeChat (helper on, offspace mode; untested)")
+    fetch.add_argument("attachment_id")
+    fetch.add_argument("--dry-run", action="store_true",
+                       help="find the download control in an open chat window and press nothing")
     send = subs.add_parser("send-message", help="send one text message through WeChat; text on stdin; a person types the "
                                                "recipient name and confirms at the terminal")
     send.add_argument("--conversation-id", required=True)
@@ -359,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
             from .ui_automation import probe, set_ui_automation, ui_automation_status
             cfg = load_config(args.state_dir)
             if args.state == "probe":
-                result = {"probe": probe(cfg, offspace=args.offspace)}
+                result = {"probe": probe(cfg, offspace=args.offspace, chat=args.chat)}
             elif args.state == "status":
                 result = {"ui_automation": ui_automation_status(cfg)}
             else:
@@ -382,6 +387,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "reveal":
             from .ui_automation import reveal
             result = reveal(load_config(args.state_dir), args.message_id)
+        elif args.command == "fetch":
+            from .ax_fetch import fetch
+            result = fetch(load_config(args.state_dir), args.attachment_id, dry_run=args.dry_run)
         elif args.command == "verify-keys":
             from .source.keys import (DERIVABLE_STATUSES, load_manifest, load_master_secrets,
                                       publish_verified_manifest, verify_keys, verify_with_master_secrets)

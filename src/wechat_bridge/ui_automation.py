@@ -381,11 +381,13 @@ def reveal(config: Config, message_id: str, *, runner=subprocess.run, ax=None) -
             "next_step": "Check that WeChat opened the conversation with this name; if not, pick it from the search results. Then scroll to the message time and open the file or image to download it."}
 
 
-def probe(config: Config, *, runner=subprocess.run, offspace: bool = False, ax=None) -> dict:
+def probe(config: Config, *, runner=subprocess.run, offspace: bool = False, ax=None, chat: bool = False) -> dict:
     """Diagnostic: count the Accessibility roles and action names in WeChat window 1; read-only.
 
     With offspace, count them in every standard WeChat window found by remote element id
     instead, plus the list and row counts that the offspace path checks (offspace.probe_offspace).
+    With chat, count the message rows and controls of each chat window that fetch reads
+    (ax_fetch.probe_chat_windows).
 
     Output holds only counts keyed by AX role or action names and whether a window is on the
     current Space; any other text the script returns is dropped and only counted. Raises
@@ -394,6 +396,9 @@ def probe(config: Config, *, runner=subprocess.run, offspace: bool = False, ax=N
     """
     if not ui_automation_enabled(config):
         raise BridgeError("ui_automation_disabled")
+    if chat:
+        from .ax_fetch import probe_chat_windows
+        return probe_chat_windows(ax)
     if offspace:
         from .offspace import probe_offspace
         return probe_offspace(ax)
