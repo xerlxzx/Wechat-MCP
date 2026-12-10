@@ -52,7 +52,8 @@ In scope:
 - Escapes from the MCP surface: a write, `ATTACH`, extension load or temporary
   object through the `sql` tool, shell, path or network access,
   path traversal or symlink following in media resolution, bypass of size, count
-  or time bounds, cursor forgery or cross-generation confusion
+  or time bounds, cursor forgery, or a cursor that reveals source table names
+  or row numbers
 - State-directory permission, atomicity or symlink-handling flaws
 - Setup-lifecycle flaws that could terminate the wrong process, leave the
   installed app modified or unsigned, or leave a debugger attached
@@ -77,10 +78,12 @@ Out of scope:
 ## Threat model summary
 
 Assets: the per-database keys (`keys.json`), the master secret
-(`master_secrets.json`), the identity secret (`identity.json`), the archive
-(`archive.sqlite3`), decoded media caches and setup and proof evidence, plus
-the send log and the compiled send helper when sending is on, all in the
-private state directory.
+(`master_secrets.json`), the identity secret (`identity.json`), a legacy
+archive (`archive.sqlite3`) if one exists, decoded media caches and setup and
+proof evidence, plus the send log and the compiled send helper when sending is
+on, all in the private state directory. The read tools read WeChat's databases
+at call time and keep their caches in memory only. A read call writes no
+message data to disk.
 
 Trust boundaries and assumptions:
 
@@ -119,7 +122,8 @@ Trust boundaries and assumptions:
 Known limits:
 
 - Key verification proves a schema read, not full-page integrity.
-- Source reads happen per database. No atomic account-wide snapshot exists.
+- Source reads happen per database. No atomic account-wide snapshot exists, so
+  one page can hold rows read a moment apart.
 - The bridge cannot stop a trusted client from exfiltrating what it may read.
 
 Details: [docs/architecture.md](../docs/architecture.md) and the invariants in

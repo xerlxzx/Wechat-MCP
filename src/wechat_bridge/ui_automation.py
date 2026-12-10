@@ -344,10 +344,12 @@ def reveal(config: Config, message_id: str, *, runner=subprocess.run, ax=None) -
     """
     if not ui_automation_enabled(config):
         raise BridgeError("ui_automation_disabled")
-    from .search.repository import QueryRepository
-    repository = QueryRepository(config)
-    message = repository.get_context(message_id, before=0, after=0)["message"]
-    name = repository.get_conversation(message["conversation_id"]).get("display_name")
+    from .core.budget import call_budget
+    from .search.live import LiveRepository
+    repository = LiveRepository(config)
+    with call_budget():
+        message = repository.get_context(message_id, before=0, after=0)["message"]
+        name = repository.get_conversation(message["conversation_id"]).get("display_name")
     if not name:
         raise BridgeError("conversation_name_unavailable")
     mode = ui_automation_mode(config)

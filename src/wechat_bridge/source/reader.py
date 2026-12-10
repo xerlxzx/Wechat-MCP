@@ -5,9 +5,9 @@ import os
 import sqlite3 as constants
 import signal
 import threading
-import time
 from typing import TypeAlias
 
+from ..core import budget
 from ..core.config import Config
 from ..core.errors import BridgeError
 from .discovery import SourceDb, source_path
@@ -41,6 +41,8 @@ class SourceReader:
 
     An authorizer denies everything but SELECT, whitelisted functions and read pragmas.
     Each query has a 5 s deadline, at most 200 rows and 8 MiB of text and blob data.
+    Inside a call budget (core/budget.py) the deadline is the earlier of the two, and
+    call_timeout replaces query_timeout when the call deadline is the one that fires.
     """
     query_timeout = 5.0
 
@@ -105,7 +107,7 @@ class SourceReader:
 
     def _on_progress(self, _):
         try:
-            return int(self._cancel_requested or time.monotonic() > self._deadline)
+            return int(self._cancel_requested or budget.now() > self._deadline)
         except BaseException as error:
             # Exceptions must never cross the ctypes callback boundary.
             self._callback_error = error
@@ -136,8 +138,14 @@ class SourceReader:
         if (threading.current_thread() is threading.main_thread()
                 and signal.getsignal(signal.SIGINT) is signal.default_int_handler):
             previous_handler = signal.signal(signal.SIGINT, self._request_cancel)
-        self._deadline = time.monotonic() + self.query_timeout
+        statement_deadline = budget.now() + self.query_timeout
+        # BEGIN and ROLLBACK never wait on the call budget: a spent budget must still end its transaction.
+        call_deadline = None if self._control else budget.deadline()
+        call_bound = call_deadline is not None and call_deadline < statement_deadline
+        self._deadline = call_deadline if call_bound else statement_deadline
         try:
+            if call_bound and budget.now() >= call_deadline:
+                raise BridgeError("call_timeout")
             encoded = sql.encode("utf-8")
             self._check(self.lib.sqlite3_prepare_v2(self.ptr, encoded, len(encoded), C.byref(statement), C.byref(tail)))
             if not statement or (tail.value and tail.value.strip()):
@@ -183,6 +191,10 @@ class SourceReader:
                 rows.append(row)
         except UnicodeError:
             raise BridgeError("invalid_text_encoding") from None
+        except BridgeError as error:
+            if error.code == "query_timeout" and call_bound:
+                raise BridgeError("call_timeout", native_code=error.native_code) from None
+            raise
         finally:
             if statement: self.lib.sqlite3_finalize(statement)
             self._deadline = float("inf")

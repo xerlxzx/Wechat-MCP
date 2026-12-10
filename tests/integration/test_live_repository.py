@@ -1,0 +1,235 @@
+"""Live reads: search over WeChat's text index, partial pages, retries, one rebuild before *_not_found, cursor content."""
+import base64
+import json
+import re
+
+import pytest
+
+from tests.support.encrypted import Engine
+from tests.support.golden import DIRECT_TABLE, golden_case
+from tests.support.live import TEXT_INDEX, add_text_index, sync_text_index
+from tests.support.schemas import TABLE
+from wechat_bridge.adapters.wechat_4_1 import open_adapter
+from wechat_bridge.core.errors import BridgeError
+
+COLUMNS = "local_id,server_id,local_type,real_sender_id,create_time,message_content,WCDB_CT_message_content"
+OPAQUE = re.compile(r"(contact|conversation|message|attachment)_[0-9a-f]{64}")
+
+
+def factory(cfg):
+    return open_adapter(cfg, build="270102")
+
+
+def live_case(tmp_path, monkeypatch, *, index=True):
+    from wechat_bridge.search.live import LiveRepository
+    cfg = golden_case(tmp_path, monkeypatch)
+    if index:
+        add_text_index(cfg)
+    return cfg, LiveRepository(cfg, adapter_factory=factory)
+
+
+def write(cfg, relative, sql):
+    with Engine(cfg.account_root / "db_storage" / relative) as writer:
+        writer.run(sql)
+
+
+def conversation(repository, kind):
+    return next(c for c in repository.list_conversations()["items"] if c["kind"] == kind)["conversation_id"]
+
+
+def pages(call, *args, **arguments):
+    """(items, results) of every page of a paged call, following next_cursor."""
+    items, results, cursor = [], [], None
+    while True:
+        result = call(*args, **arguments, cursor=cursor)
+        items += result["items"]
+        results.append(result)
+        cursor = result["next_cursor"]
+        if cursor is None:
+            return items, results
+
+
+def without_times(value):
+    """value without observed_at, which differs between two reads of the same row."""
+    if isinstance(value, dict):
+        return {k: without_times(v) for k, v in value.items() if k != "observed_at"}
+    if isinstance(value, list):
+        return [without_times(v) for v in value]
+    return value
+
+
+def code(call):
+    with pytest.raises(BridgeError) as caught:
+        call()
+    return caught.value
+
+
+def test_search_ranks_by_position_length_then_newest_and_pages_without_repeats(tmp_path, monkeypatch):
+    _, repository = live_case(tmp_path, monkeypatch)
+    items, results = pages(repository.search_messages, "line", limit=1)
+    assert [i["excerpt"] for i in items] == ["Second shard line", "First golden line"]
+    assert len(results) == 2 and all(r["source"] == "live" and r["scan_incomplete"] is False for r in results)
+    assert all("text" not in i for i in items)
+    direct = conversation(repository, "direct")
+    assert repository.search_messages("line", conversation_id=direct)["items"] == []
+    assert [i["excerpt"] for i in repository.search_messages("SAME", conversation_id=direct)["items"]] == ["Same second"]
+
+
+def test_search_confirms_each_candidate_on_the_decoded_text(tmp_path, monkeypatch):
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    write(cfg, TEXT_INDEX, "UPDATE message_fts_v4_0_content SET c0='ghost words'; UPDATE message_fts_v4_1_content SET c0='ghost words'")
+    assert repository.search_messages("ghost")["items"] == []
+
+
+def test_new_messages_are_seen_on_the_next_call(tmp_path, monkeypatch):
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    direct = conversation(repository, "direct")
+    assert len(repository.get_messages(direct)["items"]) == 2
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES(3,2003,1,1,1700000900,'Fresh arrival',0)")
+    sync_text_index(cfg)
+    newest = repository.get_messages(direct)["items"][-1]
+    assert newest["text"] == "Fresh arrival"
+    assert repository.search_messages("fresh")["items"][0]["message_id"] == newest["message_id"]
+    assert repository.get_context(newest["message_id"], before=1, after=0)["message"]["message_id"] == newest["message_id"]
+
+
+def test_missing_text_index_is_text_index_unavailable_with_a_reason(tmp_path, monkeypatch):
+    _, repository = live_case(tmp_path, monkeypatch, index=False)
+    error = code(lambda: repository.search_messages("line"))
+    assert (error.code, error.reason) == ("text_index_unavailable", "not_present")
+    assert repository.source_status()["text_index_status"] == "not_present"
+    # Timelines do not need the index.
+    assert repository.get_messages(conversation(repository, "direct"))["items"]
+
+
+def test_system_notice_search_scans_newest_first(tmp_path, monkeypatch):
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    write(cfg, "message/message_0.db", f"INSERT INTO {TABLE}({COLUMNS}) VALUES"
+          "(8,1008,10000,NULL,1700000600,'fictional-alice joined the group',0),"
+          "(9,1009,10000,NULL,1700000700,'fictional-bob joined the group',0),"
+          "(10,1010,10000,NULL,1700000800,'the group was renamed',0)")
+    items, _ = pages(repository.search_messages, "joined", type="system", limit=1)
+    assert [i["excerpt"] for i in items] == ["fictional-bob joined the group", "fictional-alice joined the group"]
+    assert {i["type"] for i in items} == {"system"}
+
+
+def soft_deadline_case(tmp_path, monkeypatch):
+    """A live case with extra search candidates, one of them stale in the text index."""
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES"
+          "(3,2003,1,1,1700001000,'alpha one',0),(4,2004,1,1,1700001100,'alpha two',0),"
+          "(5,2005,1,1,1700001200,'alpha three',0),(6,2006,1,1,1700001300,'alpha four',0)")
+    sync_text_index(cfg)
+    write(cfg, "message/message_0.db", f"UPDATE {DIRECT_TABLE} SET message_content='beta four' WHERE local_id=6")
+    return repository
+
+
+@pytest.mark.parametrize("scanner", ["timeline", "search", "attachments", "missing"])
+def test_each_scanner_returns_partial_pages_near_the_deadline_without_loss_or_repeats(tmp_path, monkeypatch, scanner):
+    from wechat_bridge.search import live
+    repository = soft_deadline_case(tmp_path, monkeypatch)
+    room = conversation(repository, "group")
+    call = {
+        # 'unsupported' has no SQL filter, so rows are dropped after decoding.
+        "timeline": lambda: pages(repository.get_messages, room, type="unsupported", limit=1),
+        # The stale candidate is dropped on its decoded text.
+        "search": lambda: pages(repository.search_messages, "alpha", limit=2),
+        "attachments": lambda: pages(repository.list_attachments, limit=2),
+        "missing": lambda: pages(repository.list_missing_attachments, limit=1),
+    }[scanner]
+    complete, _ = call()
+    assert complete
+    monkeypatch.setattr(live, "DECODE_BATCH", 1)
+    monkeypatch.setattr(live.budget, "soft_expired", lambda: True)
+    items, results = call()
+    assert any(r["scan_incomplete"] for r in results)
+    assert without_times(items) == without_times(complete)
+    if scanner == "search":
+        # Same position; shorter text first; then newest first.
+        assert [i["excerpt"] for i in items] == ["alpha two", "alpha one", "alpha three"]
+
+
+def test_missing_attachments_are_newest_first_with_where_to_find_them(tmp_path, monkeypatch):
+    _, repository = live_case(tmp_path, monkeypatch)
+    items, _ = pages(repository.list_missing_attachments, limit=1)
+    assert items
+    times = [i["message"]["utc_timestamp"] for i in items]
+    assert times == sorted(times, reverse=True)
+    assert all(i["attachment"]["availability"] == "not_local" and i["conversation"]["conversation_id"] for i in items)
+
+
+def test_cursors_hold_only_sort_values_and_opaque_ids(tmp_path, monkeypatch):
+    _, repository = live_case(tmp_path, monkeypatch)
+    room = conversation(repository, "group")
+    results = []
+    for call, args in ((repository.list_contacts, ()), (repository.list_conversations, ()), (repository.get_group, (room,)),
+                       (repository.get_messages, (room,)), (repository.search_messages, ("line",)),
+                       (repository.list_attachments, ()), (repository.list_missing_attachments, ())):
+        results += pages(call, *args, limit=1)[1]
+    tokens = [r["next_cursor"] for r in results if r["next_cursor"]]
+    assert len(tokens) > 10
+    for token in tokens:
+        data = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))[:-32]
+        payload = json.loads(data)
+        assert set(payload) == {"v", "b", "last"} and payload["v"] == 2 and re.fullmatch(r"[0-9a-f]{64}", payload["b"])
+        for value in payload["last"]:
+            assert type(value) is int or OPAQUE.fullmatch(value) or re.fullmatch(r"[0-9a-f]{32}", value) or value == "", value
+        assert "Msg_" not in data.decode() and not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-", data.decode())
+
+
+def test_unknown_ids_rebuild_once_then_fail(tmp_path, monkeypatch):
+    from wechat_bridge.search import live
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    room = conversation(repository, "group")
+    first = repository.get_messages(room, limit=1)["items"][0]["message_id"]
+    repository.get_context(first)
+    repository.list_attachments()
+    # Rows written within the same stat signature are found through the one forced rebuild.
+    monkeypatch.setattr(live, "file_signature", lambda adapter, relatives: "unchanged")
+    write(cfg, "message/message_0.db", f"INSERT INTO {TABLE}({COLUMNS}) VALUES(8,1008,3,1,1700000600,'fictional-alice:\n<msg><img /></msg>',0)")
+    write(cfg, "message/message_resource.db",
+          "INSERT INTO MessageResourceInfo(message_id,chat_id,message_local_id,message_svr_id,message_local_type,message_create_time,packed_info)"
+          " VALUES(80,1,8,1008,3,1700000600,NULL); INSERT INTO MessageResourceDetail(resource_id,message_id,type,size,status,packed_info)"
+          " VALUES(801,80,131073,5,0,NULL)")
+    newest = repository.get_messages(room)["items"][-1]
+    assert repository.get_context(newest["message_id"], before=0, after=0)["message"]["message_id"] == newest["message_id"]
+    attachment = repository.list_attachments(newest["message_id"])["items"][0]["attachment_id"]
+    assert repository.attachment_ref(attachment).message_id == newest["message_id"]
+    assert code(lambda: repository.get_context("message_" + "0" * 64)).code == "message_not_found"
+    assert code(lambda: repository.attachment_ref("attachment_" + "0" * 64)).code == "attachment_not_found"
+
+
+def test_oversized_same_time_group_is_timeline_tie_limit(tmp_path, monkeypatch):
+    from wechat_bridge.search import live
+    _, repository = live_case(tmp_path, monkeypatch)
+    monkeypatch.setattr(live, "MAX_TIE_GROUP", 1)
+    assert code(lambda: repository.get_messages(conversation(repository, "direct"))).code == "timeline_tie_limit"
+
+
+def test_old_archive_cursor_is_cursor_expired_and_foreign_token_is_invalid(tmp_path, monkeypatch):
+    from wechat_bridge.adapters.identity import load_identity_key
+    from wechat_bridge.search.cursor import binding, encode_cursor
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    old = encode_cursor(load_identity_key(cfg), 3, binding("contacts", {"query": ""}, 1), ["contact_" + "0" * 64])
+    assert code(lambda: repository.list_contacts(limit=1, cursor=old)).code == "cursor_expired"
+    token = repository.list_contacts(limit=1)["next_cursor"]
+    assert code(lambda: repository.list_contacts(limit=2, cursor=token)).code == "invalid_cursor"
+
+
+def test_index_progress_survives_a_call_timeout(tmp_path, monkeypatch):
+    from wechat_bridge.search import live
+    _, repository = live_case(tmp_path, monkeypatch)
+    room = conversation(repository, "group")
+    newest = repository.get_messages(room)["items"][-1]["message_id"]
+    real, calls = live.budget.check, []
+
+    def check():
+        calls.append(1)
+        if len(calls) == 2:
+            raise BridgeError("call_timeout")
+        real()
+    monkeypatch.setattr(live.budget, "check", check)
+    assert code(lambda: repository.get_context(newest)).code == "call_timeout"
+    assert repository.get_context(newest, before=0, after=0)["message"]["message_id"] == newest
+    rows = repository._caches["ids:message/message_0.db"]  # the newest room message is in shard 0, with 9 rows
+    assert len(rows.ids) == len(rows.local_of) == len(set(zip(rows.table_of, rows.local_of))) == 9

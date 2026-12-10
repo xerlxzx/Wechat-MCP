@@ -2,6 +2,8 @@
 
 Source usernames and membership come from structured records. Unknown formats
 retain diagnostics rather than inferred relationships.
+
+Live read methods adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
 """
 from array import array
 from contextlib import contextmanager
@@ -69,6 +71,24 @@ MIN_TIME = -62135596800
 MAX_TIME = 253402300799
 TIME_VALID = f"(typeof(create_time)='integer' AND create_time BETWEEN {MIN_TIME} AND {MAX_TIME})"
 TIME_SORT = f"(CASE WHEN {TIME_VALID} THEN create_time ELSE 0 END)"
+# Live reads. A message without a valid time sorts below every valid time with the v0.2.0 archive's time_sort
+# value; the sentinel is assigned in Python to rows of the separate invalid-time stream, never written in SQL.
+NO_TIME = -(1 << 63)
+# Source types each decoded message type can come from: a superset, decoding decides the final type.
+RAW_TYPE_SQL = {"text": "local_type=1", "system": "local_type=10000", "image": "(local_type & 4294967295)=3",
+                "file": "(local_type & 4294967295)=49", "reply": "(local_type & 4294967295)=49",
+                "voice": "(local_type & 4294967295)=34", "video": "(local_type & 4294967295)=43"}
+# Messages that can decode to an image or a file: any type 3, and type 49 with subtype 6 or no subtype.
+ATTACHMENT_TYPE_SQL = f"((local_type & 4294967295)=3 OR local_type IN (49,{(6 << 32) | 49}))"
+# WeChat's own full-text index. Only its plain FTS5 content tables and name2id are read: WeChat's tokenizer
+# is not available outside WeChat, so the virtual tables are never queried.
+TEXT_INDEX_DB = "message/message_fts.db"
+TEXT_INDEX_TABLE = re.compile(r"message_fts_v4_[0-9]+_content")
+TEXT_INDEX_COLUMNS = {"id": "INTEGER", **{f"c{i}": "" for i in range(7)}}
+# Characters of indexed text read per row in a page: 200 x 8192 x 4 bytes stays inside the reader's 8 MiB
+# result limit. A longer text is read again on its own.
+TEXT_INDEX_PREFIX = 8192
+TEXT_INDEX_STATUSES = {"verified": "available", "missing_key": "key_missing", "busy": "busy"}
 
 
 def select_adapter(build: str, schemas: tuple[SchemaDescriptor, ...], *, provisional_version: str | None = None):
@@ -172,7 +192,7 @@ def open_adapter(config: Config, *, build: str | None = None):
     PROVISIONAL_VERSION); setup and schema failures on that path raise
     unsupported_build with a redacted reason (PROVISIONAL_REFUSALS), so an unlisted
     build never leads to setup. An explicit build argument is allowlist-only.
-    Raises setup_required, key_coverage_incomplete, unsupported_build or source_version_unavailable.
+    Raises setup_required, source_busy, key_coverage_incomplete, unsupported_build or source_version_unavailable.
     """
     if build is not None:
         return _open_adapter(config, build)
@@ -200,6 +220,9 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
     if not path.exists():
         raise BridgeError("setup_required")
     coverage = verify_keys(inventory, load_manifest(path), config)
+    # A locked required database is transient: report it before coverage, never as a key problem.
+    if any(item.required and item.status == "busy" for item in coverage.databases):
+        raise BridgeError("source_busy")
     if not coverage.ready:
         raise BridgeError("key_coverage_incomplete")
     owners = {d.database_id: d.relative_path for d in inventory.databases}
@@ -220,9 +243,26 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
     adapter._keys = entries
     adapter._dbs = {d.relative_path: d for d in inventory.databases if d.required}
     adapter.identities = IdentityLookup(inventory.account_id, load_identity_key(config))
-    write_private_json(config.state_dir / "adapter-schemas.json", {"version": 1, "adapter_version": adapter.version,
-                       "schemas": [s.private_dict() for s in schemas]})
+    _record_schemas(config, {"version": 1, "adapter_version": adapter.version, "schemas": [s.private_dict() for s in schemas]})
     return adapter
+
+
+def _record_schemas(config: Config, value: dict) -> None:
+    """Write adapter-schemas.json only when a schema changed, so a read-only open leaves the file alone.
+
+    observed_at changes on every open and is ignored in the comparison.
+    """
+    path = config.state_dir / "adapter-schemas.json"
+
+    def shape(record):
+        return {k: v for k, v in record.items() if k != "schemas"} | {
+            "schemas": [{k: v for k, v in s.items() if k != "observed_at"} for s in record["schemas"]]}
+    try:
+        if not path.is_symlink() and path.exists() and shape(read_private_json(path)) == shape(json.loads(json.dumps(value))):
+            return
+    except (BridgeError, KeyError, TypeError, AttributeError):
+        pass  # An unreadable or malformed record is replaced; write_private_json raises if the path itself is unsafe.
+    write_private_json(path, value)
 
 
 # Sort keys pack (time valid, time, local_id) into one int so the pass-1 sort
@@ -293,6 +333,8 @@ class Wechat41Adapter:
         self._room_ids = None        # raw username -> [rowid, ...]
         self._room_members = None    # room_id -> member_ids (array("q"), or a list when one is not an int)
         self._hardlink_maps = None   # see attachments/mapping.py
+        self._text_index_status = None  # see bind_text_index
+        self._text_index = None
         # One open reader per relative path, reused for every read of this adapter.
         self._readers = {}
         self._finalizer = weakref.finalize(self, _close_readers, self._readers)
@@ -539,6 +581,285 @@ class Wechat41Adapter:
             if MESSAGE_SHARD.fullmatch(schema.relative_path) and schema.table(name):
                 yield schema, name
 
+    def message_tables(self, username):
+        """(schema, table) pairs that hold one conversation's messages, one per shard that has its table."""
+        return tuple(self._message_tables(username))
+
+    def all_message_tables(self):
+        """Every (schema, table) message table of every shard, in schema order."""
+        return tuple((schema, table.name) for schema in self.schemas if MESSAGE_SHARD.fullmatch(schema.relative_path)
+                     for table in schema.tables if MSG_TABLE.fullmatch(table.name))
+
+    def message_keys(self, schema, table, *, descending=False, start=None, lower=None, upper=None, senders=None,
+                     type_sql=None, batch_size=200):
+        """Yield (sort, local_id) of one message table in (sort, local_id) order without decoding.
+
+        sort is create_time for a valid time and NO_TIME otherwise. Valid and invalid times are two
+        streams: the valid one can follow an index on create_time, the invalid one is ordered by
+        local_id only. start bounds sort inclusively (sort >= start ascending, <= start descending),
+        lower and upper bound valid times in seconds and drop invalid ones, senders are Name2Id rowids
+        (an empty tuple yields nothing) and type_sql is an internal predicate on local_type.
+        """
+        require_int_range(batch_size, 1, 200, "invalid_limit")
+        if senders == ():
+            return
+        where, params = [], []
+        if senders is not None:
+            where.append("real_sender_id IN (" + ",".join("?" for _ in senders) + ")"); params += list(senders)
+        if type_sql is not None:
+            where.append("(" + type_sql + ")")
+        invalid = lower is None and upper is None and (start is None or start == NO_TIME or descending)
+        streams = [self._valid_keys, self._invalid_keys] if descending else [self._invalid_keys, self._valid_keys]
+        for stream in streams:
+            if stream == self._invalid_keys and not invalid:
+                continue
+            yield from stream(schema, table, where, params, descending, start, lower, upper, batch_size)
+
+    def _valid_keys(self, schema, table, where, params, descending, start, lower, upper, batch_size):
+        bounds, values = [TIME_VALID], []
+        for value, operator in ((lower, ">="), (upper, "<="), (start, "<=" if descending else ">=")):
+            if value is not None:
+                bounds.append("create_time" + operator + "?"); values.append(value)
+        later, order = ("<", "DESC") if descending else (">", "ASC")
+        position = None
+        quoted = schema.quote_table(table)
+        with self._open(schema.relative_path) as reader:
+            while True:
+                clauses, arguments = bounds + where, values + params
+                if position is not None:
+                    clauses = clauses + [f"(create_time{later}? OR (create_time=? AND local_id{later}?))"]
+                    arguments = arguments + [position[0], position[0], position[1]]
+                with reader.transaction() as tx:
+                    rows = tx.query("SELECT create_time,local_id FROM " + quoted + " WHERE " + " AND ".join(clauses)
+                                    + f" ORDER BY create_time {order},local_id {order} LIMIT ?", (*arguments, batch_size), max_rows=batch_size)
+                    self.observations[schema.database_id] = now_utc()
+                for row in rows:
+                    if type(row["local_id"]) is not int:
+                        raise BridgeError("source_identity_invalid")
+                    yield row["create_time"], row["local_id"]
+                if len(rows) < batch_size:
+                    return
+                position = (rows[-1]["create_time"], rows[-1]["local_id"])
+
+    def _invalid_keys(self, schema, table, where, params, descending, start, lower, upper, batch_size):
+        later, order = ("<", "DESC") if descending else (">", "ASC")
+        position = None
+        quoted = schema.quote_table(table)
+        with self._open(schema.relative_path) as reader:
+            while True:
+                clauses = ["NOT " + TIME_VALID] + where + ([f"local_id{later}?"] if position is not None else [])
+                arguments = params + ([position] if position is not None else [])
+                with reader.transaction() as tx:
+                    rows = tx.query("SELECT local_id FROM " + quoted + " WHERE " + " AND ".join(clauses)
+                                    + f" ORDER BY local_id {order} LIMIT ?", (*arguments, batch_size), max_rows=batch_size)
+                    self.observations[schema.database_id] = now_utc()
+                for row in rows:
+                    if type(row["local_id"]) is not int:
+                        raise BridgeError("source_identity_invalid")
+                    yield NO_TIME, row["local_id"]
+                if len(rows) < batch_size:
+                    return
+                position = rows[-1]["local_id"]
+
+    def messages_at(self, schema, table, username, local_ids):
+        """Decode the given rows of one message table; returns {local_id: Message} for rows that still exist.
+
+        Rows are read 200 at a time. A batch over the reader's 8 MiB result limit is split in half and
+        read again, so only a single row that is itself too large raises result_too_large.
+        """
+        self.identities.add_conversation(schema.database_id, table, username)
+        found = {}
+        ids = sorted({i for i in local_ids if type(i) is int})
+        pending = [ids[i:i + 200] for i in range(0, len(ids), 200)]
+        quoted = schema.quote_table(table)
+        with self._open(schema.relative_path) as reader:
+            while pending:
+                chunk = pending.pop(0)
+                try:
+                    with reader.transaction() as tx:
+                        rows = tx.query("SELECT " + self._message_columns(schema, table) + " FROM " + quoted
+                                        + " WHERE local_id IN (" + ",".join("?" for _ in chunk) + ")", tuple(chunk), max_rows=200)
+                        messages = self._decode_rows(tx, schema, table, username, rows) if rows else []
+                except BridgeError as error:
+                    if error.code != "result_too_large" or len(chunk) == 1:
+                        raise
+                    pending[:0] = [chunk[:len(chunk) // 2], chunk[len(chunk) // 2:]]
+                    continue
+                for message in messages:
+                    if message.reply:
+                        message = replace(message, reply=self._resolve_reply(message.reply, username))
+                    found[int(message.source.local_id)] = message
+        return found
+
+    def local_ids(self, schema, table, *, where=None, above=None):
+        """Yield the local_ids of one message table in ascending order; where is an internal predicate."""
+        quoted = schema.quote_table(table)
+        cursor = above
+        with self._open(schema.relative_path) as reader:
+            while True:
+                clauses = ([where] if where else []) + (["local_id>?"] if cursor is not None else [])
+                with reader.transaction() as tx:
+                    rows = tx.query("SELECT local_id FROM " + quoted + (" WHERE " + " AND ".join(clauses) if clauses else "")
+                                    + " ORDER BY local_id LIMIT 200", (cursor,) if cursor is not None else (), max_rows=200)
+                    self.observations[schema.database_id] = now_utc()
+                for row in rows:
+                    if type(row["local_id"]) is not int:
+                        raise BridgeError("source_identity_invalid")
+                    yield row["local_id"]
+                if len(rows) < 200:
+                    return
+                cursor = rows[-1]["local_id"]
+
+    def max_local_id(self, schema, table):
+        """The largest local_id of one message table, or None when it is empty."""
+        with self._open(schema.relative_path) as reader, reader.transaction() as tx:
+            value = tx.query("SELECT max(local_id) AS high FROM " + schema.quote_table(table), max_rows=1)[0]["high"]
+            self.observations[schema.database_id] = now_utc()
+        if value is not None and type(value) is not int:
+            raise BridgeError("source_identity_invalid")
+        return value
+
+    def shard_names(self, schema):
+        """{Name2Id rowid: username} of one shard; message senders point at these rows."""
+        names = {}
+        for row in self._rows(schema.relative_path, "Name2Id"):
+            value = row["user_name"]
+            if isinstance(value, str) and value and "\0" not in value:
+                names[row["bridge_rowid"]] = value
+        return names
+
+    def resource_ids(self):
+        """Yield (conversation username, message local_id, resource_id or None) for each message resource row.
+
+        An info row without detail rows yields None once. No paths or file names are read.
+        """
+        schema = self._schemas["message/message_resource.db"]
+        cursor = None
+        with self._open(schema.relative_path) as reader:
+            while True:
+                with reader.transaction() as tx:
+                    infos = tx.query("SELECT i.rowid AS bridge_rowid,i.message_id AS id,c.user_name AS username,i.message_local_id AS local_id "
+                                     "FROM MessageResourceInfo i JOIN ChatName2Id c ON c.rowid=i.chat_id"
+                                     + (" WHERE i.rowid>?" if cursor is not None else "") + " ORDER BY i.rowid LIMIT 100",
+                                     (cursor,) if cursor is not None else (), max_rows=100)
+                    ids = sorted({r["id"] for r in infos if r["id"] is not None})
+                    details = {}
+                    for start in range(0, len(ids), 50):
+                        chunk, after = ids[start:start + 50], None
+                        while True:
+                            rows = tx.query("SELECT rowid AS bridge_rowid,message_id,resource_id FROM MessageResourceDetail WHERE message_id IN ("
+                                            + ",".join("?" for _ in chunk) + ")" + (" AND rowid>?" if after is not None else "")
+                                            + " ORDER BY rowid LIMIT 200", (*chunk, *((after,) if after is not None else ())), max_rows=200)
+                            for row in rows:
+                                details.setdefault(row["message_id"], []).append(row["resource_id"])
+                            if len(rows) < 200:
+                                break
+                            after = rows[-1]["bridge_rowid"]
+                    self.observations[schema.database_id] = now_utc()
+                for info in infos:
+                    if isinstance(info["username"], str) and type(info["local_id"]) is int:
+                        for resource_id in details.get(info["id"], [None]):
+                            yield info["username"], info["local_id"], resource_id
+                if len(infos) < 100:
+                    return
+                cursor = infos[-1]["bridge_rowid"]
+
+    def bind_text_index(self):
+        """Bind WeChat's message_fts.db for search; returns its status and never fails the adapter.
+
+        Status: available, not_present, key_missing, busy, unsupported_schema or unreadable. A problem
+        leaves search unavailable and changes nothing else. call_timeout propagates.
+        """
+        if self._text_index_status is not None:
+            return self._text_index_status
+        db = next((d for d in self.inventory.databases if d.relative_path == TEXT_INDEX_DB), None)
+        status = "not_present" if db is None else TEXT_INDEX_STATUSES.get(
+            next((c.status for c in self.coverage.databases if c.database_id == db.database_id), ""), "unreadable")
+        entry = next((e for e in self.coverage.verified_entries if db and e.database_id == db.database_id
+                      and e.relative_path == db.relative_path), None)
+        if status == "available" and entry is None:
+            status = "key_missing"
+        if status == "available":
+            try:
+                reader = open_source(db, entry.raw_key, config=self.config, profile=entry.profile)
+            except BridgeError as error:
+                if error.code == "call_timeout":
+                    raise
+                status = "busy" if error.code in ("source_busy", "query_timeout") else "unreadable"
+            else:
+                try:
+                    schema = inspect_schema(reader)
+                except BridgeError as error:
+                    reader.close()
+                    if error.code == "call_timeout":
+                        raise
+                    status = "busy" if error.code in ("source_busy", "query_timeout") else "unreadable"
+                else:
+                    tables = tuple(sorted(t.name for t in schema.tables if TEXT_INDEX_TABLE.fullmatch(t.name)))
+                    names = schema.table("name2id")
+                    # Every content table must have the expected shape: searching only some would miss messages silently.
+                    if (not tables or any(not schema.table(t).has_rowid or not schema.table(t).has(TEXT_INDEX_COLUMNS) for t in tables)
+                            or not names or not names.has({"username": "TEXT"}) or not names.has_rowid):
+                        reader.close()
+                        status = "unsupported_schema"
+                    else:
+                        self._readers[TEXT_INDEX_DB] = reader
+                        self._text_index = (db, schema, tables)
+        self._text_index_status = status
+        return status
+
+    def text_index_names(self):
+        """{name2id rowid: username} of WeChat's text index; needs bind_text_index() == available."""
+        db, schema, _ = self._text_index
+        names = {}
+        for row in self._index_rows(db, schema, "name2id", "username"):
+            if isinstance(row["username"], str) and row["username"] and "\0" not in row["username"]:
+                names[row["bridge_rowid"]] = row["username"]
+        return names
+
+    def _index_rows(self, db, schema, table, columns, where="", params=()):
+        cursor = None
+        reader = self._readers[TEXT_INDEX_DB]
+        while True:
+            with reader.transaction() as tx:
+                rows = tx.query("SELECT rowid AS bridge_rowid," + columns + " FROM " + schema.quote_table(table) + " WHERE "
+                                + ("rowid>?" if cursor is not None else "1") + where + " ORDER BY rowid LIMIT 200",
+                                ((cursor,) if cursor is not None else ()) + tuple(params), max_rows=200)
+                self.observations[db.database_id] = now_utc()
+            yield from rows
+            if len(rows) < 200:
+                return
+            cursor = rows[-1]["bridge_rowid"]
+
+    def text_index_rows(self, *, sessions=None, senders=None, lower=None, upper=None, type_sql=None):
+        """Yield text-index rows: whole text, local_id, raw type, session and sender rows and create_time.
+
+        Filters run in SQL. sessions and senders are name2id rowids (an empty tuple yields nothing),
+        lower and upper bound create_time in seconds, type_sql is a RAW_TYPE_SQL predicate.
+        """
+        if sessions == () or senders == ():
+            return
+        db, schema, tables = self._text_index
+        where, params = ["typeof(c0)='text'", "typeof(c1)='integer'", "typeof(c4)='integer'"], []
+        for column, values in (("c4", sessions), ("c5", senders)):
+            if values is not None:
+                where.append(column + " IN (" + ",".join("?" for _ in values) + ")"); params += list(values)
+        for value, operator in ((lower, ">="), (upper, "<=")):
+            if value is not None:
+                where.append("typeof(c6)='integer' AND c6" + operator + "?"); params.append(value)
+        if type_sql is not None:
+            where.append("(" + type_sql.replace("local_type", "c3") + ")")
+        columns = (f"substr(c0,1,{TEXT_INDEX_PREFIX}) AS text,length(c0) AS text_length,c1 AS local_id,c3 AS local_type,"
+                   "c4 AS session,c5 AS sender,c6 AS create_time")
+        reader = self._readers[TEXT_INDEX_DB]
+        for table in tables:
+            for row in self._index_rows(db, schema, table, columns, " AND " + " AND ".join(where), params):
+                if row["text_length"] > TEXT_INDEX_PREFIX:
+                    with reader.transaction() as tx:
+                        row["text"] = tx.query("SELECT c0 FROM " + schema.quote_table(table) + " WHERE rowid=?",
+                                               (row["bridge_rowid"],), max_rows=1)[0]["c0"]
+                yield row
+
     def _resolve_reply(self, reply, username):
         from .replies import resolve_replies
         if reply.target_server_id is None or reply.resolution_status == "unsupported":
@@ -586,39 +907,51 @@ class Wechat41Adapter:
         skipped; the importer's source fingerprint rejects a source that moved.
         Every yield happens outside a transaction, so other reads may use the reader.
         """
-        from .messages import decode_message
         self.identities.add_conversation(schema.database_id, table, username)
         quoted = schema.quote_table(table)
-        columns = "local_id,server_id,local_type,real_sender_id,create_time,CAST(message_content AS BLOB) AS message_content,WCDB_CT_message_content," + TIME_VALID + " AS bridge_time_valid," + TIME_SORT + " AS bridge_time_sort"
-        if "packed_info_data" in dict(schema.table(table).columns):
-            columns += ",packed_info_data"
+        columns = self._message_columns(schema, table) + "," + TIME_VALID + " AS bridge_time_valid," + TIME_SORT + " AS bridge_time_sort"
         ids = self._sorted_message_ids(schema, quoted)
         with self._open(schema.relative_path) as reader:
             while wanted := list(islice(ids, batch_size)):
                 with reader.transaction() as tx:
                     found = tx.query("SELECT " + columns + " FROM " + quoted + " WHERE local_id IN (" + ",".join("?" for _ in wanted) + ")", tuple(wanted), max_rows=batch_size)
-                    observed = now_utc()
-                    self.observations[schema.database_id] = observed
                     by_id = {r["local_id"]: r for r in found}
-                    rows = [by_id[i] for i in wanted if i in by_id]
-                    sender_ids = tuple(sorted({r["real_sender_id"] for r in rows if type(r["real_sender_id"]) is int}))
-                    if sender_ids:
-                        for sender_id in sender_ids:
-                            self.identities.clear_sender(schema.database_id, sender_id)
-                        senders = tx.query("SELECT rowid,user_name FROM Name2Id WHERE rowid IN (" + ",".join("?" for _ in sender_ids) + ")", sender_ids, max_rows=batch_size)
-                        for sender in senders:
-                            value = sender["user_name"]
-                            if isinstance(value, str) and value and "\0" not in value:
-                                self.identities.add_sender(schema.database_id, sender["rowid"], value)
-                    shard_usernames = self._notice_prefix_usernames(tx, rows) if username.endswith("@chatroom") else frozenset()
-                for row in rows:
-                    server = str(row["server_id"]) if row["server_id"] else None
-                    source = SourceRef(reader.db.account_id, schema.database_id, table, str(row["local_id"]), server, observed)
-                    message = decode_message(row | {"timestamp_unit": "seconds", "bridge_shard_usernames": shard_usernames},
-                                             source, self.identities)
+                    messages = self._decode_rows(tx, schema, table, username, [by_id[i] for i in wanted if i in by_id])
+                for message in messages:
                     if message.reply:
                         message = replace(message, reply=self._resolve_reply(message.reply, username))
                     yield message
+
+    @staticmethod
+    def _message_columns(schema, table):
+        columns = "local_id,server_id,local_type,real_sender_id,create_time,CAST(message_content AS BLOB) AS message_content,WCDB_CT_message_content"
+        if "packed_info_data" in dict(schema.table(table).columns):
+            columns += ",packed_info_data"
+        return columns
+
+    def _decode_rows(self, tx, schema, table, username, rows):
+        """Decode message rows of one table inside the caller's transaction; replies are resolved by the caller."""
+        from .messages import decode_message
+        observed = now_utc()
+        self.observations[schema.database_id] = observed
+        sender_ids = tuple(sorted({r["real_sender_id"] for r in rows if type(r["real_sender_id"]) is int}))
+        for sender_id in sender_ids:
+            self.identities.clear_sender(schema.database_id, sender_id)
+        for start in range(0, len(sender_ids), 200):
+            chunk = sender_ids[start:start + 200]
+            senders = tx.query("SELECT rowid,user_name FROM Name2Id WHERE rowid IN (" + ",".join("?" for _ in chunk) + ")", chunk, max_rows=200)
+            for sender in senders:
+                value = sender["user_name"]
+                if isinstance(value, str) and value and "\0" not in value:
+                    self.identities.add_sender(schema.database_id, sender["rowid"], value)
+        shard_usernames = self._notice_prefix_usernames(tx, rows) if username.endswith("@chatroom") else frozenset()
+        messages = []
+        for row in rows:
+            server = str(row["server_id"]) if row["server_id"] else None
+            source = SourceRef(self.inventory.account_id, schema.database_id, table, str(row["local_id"]), server, observed)
+            messages.append(decode_message(row | {"timestamp_unit": "seconds", "bridge_shard_usernames": shard_usernames},
+                                           source, self.identities))
+        return messages
 
     def _sorted_message_ids(self, schema, quoted):
         """Pass 1: iterate the local_ids of one message table in (time valid, time, local_id) order.

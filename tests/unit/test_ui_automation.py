@@ -201,10 +201,10 @@ def test_process_failures_have_fixed_codes_without_stderr(tmp_path, runner, code
 
 
 def test_conversation_without_a_name_stops_before_wechat_opens(tmp_path, monkeypatch):
-    from wechat_bridge.search.repository import QueryRepository
+    from wechat_bridge.search.live import LiveRepository
     from wechat_bridge.ui_automation import reveal
     case, message_id = enabled_case(tmp_path)
-    monkeypatch.setattr(QueryRepository, "get_conversation", lambda self, cid: {"conversation_id": cid, "display_name": None})
+    monkeypatch.setattr(LiveRepository, "get_conversation", lambda self, cid: {"conversation_id": cid, "display_name": None})
     runner = Runner()
     assert code_of(lambda: reveal(case.config, message_id, runner=runner)) == "conversation_name_unavailable"
     assert runner.calls == []

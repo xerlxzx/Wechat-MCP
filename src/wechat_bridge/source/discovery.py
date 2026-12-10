@@ -1,5 +1,6 @@
 """Discover database identities without reading messages."""
 from dataclasses import dataclass, field
+import copy
 from pathlib import Path
 import re
 import itertools
@@ -53,7 +54,7 @@ def source_path(db: SourceDb, config: Config) -> Path:
 def discover(config: Config) -> Inventory:
     """Scan db_storage (at most 4096 entries), read each 16-byte salt and update the ID registry.
 
-    Reads no message content. Raises source_unreadable, source_symlink,
+    Reads no message content; inventory.json is written only when it changes. Raises source_unreadable, source_symlink,
     source_inventory_limit or source_header_invalid.
     """
     try:
@@ -61,6 +62,7 @@ def discover(config: Config) -> Inventory:
             registry_path = config.state_dir / "inventory.json"
             registry = read_private_json(registry_path) if registry_path.exists() else {
                 "version": 1, "account_id": str(uuid.uuid4()), "databases": {}}
+            original = copy.deepcopy(registry) if registry_path.exists() else None
             root = config.account_root / "db_storage"
             reject_symlinks(root, "source_symlink")
             if not root.is_dir():
@@ -99,7 +101,9 @@ def discover(config: Config) -> Inventory:
                     entry.get("replaced", False)))
             if not REQUIRED.issubset(observed) or not any(MESSAGE_SHARD.fullmatch(p) for p in observed):
                 issues.append("required_source_missing")
-            write_private_json(registry_path, registry)
+            # Written only when something changed, so a read-only call leaves the file alone.
+            if registry != original:
+                write_private_json(registry_path, registry)
             return Inventory(registry["account_id"], tuple(databases), tuple(sorted(set(issues))))
     except OSError:
         raise BridgeError("source_unreadable") from None

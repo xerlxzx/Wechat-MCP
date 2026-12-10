@@ -1,8 +1,6 @@
 """Small indexed queries; no source decryption, import or migration at query time."""
 from contextlib import contextmanager
-from datetime import UTC, datetime
 import json
-import re
 import sqlite3
 import time
 
@@ -12,12 +10,11 @@ from ..archive.store import Archive
 from ..attachments.models import AttachmentRef
 from ..core.config import Config
 from ..core.errors import BridgeError
-from ..core.limits import DEFAULT_RECORDS, MAX_RECORDS, MAX_CONTEXT_NEIGHBORS, MAX_QUERY_CHARACTERS
-from ..core.validate import require_int_range
+from ..core.limits import DEFAULT_RECORDS, MAX_CONTEXT_NEIGHBORS
 from .cursor import binding, encode_cursor, decode_cursor
+from .query import MAX_QUERY_BYTES, attachment_availability, public_record, query_text, timestamp, valid_id, valid_limit
 from .tokenize import normalize, match_expression, source_offset, terms_of_normalized
 
-MAX_QUERY_BYTES = 8 * 1024 * 1024
 # Complete generations are immutable, so their FTS rowid span is cached per repository.
 MAX_CACHED_SPANS = 16
 # Broad searches with more FTS candidates than this rank in two phases.
@@ -27,68 +24,6 @@ WHEN json_extract(r.data,'$.mapping_provenance')='conflicting' THEN 'identity_mi
 WHEN json_extract(r.data,'$.mapping_provenance') NOT IN ('resource_hardlink','resource_layout','explicit_resource') THEN 'unsupported_format'
 WHEN json_extract(r.data,'$.relative_path') IS NULL OR json_extract(r.data,'$.declared_local')=0 OR json_extract(r.data,'$.file_identity') IS NULL THEN 'not_local'
 ELSE 'local_unverified' END"""
-
-
-def valid_id(value, kind):
-    """Return value if it is an opaque `<kind>_<64 hex>` ID; raises invalid_id."""
-    if not isinstance(value, str) or not re.fullmatch(kind + r'_[0-9a-f]{64}', value):
-        raise BridgeError('invalid_id')
-    return value
-
-
-def query_text(value, *, required=False):
-    """Normalize a query of at most 256 characters without NUL; raises invalid_query."""
-    if not isinstance(value, str) or len(value) > MAX_QUERY_CHARACTERS or '\0' in value:
-        raise BridgeError('invalid_query')
-    value = normalize(value)
-    if required and not value:
-        raise BridgeError('invalid_query')
-    return value
-
-
-def valid_limit(limit):
-    """Require an int page size in [1, MAX_RECORDS]; raises invalid_limit."""
-    require_int_range(limit, 1, MAX_RECORDS, 'invalid_limit')
-
-
-def timestamp(value):
-    """Parse an ISO-8601 time with an explicit offset to a UTC epoch; raises invalid_time_range."""
-    if value is None:
-        return None
-    try:
-        if not isinstance(value, str) or len(value) > 64:
-            raise ValueError
-        parsed = datetime.fromisoformat(value)
-        if parsed.tzinfo is None or parsed.utcoffset() is None:
-            raise ValueError
-        return parsed.astimezone(UTC).timestamp()
-    except (ValueError, OverflowError):
-        raise BridgeError('invalid_time_range') from None
-
-
-def public_record(record):
-    """Strip source usernames, paths, file identity, digests and table names before a record leaves the process."""
-    result = {k: v for k, v in record.items() if k not in ('source_username', 'relative_path', 'file_identity', 'expected_digest', 'record_id')}
-    for field in ('source', 'sources'):
-        if field in result:
-            values = result[field] if field == 'sources' else (result[field],)
-            projected = [{k: v for k, v in source.items() if k != 'table'} for source in values]
-            result[field] = projected if field == 'sources' else projected[0]
-    return result
-
-
-def attachment_availability(record):
-    """Availability derived from the archived mapping alone; mirrors AVAILABILITY_SQL.
-
-    Never reports a verified state: bytes are checked only at resolve time.
-    """
-    if record['mapping_provenance'] == 'conflicting':
-        return 'identity_mismatch'
-    if record['mapping_provenance'] not in ('resource_hardlink', 'resource_layout', 'explicit_resource'):
-        return 'unsupported_format'
-    if not record.get('relative_path') or record.get('declared_local') is False or record.get('file_identity') is None:
-        return 'not_local'
-    return 'local_unverified'
 
 
 class QueryRepository:

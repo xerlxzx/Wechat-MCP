@@ -17,7 +17,8 @@ def test_status_limits_are_pinned(tmp_path):
     _, service = service_case(tmp_path)
     assert service.status()['limits'] == {
         'default_records': 50, 'maximum_records': 200, 'context_neighbors': 100,
-        'query_characters': 256, 'default_content_bytes': 1048576, 'maximum_content_bytes': 8388608}
+        'query_characters': 256, 'default_content_bytes': 1048576, 'maximum_content_bytes': 8388608,
+        'call_seconds': 10.0}
 
 
 def test_tool_input_schema_bounds_are_pinned(tmp_path):

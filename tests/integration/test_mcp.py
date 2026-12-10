@@ -106,33 +106,35 @@ def test_real_stdio_subprocess_handshake_delivery_and_reconnect(tmp_path):
                 await exercise(client)
             async with Client(stdio_client(parameters)) as client:
                 assert len((await client.list_tools()).tools) == len(TOOLS)
-                assert (await client.call_tool('status', {})).structured_content['active_generation'] is not None
+                assert (await client.call_tool('status', {})).structured_content['reading'] == 'live'
     asyncio.run(scenario())
 
 
-def test_metadata_response_budget_and_unprepared_archive_are_safe(tmp_path):
+def test_metadata_response_budget_and_unready_source_are_safe(tmp_path, monkeypatch):
     from wechat_bridge.mcp.server import create_server
-    from wechat_bridge.archive.store import Archive
+    from wechat_bridge.search.live import LiveRepository
     from tests.integration.test_importer import import_case
     case, _ = service_case(tmp_path)
-    archive = Archive(case.config); generation = archive.begin_generation(archive.status()['account_id'])
-    archive.write_records(generation, 'contacts', [{'contact_id': 'contact_' + '0' * 64, 'display_name': 'x' * 600000}])
-    archive.publish(generation, {})
+    huge = {'contact_id': 'contact_' + '0' * 64, 'display_name': 'x' * 600000, 'search_text': ''}
+    monkeypatch.setattr(LiveRepository, '_contacts', lambda self, adapter: {'records': [huge, huge]})
     empty = import_case(tmp_path / 'empty')
+    (empty.state_dir / 'keys.json').unlink()
     async def scenario():
         async with Client(create_server(case.config, watch=False)) as client:
             response = await client.call_tool('list_contacts', {'limit': 1})
             assert response.is_error and response.structured_content['error'] == 'content_too_large'
-        async with Client(create_server(empty, watch=True)) as client:
+        async with Client(create_server(empty, watch=False)) as client:
             status = await client.call_tool('status', {})
             assert status.structured_content['ready_for_local_queries'] is False
+            assert status.structured_content['source_error'] is not None
             response = await client.call_tool('search_messages', {'query': 'anything'})
             assert response.is_error
     asyncio.run(scenario())
 
 
 def test_default_stdio_watcher_closes_cleanly_on_client_disconnect(tmp_path):
-    case, _ = service_case(tmp_path)
+    from tests.integration.test_mcp_service import archive_case
+    case, _ = archive_case(tmp_path)  # the legacy watcher starts only for an existing archive
     parameters = StdioServerParameters(command=sys.executable,
         args=['-m', 'wechat_bridge.cli', '--state-dir', str(case.config.state_dir), 'serve'])
     async def scenario():
@@ -145,9 +147,7 @@ def test_default_stdio_watcher_closes_cleanly_on_client_disconnect(tmp_path):
 def test_resource_failures_keep_safe_codes_without_traceback_or_private_path(tmp_path, monkeypatch, caplog):
     import errno
     from mcp.shared.exceptions import MCPError
-    from wechat_bridge.archive.importer import refresh_archive
     from wechat_bridge.mcp.server import create_server
-    from tests.integration.test_importer import factory
     import wechat_bridge.mcp.service as service_module
     case, _ = service_case(tmp_path)
     async def scenario():
@@ -170,10 +170,12 @@ def test_resource_failures_keep_safe_codes_without_traceback_or_private_path(tmp
             (case.config.account_root / 'msg/file/2023-11/test.bin').unlink()
             with pytest.raises(MCPError, match='attachment_not_local'):
                 await client.read_resource(file_uri)
-            refresh_archive(case.config, adapter_factory=factory)
-            refresh_archive(case.config, adapter_factory=factory)
-            with pytest.raises(MCPError, match='cursor_expired'):
-                await client.read_resource(file_uri)
+            # The v0.2.0 URI form with a generation segment still resolves, live.
+            old_form = file_uri.replace('content/', 'content/7/', 1)
+            with pytest.raises(MCPError, match='attachment_not_local'):
+                await client.read_resource(old_form)
+            with pytest.raises(MCPError, match='attachment_not_found'):
+                await client.read_resource(file_uri.replace(file['attachment_id'], 'attachment_' + '0' * 64))
         assert private_path not in caplog.text
         assert 'Traceback' not in caplog.text
     asyncio.run(scenario())

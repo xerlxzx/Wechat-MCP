@@ -174,7 +174,7 @@ def test_key_coverage_gap_on_unlisted_build_is_refused(tmp_path, monkeypatch):
     cfg = baseline_case(tmp_path)
     installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
     from types import SimpleNamespace
-    monkeypatch.setattr(wechat_4_1, "verify_keys", lambda *a, **k: SimpleNamespace(ready=False))
+    monkeypatch.setattr(wechat_4_1, "verify_keys", lambda *a, **k: SimpleNamespace(ready=False, databases=()))
     with pytest.raises(BridgeError, match="unsupported_build"):
         wechat_4_1.open_adapter(cfg)
 

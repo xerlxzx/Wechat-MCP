@@ -30,7 +30,8 @@ _GROUPS = {
         "sqlcipher_unavailable", "setup_command_failed", "source_version_unavailable", "wxgf_decoder_unavailable"),
     "run_discover": ("invalid_private_state",),
     "select_account": ("account_selection_required", "account_selection_conflict"),
-    "run_verify_keys": ("key_coverage_incomplete", "key_or_format_mismatch"),
+    # text_index_unavailable carries a reason; verify-keys shows the status of the index database.
+    "run_verify_keys": ("key_coverage_incomplete", "key_or_format_mismatch", "text_index_unavailable"),
     # Every code whose next step is another key capture.
     "ask_user_consent_for_setup": (
         "setup_required", "setup_plan_stale", "invalid_setup_plan", "client_exit_required",
@@ -41,9 +42,10 @@ _GROUPS = {
         "setup_recovery_required", "setup_copy_exists", "invalid_setup_copy", "capture_output_exists",
         "manual_restore_required", "copy_cleanup_failed"),
     "run_archive_refresh": (
-        "archive_not_ready", "search_not_ready", "source_changed", "archive_refresh_failed"),
+        "archive_not_ready", "search_not_ready", "archive_refresh_failed"),
     "retry_later": (
-        "operation_cancelled", "archive_refresh_in_progress", "setup_busy", "source_busy", "query_timeout", "result_too_large",
+        "operation_cancelled", "archive_refresh_in_progress", "setup_busy", "source_busy", "source_changed", "query_timeout",
+        "call_timeout", "result_too_large",
         "process_inspection_unknown", "archive_query_failed", "image_decode_timeout", "ui_automation_timeout",
         "ui_automation_unavailable", "ui_automation_failed"),
     "fix_request": (
@@ -90,6 +92,7 @@ _GROUPS = {
         # Raised inside the sql reader; adapters/sql.py turns each one into a sql_* code.
         "statement_not_read_only", "duplicate_column",
         "conversation_has_no_local_message_table", "conversation_mapping_missing", "membership_unsupported",
+        "timeline_tie_limit",
         # Message and attachment content the bridge cannot interpret.
         "appmsg_type_mismatch", "unsupported_app_message", "unsupported_message_type", "unsupported_image_message",
         "unsupported_compression", "malformed_compression", "malformed_protobuf", "protobuf_field_limit",

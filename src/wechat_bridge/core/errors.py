@@ -1,8 +1,9 @@
 """Public errors contain codes, never source material."""
 
-# Redacted reasons for an unsupported_build refusal of an unlisted build, and for
-# the check that stopped the ui_automation helper (ui_automation_unverified). Each
-# is a fixed word; none carries a path, name or count.
+# Redacted reasons for an unsupported_build refusal of an unlisted build, for
+# the check that stopped the ui_automation helper (ui_automation_unverified) and
+# for an unreadable text index (text_index_unavailable). Each is a fixed word;
+# none carries a path, name or count.
 REFUSAL_REASONS = frozenset({"invalid_version", "no_baseline", "invalid_baseline", "state_permissions",
                              "missing_key", "key_coverage_incomplete", "schema_changed", "new_table",
                              "not_frontmost", "search_field_not_found", "search_field_not_verified",
@@ -11,7 +12,8 @@ REFUSAL_REASONS = frozenset({"invalid_version", "no_baseline", "invalid_baseline
                              "private_api_missing", "wechat_not_running", "wechat_process_ambiguous",
                              "window_not_found", "chat_list_not_found", "main_window_ambiguous",
                              "chat_not_in_recent_list", "press_failed", "open_not_confirmed",
-                             "press_not_confirmed", "row_ambiguous"})
+                             "press_not_confirmed", "row_ambiguous",
+                             "not_present", "key_missing", "unsupported_schema", "unreadable"})
 
 
 class BridgeError(Exception):

@@ -68,10 +68,9 @@ def test_archive_watch_cancellation_is_redacted(tmp_path, capsys, monkeypatch):
 
 def test_search_cli_is_explicit_private_content_with_limit_validation(tmp_path, capsys):
     from tests.integration.test_importer import import_case
+    from tests.support.live import add_text_index
     from wechat_bridge.cli import main
-    cfg = import_case(tmp_path); args = ['--state-dir', str(cfg.state_dir)]
-    assert main(args + ['archive-refresh']) == 0; capsys.readouterr()
-    assert main(args + ['search-index']) == 0; capsys.readouterr()
+    cfg = add_text_index(import_case(tmp_path)); args = ['--state-dir', str(cfg.state_dir)]
     assert main(args + ['search', '发票', '--limit', '1']) == 0
     result = json.loads(capsys.readouterr().out)
     assert result['items'][0]['excerpt'] == '发票 invoice'
@@ -144,20 +143,15 @@ def _stub_verify(monkeypatch, ready):
     monkeypatch.setattr(keys, "publish_verified_manifest", lambda *a, **k: None)
 
 
-def test_verify_keys_success_points_to_archive_refresh_then_none(tmp_path, capsys, monkeypatch):
-    from tests.integration.test_importer import import_case, factory
-    from wechat_bridge.archive.importer import refresh_archive
+def test_verify_keys_success_needs_no_archive(tmp_path, capsys, monkeypatch):
+    from tests.integration.test_importer import import_case
+    from tests.unit.test_next_action import ENVIRONMENT
     from wechat_bridge.cli import main
     cfg = import_case(tmp_path)
-    args = ["--state-dir", str(cfg.state_dir)]
+    monkeypatch.setattr("wechat_bridge.cli.doctor", lambda state_dir: ENVIRONMENT)
     with monkeypatch.context() as stub:
         _stub_verify(stub, True)
-        assert main(args + ["verify-keys"]) == 0
-        assert json.loads(capsys.readouterr().out)["next_action"] == "run_archive_refresh"
-    assert refresh_archive(cfg, adapter_factory=factory)["status"] == "complete"
-    with monkeypatch.context() as stub:
-        _stub_verify(stub, True)
-        assert main(args + ["verify-keys"]) == 0
+        assert main(["--state-dir", str(cfg.state_dir), "verify-keys"]) == 0
         assert json.loads(capsys.readouterr().out)["next_action"] == "none"
 
 

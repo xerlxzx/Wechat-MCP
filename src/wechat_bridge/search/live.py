@@ -1,0 +1,914 @@
+"""Live bounded queries answered from WeChat's databases at call time; no archive, nothing written per call.
+
+Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
+
+Each call opens a fresh adapter, so new shards, tables and replaced databases are seen at once. In-memory
+caches (never on disk) map opaque IDs back to source rows and hold contacts, conversations and other
+per-database reads. Each cache is keyed by the stat signature of exactly the databases it was built from.
+A cache hit is only a candidate: the row is decoded and its ID recomputed before it is returned, and a miss
+rebuilds the affected index once before any *_not_found. Every page has a byte bound; scans in a fixed order
+stop early near the call deadline and return a partial page with scan_incomplete and a cursor at the scan
+point.
+"""
+from array import array
+from bisect import bisect_left
+from contextlib import contextmanager
+from dataclasses import asdict
+import hashlib
+import hmac
+import heapq
+from itertools import chain, groupby
+import json
+import os
+import threading
+
+from ..adapters.identity import load_identity_key, stable_id
+from ..adapters.models import SourceRef
+from ..adapters.wechat_4_1 import ATTACHMENT_TYPE_SQL, MAX_TIME, MIN_TIME, NO_TIME, RAW_TYPE_SQL, TEXT_INDEX_DB, open_adapter
+from ..attachments.models import AttachmentRef
+from ..core import budget
+from ..core.clock import now_utc
+from ..core.config import Config
+from ..core.errors import BridgeError
+from ..core.limits import DEFAULT_RECORDS, MAX_CONTEXT_NEIGHBORS
+from .cursor import binding, decode_live_cursor, encode_live_cursor
+from .query import MAX_QUERY_BYTES, attachment_availability, public_record, query_text, timestamp, valid_id, valid_limit
+from .tokenize import normalize, source_offset
+
+MESSAGE_TYPES = ('text', 'image', 'file', 'reply', 'unsupported', 'voice', 'video', 'system')
+# Largest group of messages that share one sort value across a conversation's tables. Paging orders a group
+# by message ID, so the group is held in memory; a larger group fails with timeline_tie_limit.
+MAX_TIE_GROUP = 20000
+DECODE_BATCH = 50
+# Upper bound of every ID with a given prefix, for a cursor that sits at a scan point and not at a record.
+SCAN_POINT_FILL = 'f' * 48
+CONTACT_DB, SESSION_DB = 'contact/contact.db', 'session/session.db'
+RESOURCE_DB, HARDLINK_DB = 'message/message_resource.db', 'hardlink/hardlink.db'
+
+
+def file_signature(adapter, relatives):
+    """(path, database ID, inode, size, mtime of the .db and its -wal) of the named databases; reads no content."""
+    root = adapter.config.account_root / 'db_storage'
+    ids = {d.relative_path: d.database_id for d in adapter.inventory.databases}
+    parts = []
+    for relative in sorted(relatives):
+        entry = [relative, ids.get(relative)]
+        for suffix in ('', '-wal'):
+            try:
+                info = os.stat(root / (relative + suffix), follow_symlinks=False)
+                entry.append((info.st_ino, info.st_size, info.st_mtime_ns))
+            except FileNotFoundError:
+                entry.append(None)
+            except OSError:
+                raise BridgeError('source_unreadable') from None
+        parts.append(tuple(entry))
+    return tuple(parts)
+
+
+def plain(record):
+    """The record as JSON carries it (tuples become lists), so in-process results equal the wire and the archive."""
+    return json.loads(json.dumps(record, ensure_ascii=False))
+
+
+def table_of(username):
+    """WeChat's message table name for one conversation username."""
+    return 'Msg_' + hashlib.md5(username.encode()).hexdigest()
+
+
+def prefix(opaque_id):
+    """The first 64 bits of an opaque ID's digest; equal IDs have equal prefixes, ordered like the IDs."""
+    return int(opaque_id[-64:-48], 16)
+
+
+def valid_time(value):
+    return type(value) is int and MIN_TIME <= value <= MAX_TIME
+
+
+def _public(record):
+    """public_record without the cached search_text, which only filters by name."""
+    return {k: v for k, v in public_record(record).items() if k != 'search_text'}
+
+
+def _budget(items):
+    total = 0
+    for item in items:
+        total += len(json.dumps(item, ensure_ascii=False).encode())
+        if total > MAX_QUERY_BYTES:
+            raise BridgeError('content_too_large')
+
+
+class IdIndex:
+    """64-bit ID prefixes to int values: a sorted base in two arrays plus a small unsorted tail.
+
+    About 16 bytes per entry. A prefix can match several values; callers recompute the full ID.
+    """
+    def __init__(self):
+        self._keys, self._values, self._tail = array('Q'), array('q'), {}
+
+    def __len__(self):
+        return len(self._keys) + sum(len(v) for v in self._tail.values())
+
+    def add(self, key, value):
+        self._tail.setdefault(key, []).append(value)
+        if len(self._tail) > max(4096, len(self._keys) >> 3):
+            self._merge()
+
+    def _merge(self):
+        if not self._tail:
+            return
+        pairs = sorted(chain(zip(self._keys, self._values), ((k, v) for k, values in self._tail.items() for v in values)))
+        self._keys, self._values, self._tail = array('Q', (k for k, _ in pairs)), array('q', (v for _, v in pairs)), {}
+
+    def get(self, key):
+        found, index = [], bisect_left(self._keys, key)
+        while index < len(self._keys) and self._keys[index] == key:
+            found.append(self._values[index]); index += 1
+        return found + self._tail.get(key, [])
+
+    def items_from(self, key):
+        """(prefix, value) pairs in prefix order from key on; the index must not change while iterating."""
+        self._merge()
+        for index in range(bisect_left(self._keys, key), len(self._keys)):
+            yield self._keys[index], self._values[index]
+
+
+class _Rows:
+    """Locations of indexed message rows of one shard: (table position, local_id) per entry, appended only."""
+    def __init__(self, database_id):
+        self.database_id = database_id
+        self.signature = None
+        self.tables, self.positions, self.high = [], {}, {}
+        self.table_of, self.local_of = array('I'), array('q')
+
+    def table_position(self, table):
+        if table not in self.positions:
+            self.positions[table] = len(self.tables)
+            self.tables.append(table)
+        return self.positions[table]
+
+    def append(self, table, local_id):
+        self.table_of.append(self.table_position(table))
+        self.local_of.append(local_id)
+        return len(self.local_of) - 1
+
+    def location(self, position):
+        return self.tables[self.table_of[position]], self.local_of[position]
+
+
+class LiveRepository:
+    """Bounded read-only queries over WeChat's databases at call time; see the module docstring."""
+    def __init__(self, config: Config, *, adapter_factory=None):
+        self.config = config
+        self._factory = adapter_factory or open_adapter
+        self._key = load_identity_key(config)
+        self._lock = threading.Lock()
+        self._caches = {}
+        self._hmac = {'account': None, 'contact': {}, 'conversation': {}}
+
+    # ---- adapter and caches ---------------------------------------------------------------------------------
+
+    @contextmanager
+    def _source(self):
+        """A fresh adapter for one call, under the repository lock; its readers close when the call ends."""
+        with self._lock:
+            adapter = self._factory(self.config)
+            try:
+                identities = getattr(adapter, 'identities', None)
+                if identities is not None:
+                    # The per-username HMAC results depend only on account and key: keep them across calls.
+                    if self._hmac['account'] != (identities.account_id, identities._key):
+                        self._hmac = {'account': (identities.account_id, identities._key), 'contact': {}, 'conversation': {}}
+                    identities._contact_ids, identities._conversation_ids = self._hmac['contact'], self._hmac['conversation']
+                yield adapter
+            finally:
+                close = getattr(adapter, 'close', None)
+                if close is not None:
+                    close()
+
+    def _cached(self, name, signature, build):
+        hit = self._caches.get(name)
+        if hit is not None and hit[0] == signature:
+            return hit[1]
+        value = build()
+        self._caches[name] = (signature, value)
+        return value
+
+    def _contacts(self, adapter):
+        """Contact records sorted by ID, a display name per username and the chat_room index; keyed on contact.db."""
+        def build():
+            adapter._display_names = {}  # contacts() then skips its session.db read; names are collected here
+            contacts, names = [], {}
+            for contact in adapter.contacts():
+                names[contact.source_username] = contact.display_name
+                record = plain(asdict(contact))
+                record['search_text'] = normalize(' '.join(record.get(f) or '' for f in ('display_name', 'nickname', 'remark')))
+                contacts.append(record)
+            adapter._room_index = adapter._room_ids = None
+            adapter._rooms()
+            contacts.sort(key=lambda r: r['contact_id'])
+            return {'records': contacts, 'by_id': {r['contact_id']: r for r in contacts}, 'names': names,
+                    'rooms': (adapter._room_index, adapter._room_ids), 'members': None}
+        value = self._cached('contacts', file_signature(adapter, (CONTACT_DB,)), build)
+        adapter._display_names = value['names']
+        adapter._room_index, adapter._room_ids = value['rooms']
+        if value['members'] is not None:
+            adapter._room_members = value['members']
+        return value
+
+    def _people(self, adapter):
+        """Contacts plus conversations; conversations are keyed on contact.db and session.db together."""
+        contacts = self._contacts(adapter)
+
+        def build():
+            adapter._conversations = None
+            conversations = list(adapter.conversations())
+            records = []
+            for conversation in conversations:
+                record = plain(asdict(conversation))
+                record['search_text'] = normalize(record.get('display_name') or '')
+                records.append(record)
+            records.sort(key=lambda r: r['conversation_id'])
+            grouped = {}
+            for conversation in conversations:
+                grouped.setdefault(conversation.conversation_id, []).append(conversation)
+            return {'records': records, 'by_id': {r['conversation_id']: r for r in records}, 'grouped': grouped,
+                    'tables': {table_of(c.source_username): c.source_username for c in conversations}}
+        value = self._cached('conversations', file_signature(adapter, (CONTACT_DB, SESSION_DB)), build)
+        adapter._conversations = value['grouped']
+        return contacts, value
+
+    def _keep_members(self, adapter):
+        hit = self._caches.get('contacts')
+        if hit is not None and getattr(adapter, '_room_members', None) is not None:
+            hit[1]['members'] = adapter._room_members
+
+    def _hardlinks(self, adapter):
+        """Hand the cached hardlink maps to the adapter; _keep_hardlinks stores what the call built."""
+        signature = file_signature(adapter, (HARDLINK_DB,))
+        hit = self._caches.get('hardlinks')
+        adapter._hardlink_maps = hit[1] if hit is not None and hit[0] == signature else None
+        return signature
+
+    def _keep_hardlinks(self, adapter, signature):
+        if getattr(adapter, '_hardlink_maps', None) is not None:
+            self._caches['hardlinks'] = (signature, adapter._hardlink_maps)
+
+    @staticmethod
+    def _shards(adapter):
+        seen = {}
+        for schema, _ in adapter.all_message_tables():
+            seen.setdefault(schema.relative_path, schema)
+        return list(seen.values())
+
+    def _shard_rows(self, adapter, schema, kind, *, force=False):
+        """Indexed rows of one shard, updated above each table's high-water local_id when the shard changed.
+
+        kind 'ids' indexes every message ID; kind 'attachments' keeps the rows that can carry an attachment.
+        A changed database ID, a table whose largest local_id dropped, a vanished table or force rebuilds it.
+        """
+        name = kind + ':' + schema.relative_path
+        signature = file_signature(adapter, (schema.relative_path,))
+        rows = self._caches.get(name)
+        if rows is not None and not force and rows.signature == signature and rows.database_id == schema.database_id:
+            return rows
+        tables = [t for s, t in adapter.all_message_tables() if s.relative_path == schema.relative_path]
+        if rows is None or force or rows.database_id != schema.database_id or set(rows.high) - set(tables):
+            rows = _Rows(schema.database_id)
+            if kind == 'ids':
+                rows.ids = IdIndex()
+        # Stored before the scan with no signature: a call_timeout keeps the rows read so far, and the next
+        # call resumes above each table's high-water local_id.
+        rows.signature = None
+        self._caches[name] = rows
+        where = ATTACHMENT_TYPE_SQL if kind == 'attachments' else None
+        for table in tables:
+            budget.check()
+            known = rows.high.get(table, 'new')
+            high = adapter.max_local_id(schema, table)
+            if known not in ('new', None) and (high is None or high < known):
+                return self._shard_rows(adapter, schema, kind, force=True)
+            if known != 'new' and high == known:
+                continue
+            above = None if known in ('new', None) else known
+            for count, local_id in enumerate(adapter.local_ids(schema, table, above=above, where=where)):
+                if count % 2000 == 1999:
+                    budget.check()
+                position = rows.append(table, local_id)
+                if kind == 'ids':
+                    source = SourceRef(adapter.inventory.account_id, schema.database_id, table, str(local_id))
+                    rows.ids.add(prefix(adapter.identities.message_id(source)), position)
+                rows.high[table] = local_id  # ascending, so this is the high-water mark so far
+            seen = rows.high.get(table)
+            rows.high[table] = high if seen is None else max(high or seen, seen)
+        rows.signature = signature
+        return rows
+
+    def _resources(self, adapter, *, force=False):
+        """{(conversation username, local_id): [resource ID strings]} from message_resource.db; 'None' for a bare info row."""
+        def build():
+            found = {}
+            for username, local_id, resource_id in adapter.resource_ids():
+                found.setdefault((username, local_id), []).append(str(resource_id))
+            return found
+        signature = file_signature(adapter, (RESOURCE_DB,))
+        if force:
+            self._caches.pop('resources', None)
+        return self._cached('resources', signature, build), signature
+
+    def _attachment_index(self, adapter, people, *, force=False):
+        """attachment ID prefix -> (shard, table, local_id) for every ID that attachments/mapping.py can derive.
+
+        The candidates of a message are its resource IDs plus the missing and conflict markers. Rows of each
+        shard are kept incrementally; the IDs are derived again when message_resource.db or a shard rebuilt.
+        """
+        resources, resource_signature = self._resources(adapter, force=force)
+        shards = self._shards(adapter)
+        rows = {s.relative_path: self._shard_rows(adapter, s, 'attachments', force=force) for s in shards}
+        state = self._caches.get('attachment_ids')
+        fresh = (state is None or force or state['resources'] != resource_signature
+                 or any(state['shards'].get(rel, (None,))[0] is not r for rel, r in rows.items()))
+        if fresh:
+            state = {'resources': resource_signature, 'shards': {}, 'index': IdIndex(), 'locations': []}
+        self._caches['attachment_ids'] = state  # progress survives a call_timeout
+        account = adapter.inventory.account_id
+        for rel, shard_rows in rows.items():
+            done = state['shards'].get(rel, (shard_rows, 0))[1]
+            for position in range(done, len(shard_rows.local_of)):
+                if position % 1000 == 999:
+                    budget.check()
+                table, local_id = shard_rows.location(position)
+                username = people['tables'].get(table)
+                if username is not None:
+                    state['locations'].append((rel, table, local_id))
+                    where = len(state['locations']) - 1
+                    for marker in ('missing', 'conflict', *resources.get((username, local_id), ())):
+                        aid = stable_id('attachment', (account, shard_rows.database_id, table, str(local_id), marker), self._key)
+                        state['index'].add(prefix(aid), where)
+                state['shards'][rel] = (shard_rows, position + 1)
+            state['shards'].setdefault(rel, (shard_rows, len(shard_rows.local_of)))
+        return state
+
+    # ---- shared helpers -------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _result(items, *, next_cursor=None, scan_incomplete=False, **extra):
+        return {'source': 'live', 'observed_at': now_utc(), 'items': items, 'next_cursor': next_cursor,
+                'scan_incomplete': scan_incomplete} | extra
+
+    def _cursor(self, cursor, bound):
+        return decode_live_cursor(cursor, self._key, bound) if cursor is not None else None
+
+    def _token(self, bound, last):
+        return encode_live_cursor(self._key, bound, last)
+
+    def _decode(self, adapter, people, keys):
+        """Decode (database_id, table, local_id) keys; returns {key: Message} for rows that still exist in a mapped table."""
+        schemas = {s.database_id: s for s in self._shards(adapter)}
+        groups = {}
+        for key in keys:
+            groups.setdefault((key[0], key[1]), []).append(key[2])
+        found = {}
+        for (database_id, table), local_ids in groups.items():
+            username = people['tables'].get(table)
+            if username is None or database_id not in schemas:
+                continue
+            for local_id, message in adapter.messages_at(schemas[database_id], table, username, local_ids).items():
+                found[(database_id, table, local_id)] = message
+        return found
+
+    def _message_items(self, messages, *, query=None):
+        items = []
+        for message in messages:
+            item = plain(public_record(asdict(message)))
+            if query is not None:
+                text = item.pop('text') or ''
+                offset = normalize(text).find(query)
+                begin = max(0, source_offset(text, offset) - 80)
+                item['excerpt'] = text[begin:begin + 240]
+                item['excerpt_is_partial'] = len(text) > 240
+            items.append(item)
+        _budget(items)
+        return items
+
+    # ---- contacts, conversations, groups --------------------------------------------------------------------
+
+    def list_contacts(self, query: str = '', *, limit: int = DEFAULT_RECORDS, cursor: str | None = None) -> dict:
+        """Contacts by name substring in contact ID order; raises invalid_query, invalid_limit or invalid_cursor."""
+        valid_limit(limit); query = query_text(query)
+        bound = binding('contacts', {'query': query}, limit)
+        last = self._cursor(cursor, bound)
+        with self._source() as adapter:
+            records = self._contacts(adapter)['records']
+            selected = [r for r in records if (not query or query in r['search_text']) and (not last or r['contact_id'] > last[0])][:limit + 1]
+            items = [_public(r) for r in selected[:limit]]
+            _budget(items)
+            token = self._token(bound, [selected[limit - 1]['contact_id']]) if len(selected) > limit else None
+            return self._result(items, next_cursor=token)
+
+    def list_conversations(self, query: str = '', *, kind: str | None = None, limit: int = DEFAULT_RECORDS, cursor: str | None = None) -> dict:
+        """Conversations by name substring in conversation ID order, optionally direct or group only; raises invalid_filter."""
+        if kind not in (None, 'direct', 'group'):
+            raise BridgeError('invalid_filter')
+        valid_limit(limit); query = query_text(query)
+        bound = binding('conversations', {'kind': kind, 'query': query}, limit)
+        last = self._cursor(cursor, bound)
+        with self._source() as adapter:
+            _, people = self._people(adapter)
+            selected = [r for r in people['records'] if (not query or query in r['search_text']) and (kind is None or r['kind'] == kind)
+                        and (not last or r['conversation_id'] > last[0])][:limit + 1]
+            items = [_public(r) for r in selected[:limit]]
+            _budget(items)
+            token = self._token(bound, [selected[limit - 1]['conversation_id']]) if len(selected) > limit else None
+            return self._result(items, next_cursor=token)
+
+    def get_conversation(self, conversation_id: str) -> dict:
+        """One conversation record without source usernames; raises conversation_not_found."""
+        valid_id(conversation_id, 'conversation')
+        with self._source() as adapter:
+            record = self._people(adapter)[1]['by_id'].get(conversation_id)
+            if record is None:
+                raise BridgeError('conversation_not_found')
+            return _public(record)
+
+    def get_group(self, conversation_id: str, *, limit: int = DEFAULT_RECORDS, cursor: str | None = None) -> dict:
+        """Group record plus a page of locally observed members, ordered by member contact ID; raises group_not_found."""
+        valid_id(conversation_id, 'conversation'); valid_limit(limit)
+        bound = binding('group', {'conversation_id': conversation_id}, limit)
+        last = self._cursor(cursor, bound)
+        with self._source() as adapter:
+            _, people = self._people(adapter)
+            group = people['by_id'].get(conversation_id)
+            if group is None:
+                raise BridgeError('conversation_not_found')
+            if group['kind'] != 'group':
+                raise BridgeError('group_not_found')
+            members = []
+            if group['membership_status'] == 'recorded':
+                members = [plain(asdict(m)) for m in adapter.memberships(conversation_id)]
+                self._keep_members(adapter)
+            # Keyset on the member's contact ID, so a member who leaves between pages shifts nobody else.
+            # Members without a contact come last, in source order.
+            keyed = sorted(([0, m['contact_id'], i] if m['contact_id'] else [1, '', i], m) for i, m in enumerate(members))
+            selected = [(k, m) for k, m in keyed if not last or k > last][:limit + 1]
+            items = [public_record(m) for _, m in selected[:limit]]
+            _budget(items)
+            token = self._token(bound, selected[limit - 1][0]) if len(selected) > limit else None
+            return self._result(items, next_cursor=token, group=_public(group))
+
+    # ---- messages ---------------------------------------------------------------------------------------------
+
+    def _filters(self, query, conversation_id, sender_id, start, end, type):
+        normalized = query_text(query, required=True) if query is not None else None
+        if conversation_id is not None:
+            valid_id(conversation_id, 'conversation')
+        if sender_id is not None:
+            valid_id(sender_id, 'contact')
+        if type is not None and type not in MESSAGE_TYPES:
+            raise BridgeError('invalid_filter')
+        lower, upper = timestamp(start), timestamp(end)
+        if lower is not None and upper is not None and lower > upper:
+            raise BridgeError('invalid_time_range')
+        return normalized, lower, upper
+
+    @staticmethod
+    def _accept(type, sender_id, lower, upper):
+        def accept(message):
+            if (type is not None and message.type != type) or (sender_id is not None and message.sender_id != sender_id):
+                return False
+            if lower is None and upper is None:
+                return True
+            # Checked on the decoded row too, as v0.2.0 filtered on the stored time.
+            when = int(message.source_timestamp) if message.utc_timestamp is not None else None
+            return when is not None and (lower is None or when >= lower) and (upper is None or when <= upper)
+        return accept
+
+    def _senders(self, adapter, schema, sender_id):
+        """Name2Id rowids of one shard whose username maps to sender_id; keyed on the shard."""
+        names = self._cached('names:' + schema.relative_path, file_signature(adapter, (schema.relative_path,)),
+                             lambda: adapter.shard_names(schema))
+        return tuple(sorted(r for r, username in names.items() if adapter.identities.contact_id(username) == sender_id))
+
+    def _scan(self, adapter, people, tables, *, limit, accept, descending=False, last=None, sender_id=None, **filters):
+        """Walk merged message keys, decode in batches and keep accepted messages until limit + 1.
+
+        Returns (selected [(key, Message)], scan point or None). The scan point is the [sort, message_id]
+        of the last key decoded when the soft budget ran out first; the page is then partial.
+        """
+        streams = []
+        for schema, table in tables:
+            senders = self._senders(adapter, schema, sender_id) if sender_id is not None else None
+            streams.append((schema, table, senders))
+        selected, batch = [], []
+
+        def flush():
+            decoded = self._decode(adapter, people, [k[2:] for k in batch])
+            for key in batch:
+                message = decoded.get(key[2:])
+                if message is not None and accept(message) and len(selected) <= limit:
+                    selected.append((key, message))
+            batch.clear()
+        start, after_id = (last[0], last[1]) if last else (None, None)
+        for sort, group in self._groups(adapter, streams, descending=descending, start=start, after_id=after_id, **filters):
+            for message_id, database_id, table, local_id in group:
+                batch.append((sort, message_id, database_id, table, local_id))
+                if len(batch) >= limit + 1 - len(selected):
+                    flush()
+                    if len(selected) > limit:
+                        return selected, None
+                    if budget.soft_expired():
+                        return selected, [sort, message_id]
+        if batch:
+            flush()
+        return selected, None
+
+    def _groups(self, adapter, streams, *, descending=False, start=None, after_id=None, **filters):
+        """Yield (sort, [(message_id, database_id, table, local_id), ...]) over (schema, table, senders) streams.
+
+        A group holds every key with one sort value, ordered by message ID (descending with descending=True),
+        so pages equal the v0.2.0 order (time, then message ID). start resumes at a sort value; keys of that
+        group at or before after_id are dropped. A group over MAX_TIE_GROUP raises timeline_tie_limit.
+        Each stream carries its own Name2Id sender rowids (None for no sender filter).
+        """
+        account = adapter.inventory.account_id
+
+        def keyed(schema, table, senders):  # a function, so each stream binds its own schema and table
+            for sort, local_id in adapter.message_keys(schema, table, descending=descending, start=start, senders=senders, **filters):
+                yield sort, schema.database_id, table, local_id
+        iterators = [keyed(schema, table, senders) for schema, table, senders in streams]
+        merged = heapq.merge(*iterators, key=lambda k: k[0], reverse=descending)
+        for sort, keys in groupby(merged, key=lambda k: k[0]):
+            group = []
+            for _, database_id, table, local_id in keys:
+                group.append((stable_id('message', (account, database_id, table, str(local_id)), self._key), database_id, table, local_id))
+                if len(group) > MAX_TIE_GROUP:
+                    raise BridgeError('timeline_tie_limit')
+            group.sort(reverse=descending)
+            if after_id is not None and sort == start:
+                group = [k for k in group if (k[0] < after_id if descending else k[0] > after_id)]
+            if group:
+                yield sort, group
+
+    def _messages(self, query: str | None, *, conversation_id: str | None = None, sender_id: str | None = None, start: str | None = None,
+                  end: str | None = None, type: str | None = None, limit: int = DEFAULT_RECORDS, cursor: str | None = None) -> dict:
+        valid_limit(limit)
+        normalized, lower, upper = self._filters(query, conversation_id, sender_id, start, end, type)
+        filters = {'query': normalized, 'conversation_id': conversation_id, 'sender_id': sender_id, 'start': lower, 'end': upper, 'type': type}
+        bound = binding('search' if normalized is not None else 'timeline', filters, limit)
+        last = self._cursor(cursor, bound)
+        with self._source() as adapter:
+            _, people = self._people(adapter)
+            conversation = None
+            if conversation_id is not None:
+                found = people['grouped'].get(conversation_id, [])
+                if len(found) != 1:
+                    raise BridgeError('conversation_not_found')
+                conversation = found[0]
+                if not adapter.message_tables(conversation.source_username):
+                    return self._result([], local_history_status='no_local_message_table')
+            accept = self._accept(type, sender_id, lower, upper)
+            if conversation is not None:
+                tables = list(adapter.message_tables(conversation.source_username))
+            else:
+                tables = [(s, t) for s, t in adapter.all_message_tables() if t in people['tables']]
+            if normalized is not None and type != 'system':
+                return self._search(adapter, people, normalized, conversation, sender_id, lower, upper, type, limit, last, bound, accept)
+            descending = normalized is not None  # system-notice search is newest first
+            if normalized is not None:
+                base = accept
+                accept = lambda m: base(m) and bool(m.text) and normalized in normalize(m.text)
+            selected, scan_point = self._scan(adapter, people, tables, limit=limit, accept=accept, descending=descending, last=last,
+                                              sender_id=sender_id, lower=lower, upper=upper, type_sql=RAW_TYPE_SQL.get(type))
+            items = self._message_items([m for _, m in selected[:limit]], query=normalized)
+            if scan_point is not None:
+                token = self._token(bound, scan_point)
+            else:
+                token = self._token(bound, [selected[limit - 1][0][0], selected[limit - 1][0][1]]) if len(selected) > limit else None
+            return self._result(items, next_cursor=token, scan_incomplete=scan_point is not None,
+                                local_history_status='available_local_scope')
+
+    def _candidate_tag(self, table, row):
+        raw = '\0'.join(('wechat-search-candidate', table, str(row['local_id']), str(row['local_type']), str(row['create_time'])))
+        return hmac.new(self._key, raw.encode(), 'sha256').hexdigest()[:32]
+
+    def _search(self, adapter, people, normalized, conversation, sender_id, lower, upper, type, limit, last, bound, accept):
+        """Candidates from WeChat's text index, ranked on the indexed text and confirmed on the decoded text.
+
+        Rank and cursor key: (position, length, time descending, candidate tag). Candidates decode in rank
+        order until limit + 1 pass; a dropped candidate is dropped again on later pages, so none repeats.
+        """
+        status = adapter.bind_text_index()
+        if status == 'busy':
+            raise BridgeError('source_busy')
+        if status != 'available':
+            raise BridgeError('text_index_unavailable', reason=status)
+        names = self._cached('text_index_names', file_signature(adapter, (TEXT_INDEX_DB,)), adapter.text_index_names)
+        rows_of = {}
+        for rowid, username in names.items():
+            rows_of.setdefault(username, []).append(rowid)
+        sessions = tuple(rows_of.get(conversation.source_username, ())) if conversation is not None else None
+        senders = None
+        if sender_id is not None:
+            senders = tuple(r for username, rowids in rows_of.items() if adapter.identities.contact_id(username) == sender_id for r in rowids)
+        candidates, seen = [], set()
+        for count, row in enumerate(adapter.text_index_rows(sessions=sessions, senders=senders, lower=lower, upper=upper,
+                                                            type_sql=RAW_TYPE_SQL.get(type))):
+            if count % 200 == 0:
+                budget.check()  # ranking needs every candidate, so an unfinished scan is call_timeout
+            username = names.get(row['session'])
+            if username is None or table_of(username) not in people['tables']:
+                continue
+            text = normalize(row['text'])
+            position = text.find(normalized)
+            if position < 0:
+                continue
+            table = table_of(username)
+            identity = (table, row['local_id'], row['local_type'], row['create_time'])
+            if identity in seen:  # one message in two content tables is one candidate
+                continue
+            seen.add(identity)
+            created = row['create_time'] if valid_time(row['create_time']) else NO_TIME
+            candidates.append(((position + 1, len(text), -created, self._candidate_tag(table, row)), username, table, row))
+        candidates.sort(key=lambda c: c[0])
+        if last:
+            cutoff = (last[0], last[1], -last[2], last[3])
+            candidates = [c for c in candidates if c[0] > cutoff]
+        selected, index, scan_point = [], 0, None
+        while index < len(candidates) and len(selected) <= limit:
+            if selected and budget.soft_expired():
+                scan_point = candidates[index - 1][0]
+                break
+            chunk = candidates[index:index + max(limit + 1 - len(selected), 1)]
+            index += len(chunk)
+            found = {}
+            for username, table in dict.fromkeys((c[1], c[2]) for c in chunk):
+                local_ids = [c[3]['local_id'] for c in chunk if c[2] == table]
+                for schema, _ in adapter.message_tables(username):
+                    for local_id, message in adapter.messages_at(schema, table, username, local_ids).items():
+                        found.setdefault((table, local_id), []).append(message)
+            for rank, _, table, row in chunk:
+                # The index names no shard: a local_id in several shards narrows by type and time and is
+                # skipped if still ambiguous.
+                messages = found.get((table, row['local_id']), [])
+                if len(messages) > 1:
+                    messages = [m for m in messages if m.source_type == str(row['local_type']) and m.source_timestamp == str(row['create_time'])]
+                message = messages[0] if len(messages) == 1 else None
+                if (message is not None and message.text and normalized in normalize(message.text) and accept(message)
+                        and len(selected) <= limit):
+                    selected.append((rank, message))
+        items = self._message_items([m for _, m in selected[:limit]], query=normalized)
+        if scan_point is not None and len(selected) <= limit:
+            rank = scan_point
+            token = self._token(bound, [rank[0], rank[1], -rank[2], rank[3]])
+        elif len(selected) > limit:
+            rank = selected[limit - 1][0]
+            token = self._token(bound, [rank[0], rank[1], -rank[2], rank[3]])
+            scan_point = None
+        else:
+            token = None
+        return self._result(items, next_cursor=token, scan_incomplete=scan_point is not None, local_history_status='available_local_scope')
+
+    def search_messages(self, query: str, **filters) -> dict:
+        """Literal substring search with conversation, sender, time and type filters; ranked, cursor-paginated.
+
+        Candidates come from WeChat's own text index. type='system' scans the message tables instead and
+        returns system notices newest first. Raises text_index_unavailable when the index cannot be read.
+        """
+        return self._messages(query, **filters)
+
+    def get_messages(self, conversation_id: str, **filters) -> dict:
+        """Chronological timeline of one conversation with the same filters as search; unsupported messages stay in."""
+        return self._messages(None, conversation_id=conversation_id, **filters)
+
+    def _find_message(self, adapter, people, message_id):
+        """The decoded Message for one message ID; one full rebuild of the ID index before message_not_found."""
+        key = prefix(message_id)
+        for force in (False, True):
+            for schema in self._shards(adapter):
+                rows = self._shard_rows(adapter, schema, 'ids', force=force)
+                for position in rows.ids.get(key):
+                    table, local_id = rows.location(position)
+                    username = people['tables'].get(table)
+                    if username is None:
+                        continue
+                    message = adapter.messages_at(schema, table, username, [local_id]).get(local_id)
+                    if message is not None and message.message_id == message_id:
+                        return message
+        raise BridgeError('message_not_found')
+
+    def get_context(self, message_id: str, *, before: int = 10, after: int = 10, generation=None) -> dict:
+        """One message plus at most MAX_CONTEXT_NEIGHBORS neighbors in its conversation; generation is ignored."""
+        valid_id(message_id, 'message')
+        if any(type(n) is not int or n < 0 for n in (before, after)) or before + after > MAX_CONTEXT_NEIGHBORS:
+            raise BridgeError('invalid_context_limit')
+        with self._source() as adapter:
+            _, people = self._people(adapter)
+            anchor = self._find_message(adapter, people, message_id)
+            username = people['tables'][anchor.source.table]
+            tables = [(s, t, None) for s, t in adapter.message_tables(username)]
+            sort = int(anchor.source_timestamp) if anchor.utc_timestamp is not None else NO_TIME
+
+            def neighbors(descending, count):
+                keys = []
+                if count:
+                    for _, group in self._groups(adapter, tables, descending=descending, start=sort, after_id=message_id):
+                        keys += [k[1:] for k in group[:count - len(keys)]]
+                        if len(keys) >= count:
+                            break
+                decoded = self._decode(adapter, people, keys)
+                return [decoded[k] for k in keys if k in decoded]
+            messages = neighbors(True, before)[::-1] + [anchor] + neighbors(False, after)
+            items = self._message_items(messages)
+            return self._result(items, message=self._message_items([anchor])[0])
+
+    # ---- attachments --------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _attachment_item(ref):
+        record = asdict(ref)
+        item = plain(public_record(record))
+        item['availability'] = attachment_availability(record)
+        item['verification_status'] = 'not_checked'
+        return item
+
+    def _refs_at(self, adapter, people, locations):
+        """{(shard, table, local_id): refs} for messages that still exist; refs are recomputed from the decoded row."""
+        schemas = {s.relative_path: s for s in self._shards(adapter)}
+        keys = [(schemas[rel].database_id, table, local_id) for rel, table, local_id in locations if rel in schemas]
+        decoded = self._decode(adapter, people, keys)
+        by_db = {s.database_id: rel for rel, s in schemas.items()}
+        return {(by_db[k[0]], k[1], k[2]): adapter.attachment_refs(m) for k, m in decoded.items()}
+
+    def list_attachments(self, message_id: str | None = None, *, kind: str | None = None, representation: str | None = None,
+                         availability: str | None = None, limit: int = DEFAULT_RECORDS, cursor: str | None = None) -> dict:
+        """Attachment metadata with an unverified availability label, in attachment ID order; raises invalid_filter."""
+        if message_id is not None:
+            valid_id(message_id, 'message')
+        if kind not in (None, 'image', 'file') or representation not in (None, 'original', 'thumbnail'):
+            raise BridgeError('invalid_filter')
+        if availability not in (None, 'local_unverified', 'not_local', 'unsupported_format', 'identity_mismatch'):
+            raise BridgeError('invalid_filter')
+        valid_limit(limit)
+        bound = binding('attachments', {'message_id': message_id, 'kind': kind, 'representation': representation,
+                                        'availability': availability, 'query': ''}, limit)
+        last = self._cursor(cursor, bound)
+
+        def wanted(ref):
+            return ((kind is None or ref.kind == kind) and (representation is None or ref.representation == representation)
+                    and (availability is None or attachment_availability(asdict(ref)) == availability)
+                    and (not last or ref.attachment_id > last[0]))
+        with self._source() as adapter:
+            _, people = self._people(adapter)
+            hardlinks = self._hardlinks(adapter)
+            scan_point = None
+            if message_id is not None:
+                message = self._find_message(adapter, people, message_id)
+                refs = sorted((r for r in adapter.attachment_refs(message) if wanted(r)), key=lambda r: r.attachment_id)[:limit + 1]
+            else:
+                state = self._attachment_index(adapter, people)
+                refs = []
+                start = 0
+                if last:
+                    # A scan point covers every ID with its prefix, so resume after that prefix.
+                    start = prefix(last[0]) + (1 if last[0].endswith(SCAN_POINT_FILL) else 0)
+                entries = state['index'].items_from(start)
+                done = False
+                while not done:
+                    pending = []
+                    for key, where in entries:
+                        pending.append((key, where))
+                        if len(pending) >= DECODE_BATCH:
+                            break
+                    if not pending:
+                        break
+                    refs_at = self._refs_at(adapter, people, [state['locations'][w] for _, w in dict.fromkeys(pending)])
+                    for key, group in groupby(pending, key=lambda p: p[0]):
+                        found = {}
+                        for _, where in group:
+                            for ref in refs_at.get(state['locations'][where], ()):
+                                if prefix(ref.attachment_id) == key and wanted(ref):
+                                    found[ref.attachment_id] = ref
+                        refs += [found[a] for a in sorted(found)]
+                    if len(refs) > limit:
+                        break
+                    if len(pending) < DECODE_BATCH:
+                        done = True
+                    elif budget.soft_expired():
+                        scan_point = 'attachment_' + format(pending[-1][0], '016x') + SCAN_POINT_FILL
+                        break
+                if len(refs) > limit:
+                    refs = refs[:limit + 1]
+                    scan_point = None
+            self._keep_hardlinks(adapter, hardlinks)
+            items = [self._attachment_item(r) for r in refs[:limit]]
+            _budget(items)
+            if scan_point is not None:
+                token = self._token(bound, [scan_point])
+            else:
+                token = self._token(bound, [refs[limit - 1].attachment_id]) if len(refs) > limit else None
+            return self._result(items, next_cursor=token, scan_incomplete=scan_point is not None)
+
+    def list_missing_attachments(self, conversation_id: str | None = None, *, kind: str | None = None, limit: int = DEFAULT_RECORDS,
+                                 cursor: str | None = None) -> dict:
+        """Original files and images that never reached this Mac, newest first, each with where to find it in WeChat.
+
+        Order: message time descending, then attachment ID ascending. Raises invalid_filter, conversation_not_found,
+        invalid_limit or invalid_cursor.
+        """
+        valid_limit(limit)
+        if conversation_id is not None:
+            valid_id(conversation_id, 'conversation')
+        if kind not in (None, 'image', 'file'):
+            raise BridgeError('invalid_filter')
+        bound = binding('missing_attachments', {'conversation_id': conversation_id, 'kind': kind}, limit)
+        last = self._cursor(cursor, bound)
+        with self._source() as adapter:
+            contacts, people = self._people(adapter)
+            hardlinks = self._hardlinks(adapter)
+            if conversation_id is not None:
+                found = people['grouped'].get(conversation_id, [])
+                if len(found) != 1:
+                    raise BridgeError('conversation_not_found')
+                tables = [(s, t, None) for s, t in adapter.message_tables(found[0].source_username)]
+            else:
+                tables = [(s, t, None) for s, t in adapter.all_message_tables() if t in people['tables']]
+            start = last[0] if last else None
+            selected, scan_point = [], None
+            for sort, group in self._groups(adapter, tables, descending=True, start=start, type_sql=ATTACHMENT_TYPE_SQL):
+                decoded = self._decode(adapter, people, [k[1:] for k in group])
+                refs = []
+                for key in group:
+                    message = decoded.get(key[1:])
+                    if message is None:
+                        continue
+                    for ref in adapter.attachment_refs(message):
+                        if (ref.representation == 'original' and attachment_availability(asdict(ref)) == 'not_local'
+                                and (kind is None or ref.kind == kind)
+                                and not (last and sort == last[0] and ref.attachment_id <= last[1])):
+                            refs.append((ref, message))
+                refs.sort(key=lambda r: r[0].attachment_id)
+                selected += [(sort, ref, message) for ref, message in refs]
+                if len(selected) > limit:
+                    break
+                # The resumed group itself is never a scan point, so every partial page moves forward.
+                if budget.soft_expired() and sort != start:
+                    scan_point = [sort, 'attachment_' + 'f' * 64]
+                    break
+            self._keep_hardlinks(adapter, hardlinks)
+            items = []
+            for _, ref, message in selected[:limit]:
+                conversation = people['by_id'].get(message.conversation_id) or {}
+                sender = contacts['by_id'].get(message.sender_id) if message.sender_id else None
+                text = message.text or ''
+                items.append({'attachment': self._attachment_item(ref),
+                              'message': {'message_id': message.message_id, 'utc_timestamp': message.utc_timestamp, 'type': message.type,
+                                          'excerpt': text[:240], 'excerpt_is_partial': len(text) > 240},
+                              'conversation': {'conversation_id': message.conversation_id, 'kind': conversation.get('kind'),
+                                               'display_name': conversation.get('display_name')},
+                              'sender': None if sender is None else {'contact_id': sender['contact_id'], 'display_name': sender.get('display_name')}})
+            _budget(items)
+            if len(selected) > limit:
+                token, scan_point = self._token(bound, [selected[limit - 1][0], selected[limit - 1][1].attachment_id]), None
+            else:
+                token = self._token(bound, scan_point) if scan_point is not None else None
+            return self._result(items, next_cursor=token, scan_incomplete=scan_point is not None)
+
+    def attachment_ref(self, attachment_id: str, *, generation=None) -> AttachmentRef:
+        """The current AttachmentRef for one attachment ID, recomputed from its message; generation is ignored.
+
+        Rebuilds the candidate index once before attachment_not_found.
+        """
+        valid_id(attachment_id, 'attachment')
+        with self._source() as adapter:
+            _, people = self._people(adapter)
+            hardlinks = self._hardlinks(adapter)
+            try:
+                for force in (False, True):
+                    state = self._attachment_index(adapter, people, force=force)
+                    locations = [state['locations'][w] for w in state['index'].get(prefix(attachment_id))]
+                    for refs in self._refs_at(adapter, people, locations).values():
+                        for ref in refs:
+                            if ref.attachment_id == attachment_id:
+                                return ref
+                raise BridgeError('attachment_not_found')
+            finally:
+                self._keep_hardlinks(adapter, hardlinks)
+
+    # ---- status -------------------------------------------------------------------------------------------------
+
+    def source_status(self) -> dict:
+        """Readiness and coverage of the live source: build, parse status, the text index and unmapped tables."""
+        with self._source() as adapter:
+            _, people = self._people(adapter)
+            tables = adapter.all_message_tables()
+            present = {t for _, t in tables}
+            return {'ready_for_local_queries': True, 'account_id': adapter.inventory.account_id,
+                    'adapter_version': adapter.version, 'adapter_status': adapter.parse_status,
+                    'wechat_version': getattr(adapter, 'wechat_version', None),
+                    'text_index_status': adapter.bind_text_index(),
+                    'key_coverage': adapter.coverage.public_dict(),
+                    'coverage': {'message_tables': len(tables),
+                                 'unmapped_message_tables': sum(1 for _, t in tables if t not in people['tables']),
+                                 'conversations_without_local_messages': sum(1 for t in people['tables'] if t not in present),
+                                 'database_count': len(adapter.inventory.databases), 'account_wide_atomic_snapshot': False,
+                                 'auxiliary_storage_unhandled': 'auxiliary_storage_unhandled' in adapter.inventory.issues,
+                                 'complete_phone_history': False}}
