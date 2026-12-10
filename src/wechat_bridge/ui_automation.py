@@ -11,8 +11,12 @@ Off by default. Two paths, chosen when the owner turns it on:
 - focus: brings WeChat to the front, presses Cmd+F, checks the focused field,
   sets the name and presses Return, checking that WeChat is still frontmost
   before each key.
+- offspace: presses the one row of WeChat's recent-chat list whose leading
+  text is the conversation name, through the private remote-token
+  Accessibility path, and confirms the chat window that opens. It works with
+  WeChat on another Space and with WeChat 4.2 (see offspace.py).
 
-Neither path types message text or touches the message box. Each check that
+No path types message text or touches the message box. Each check that
 fails stops the helper with a fixed code and reason.
 """
 import re
@@ -25,7 +29,7 @@ from .core.errors import BridgeError
 STATE_FILE = "ui-automation.json"
 WECHAT_BUNDLE = "com.tencent.xinWeChat"
 OSASCRIPT_TIMEOUT = 20
-MODES = ("background", "focus")
+MODES = ("background", "focus", "offspace")
 # The conversation name arrives as argv, never as script text, so it cannot inject AppleScript.
 # One script checks and fills in a single run, so focus cannot move between the check and the input.
 # AppleScript "contains" ignores case, so "Search" also matches "search".
@@ -322,7 +326,13 @@ def _run(script, argument: str, runner) -> str:
     return result.stdout.strip()
 
 
-def reveal(config: Config, message_id: str, *, runner=subprocess.run) -> dict:
+OFFSPACE_NEXT_STEP = ("WeChat opened the conversation in its own chat window on the Space where WeChat is; "
+                      "the app you work in stays in front. Each reveal can leave one more chat window open in "
+                      "WeChat: close it there when you are done. Scroll to the message time and open the file "
+                      "or image to download it.")
+
+
+def reveal(config: Config, message_id: str, *, runner=subprocess.run, ax=None) -> dict:
     """Open the conversation that holds message_id in WeChat; return the conversation and message time.
 
     Raises ui_automation_disabled when the helper is off; message_not_found,
@@ -330,6 +340,7 @@ def reveal(config: Config, message_id: str, *, runner=subprocess.run) -> dict:
     Accessibility steps, ui_automation_permission_missing, wechat_window_unavailable,
     ui_automation_unverified, ui_automation_timeout, ui_automation_unavailable or
     ui_automation_failed. Never sends message text or input to the message box.
+    ax replaces the Accessibility layer of the offspace path (tests pass a fake).
     """
     if not ui_automation_enabled(config):
         raise BridgeError("ui_automation_disabled")
@@ -340,6 +351,14 @@ def reveal(config: Config, message_id: str, *, runner=subprocess.run) -> dict:
     if not name:
         raise BridgeError("conversation_name_unavailable")
     mode = ui_automation_mode(config)
+    if mode == "offspace":
+        from .offspace import reveal_offspace
+        opened = reveal_offspace(name, ax)
+        return {"status": "conversation_opened", "confirmed": True, "path": mode, "action": "press",
+                "new_window": opened["new_window"], "focus_changed": opened["focus_changed"],
+                "conversation_id": message["conversation_id"], "conversation_name": name,
+                "message_id": message_id, "utc_timestamp": message.get("utc_timestamp"),
+                "next_step": OFFSPACE_NEXT_STEP}
     if mode == "focus":
         # `open -b` reopens WeChat's main window even when it was closed to the menu bar.
         try:
@@ -360,8 +379,11 @@ def reveal(config: Config, message_id: str, *, runner=subprocess.run) -> dict:
             "next_step": "Check that WeChat opened the conversation with this name; if not, pick it from the search results. Then scroll to the message time and open the file or image to download it."}
 
 
-def probe(config: Config, *, runner=subprocess.run) -> dict:
+def probe(config: Config, *, runner=subprocess.run, offspace: bool = False, ax=None) -> dict:
     """Diagnostic: count the Accessibility roles and action names in WeChat window 1; read-only.
+
+    With offspace, count them in every standard WeChat window found by remote element id
+    instead, plus the list and row counts that the offspace path checks (offspace.probe_offspace).
 
     Output holds only counts keyed by AX role or action names and whether a window is on the
     current Space; any other text the script returns is dropped and only counted. Raises
@@ -370,6 +392,9 @@ def probe(config: Config, *, runner=subprocess.run) -> dict:
     """
     if not ui_automation_enabled(config):
         raise BridgeError("ui_automation_disabled")
+    if offspace:
+        from .offspace import probe_offspace
+        return probe_offspace(ax)
     output = _run(PROBE_SCRIPT, "probe", runner)
     if output == "accessibility_permission":
         raise BridgeError("ui_automation_permission_missing")
