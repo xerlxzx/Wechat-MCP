@@ -580,8 +580,8 @@ Known limits of sending:
   tree. If your WeChat build hides that label, the helper refuses every send.
 - A send brings WeChat to the front and moves the mouse. Keys you type in
   another app at that moment can land in WeChat.
-- A program that controls a pseudo-terminal can type the `send` or `unblock`
-  answer for the terminal commands.
+- A program that controls a pseudo-terminal can type the recipient name and
+  the `send` or `unblock` answer for the terminal commands.
 - The check that WeChat holds the configured account has not been tested
   against a running WeChat.
 

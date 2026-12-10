@@ -153,8 +153,10 @@ description and server instructions, an optional allowlist in `config.json`
 that no tool or command writes and that refuses every send when malformed, a
 live recipient check that refuses a name that any other contact or chat uses,
 or a look-alike of it, as its display name, remark or nickname, a refusal of
-names and message text that hold invisible or text-reordering characters, a check that the running WeChat
-holds the configured account, and rate limits. After an unconfirmed send the
+names that hold invisible or text-reordering characters and of message text
+that holds bidi controls, tag characters or other hidden code points (the list
+is under `invalid_text` in docs/mcp.md), a check that the running WeChat holds
+the configured account, and rate limits. After an unconfirmed send the
 chat stays blocked until a person runs `send-unblock` at a terminal. None of
 this stops a model that follows injected text while the user approves each
 prompt without reading it, or while prompts are off.
@@ -174,8 +176,8 @@ against such a process.
   tree. If your WeChat build hides that label, the helper refuses every send.
 - A send brings WeChat to the front and moves the mouse. Keys you type in
   another app at that moment can land in WeChat.
-- A program that controls a pseudo-terminal can type the `send` or `unblock`
-  answer for the terminal commands.
+- A program that controls a pseudo-terminal can type the recipient name and
+  the `send` or `unblock` answer for the terminal commands.
 - The check that WeChat holds the configured account has not been tested
   against a running WeChat.
 - **Older setups may leave key copies and a disabled app copy.**
