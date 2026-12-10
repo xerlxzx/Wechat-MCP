@@ -89,6 +89,13 @@ TEXT_INDEX_COLUMNS = {"id": "INTEGER", **{f"c{i}": "" for i in range(7)}}
 # result limit. A longer text is read again on its own.
 TEXT_INDEX_PREFIX = 8192
 TEXT_INDEX_STATUSES = {"verified": "available", "missing_key": "key_missing", "busy": "busy"}
+# Names are cut in SQL, so one oversized contact row cannot push a page over the reader's result limit.
+MAX_NAME_CHARACTERS = 256
+
+
+def _capped(column):
+    """A select item that keeps at most MAX_NAME_CHARACTERS of a text column; other value types pass unchanged."""
+    return f"CASE WHEN typeof({column})='text' THEN substr({column},1,{MAX_NAME_CHARACTERS}) ELSE {column} END AS {column}"
 
 
 def select_adapter(build: str, schemas: tuple[SchemaDescriptor, ...], *, provisional_version: str | None = None):
@@ -400,9 +407,9 @@ class Wechat41Adapter:
     def __enter__(self): return self
     def __exit__(self, *args): self.close()
 
-    def _rows(self, relative, table, *, where="", params=()):
+    def _rows(self, relative, table, *, where="", params=(), columns="*"):
         quoted = self._schemas[relative].quote_table(table)
-        # Conditions are internal literals; source values are always bound.
+        # Conditions and columns are internal literals; source values are always bound.
         # Keyset paging on rowid in 100-row transactions keeps each read short and bounded.
         cursor = None
         with self._open(relative) as reader:
@@ -410,7 +417,7 @@ class Wechat41Adapter:
                 with reader.transaction() as tx:
                     condition = "rowid>?" if cursor is not None else "1"
                     values = (cursor, *params) if cursor is not None else params
-                    rows = tx.query(f"SELECT rowid AS bridge_rowid,* FROM {quoted} WHERE {condition} " + where + " ORDER BY rowid LIMIT 100", values, max_rows=100)
+                    rows = tx.query(f"SELECT rowid AS bridge_rowid,{columns} FROM {quoted} WHERE {condition} " + where + " ORDER BY rowid LIMIT 100", values, max_rows=100)
                     self.observations[reader.db.database_id] = now_utc()
                 if not rows:
                     break
@@ -436,7 +443,9 @@ class Wechat41Adapter:
         """
         wanted = self._conversation_usernames() if self._display_names is None else None
         names = {}
-        for row in self._rows("contact/contact.db", "contact"):
+        # Only the interpreted columns, with names cut in SQL (extra_buffer and head-image URLs stay unread).
+        columns = ",".join(("username", _capped("nick_name"), _capped("remark")))
+        for row in self._rows("contact/contact.db", "contact", columns=columns):
             contact = self._contact(row)
             if wanted is not None and contact.source_username in wanted:
                 names[contact.source_username] = contact.display_name
@@ -454,7 +463,7 @@ class Wechat41Adapter:
     def _rooms(self):
         """chat_room as ((rowid, raw username), ...) in rowid order, read once per adapter."""
         if self._room_index is None:
-            index = tuple((row["bridge_rowid"], row["username"]) for row in self._rows("contact/contact.db", "chat_room"))
+            index = tuple((row["bridge_rowid"], row["username"]) for row in self._rows("contact/contact.db", "chat_room", columns="username"))
             ids = {}
             for rowid, username in index:
                 ids.setdefault(username, []).append(rowid)
@@ -463,7 +472,7 @@ class Wechat41Adapter:
 
     def _conversation_usernames(self):
         """Raw usernames that can name a conversation: SessionTable plus chat_room."""
-        usernames = {row["username"] for row in self._rows("session/session.db", "SessionTable")}
+        usernames = {row["username"] for row in self._rows("session/session.db", "SessionTable", columns="username")}
         usernames.update(username for _, username in self._rooms())
         return usernames
 
@@ -483,7 +492,7 @@ class Wechat41Adapter:
         supported = bool(member and member.has(MEMBER) and member.has_rowid)
         seen = set()
         for relative, table in (("session/session.db", "SessionTable"), ("contact/contact.db", "chat_room")):
-            for row in (self._rows(relative, table) if table == "SessionTable"
+            for row in (self._rows(relative, table, columns="username") if table == "SessionTable"
                         else ({"bridge_rowid": rowid, "username": username} for rowid, username in rooms)):
                 username = self._username(row["username"])
                 if username in seen:
