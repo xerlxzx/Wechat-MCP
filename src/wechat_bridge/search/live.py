@@ -165,6 +165,7 @@ class _Rows:
         self.tables, self.positions, self.high = [], {}, {}
         self.table_of, self.local_of = array('I'), array('q')
         self.ids, self.extra, self.resources = IdIndex(), [], resources
+        self.unmapped = set()  # attachment rows kept without IDs: their table had no conversation when read
         self.rebuilt_in = self.rebuilt_for = None
 
     def table_position(self, table):
@@ -321,12 +322,12 @@ class LiveRepository:
         """The token of the forced rebuild of every shard that a miss of one ID kind starts.
 
         Later calls resume the same round, so shards rebuilt in it are not rebuilt again; the caller ends
-        the round when every shard is done. A round left unfinished for ROUND_SECONDS starts again.
+        the round when every shard is done. A round that no call continued for ROUND_SECONDS starts again.
         """
-        token, started = self._rounds.get(kind, (None, 0.0))
-        if token is None or budget.now() - started > ROUND_SECONDS:
-            token, started = object(), budget.now()
-            self._rounds[kind] = (token, started)
+        token, used = self._rounds.get(kind, (None, 0.0))
+        if token is None or budget.now() - used > ROUND_SECONDS:
+            token = object()
+        self._rounds[kind] = (token, budget.now())
         return token
 
     def _existing_rows(self, adapter, kind):
@@ -405,6 +406,8 @@ class LiveRepository:
                 elif username is not None:
                     for marker in ('missing', 'conflict', *resources.get((username, local_id), ())):
                         rows.ids.add(prefix(self._attachment_id(account, rows.database_id, table, local_id, marker)), position)
+                else:
+                    rows.unmapped.add(table)
                 rows.high[table] = local_id  # ascending, so this is the high-water mark so far
             seen = rows.high.get(table)
             rows.high[table] = high if seen is None else max(high or seen, seen)
@@ -460,12 +463,26 @@ class LiveRepository:
             for (username, local_id), added in self._resource_changes(old, resources).items():
                 table = table_of(username)
                 high = rows.high.get(table)
-                if people['tables'].get(table) != username or table not in rows.positions or high is None or local_id > high:
+                if (people['tables'].get(table) != username or table not in rows.positions or table in rows.unmapped
+                        or high is None or local_id > high):
                     continue
                 rows.extra.append((table, local_id))
                 for marker in added:
                     rows.ids.add(prefix(self._attachment_id(account, rows.database_id, table, local_id, marker)), -len(rows.extra))
         rows.resources = resources
+
+    def _map_tables(self, account, people, rows):
+        """Index the attachment IDs of rows whose table has gained a conversation since the rows were read."""
+        mapped = {rows.positions[t]: (t, people['tables'][t]) for t in rows.unmapped if t in people['tables']}
+        if not mapped:
+            return
+        for position, table_position in enumerate(rows.table_of):
+            if table_position in mapped:
+                table, username = mapped[table_position]
+                local_id = rows.local_of[position]
+                for marker in ('missing', 'conflict', *rows.resources.get((username, local_id), ())):
+                    rows.ids.add(prefix(self._attachment_id(account, rows.database_id, table, local_id, marker)), position)
+        rows.unmapped -= {table for table, _ in mapped.values()}
 
     def _attachment_index(self, adapter, people, *, force=None):
         """{shard: rows} whose ids map every attachment ID that attachments/mapping.py can derive to its message row.
@@ -479,6 +496,7 @@ class LiveRepository:
         for schema in self._shards(adapter):
             rows = self._shard_rows(adapter, schema, 'attachments', force=force, people=people, resources=resources)
             self._refresh_resources(adapter.inventory.account_id, people, rows, resources)
+            self._map_tables(adapter.inventory.account_id, people, rows)
             found[schema.relative_path] = rows
         self._caches.pop('resource_changes', None)  # holds the old map
         return found

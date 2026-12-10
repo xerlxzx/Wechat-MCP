@@ -308,17 +308,54 @@ def test_a_miss_resumes_the_forced_rebuild_while_the_warm_index_keeps_serving(tm
 
 
 def test_attachment_index_progress_survives_call_timeouts_across_shards(tmp_path, monkeypatch):
+    from wechat_bridge.search.live import LiveRepository
+    from tests.support.golden import TABLE_SQL
     cfg, repository = live_case(tmp_path, monkeypatch)
+    # A second shard with two tables and an image of its own (local_id 9 is free in the resource map).
+    write(cfg, "message/message_1.db", ";".join((
+        f"INSERT INTO {TABLE}({COLUMNS}) VALUES(9,3009,3,1,1700000900,'fictional-alice:\n<msg><img /></msg>',0)",
+        TABLE_SQL.format(DIRECT_TABLE),
+        f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES(1,4001,3,1,1700000950,'<msg><img /></msg>',0)")))
+    write(cfg, "message/message_resource.db",
+          "INSERT INTO MessageResourceInfo(message_id,chat_id,message_local_id,message_svr_id,message_local_type,message_create_time,packed_info)"
+          " VALUES(90,1,9,3009,3,1700000900,NULL); INSERT INTO MessageResourceDetail(resource_id,message_id,type,size,status,packed_info)"
+          " VALUES(901,90,131073,5,0,NULL)")
     expected, _ = pages(repository.list_attachments, limit=50)
-    _, cold = live_case(tmp_path / "cold", monkeypatch)
-    call = budget_per_call(monkeypatch, 2)
+    cold = LiveRepository(cfg, adapter_factory=factory)
+    call = budget_per_call(monkeypatch, 3)  # shard 0 (two tables) and one table of shard 1 per call
+    with pytest.raises(BridgeError):
+        call(lambda: cold.list_attachments(limit=50))
+    pending = cold._caches["rebuild:attachments:message/message_1.db"]
+    read = len(pending.local_of)
+    assert read and "attachments:message/message_0.db" in cold._caches
     result, error = until_done(call, lambda: cold.list_attachments(limit=50))
-    assert error is None and without_times(result["items"]) == without_times(expected)
-    assert result["next_cursor"] is None
-    _, other = live_case(tmp_path / "other", monkeypatch)
+    assert error is None and without_times(result["items"]) == without_times(expected) and result["next_cursor"] is None
+    # The second call went on with the same rows: nothing read twice, nothing dropped.
+    assert cold._caches["attachments:message/message_1.db"] is pending and len(pending.local_of) == read + 1
+    other = LiveRepository(cfg, adapter_factory=factory)
     for item in expected:
         ref, error = until_done(call, lambda: other.attachment_ref(item["attachment_id"]))
         assert error is None and ref.attachment_id == item["attachment_id"]
+
+
+def test_attachments_of_a_table_mapped_later_are_listed_without_a_rebuild(tmp_path, monkeypatch):
+    from tests.support.schemas import TABLE as ROOM_TABLE
+    _, repository = live_case(tmp_path, monkeypatch)
+    expected, _ = pages(repository.list_attachments, limit=50)
+    _, cold = live_case(tmp_path / "cold", monkeypatch)
+    real = cold._people
+
+    def without_room(adapter):
+        contacts, people = real(adapter)
+        return contacts, people | {"tables": {t: u for t, u in people["tables"].items() if t != ROOM_TABLE}}
+    cold._people = without_room
+    assert cold.list_attachments(limit=50)["items"] == []
+    rows = cold._caches["attachments:message/message_0.db"]
+    assert rows.unmapped == {ROOM_TABLE}
+    cold._people = real
+    items, _ = pages(cold.list_attachments, limit=50)
+    assert without_times(items) == without_times(expected)
+    assert cold._caches["attachments:message/message_0.db"] is rows and not rows.unmapped
 
 
 def test_attachment_miss_resumes_the_forced_rebuild_and_finds_rows_written_unseen(tmp_path, monkeypatch):
