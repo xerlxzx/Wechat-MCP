@@ -5,7 +5,7 @@ private state directory. Every ordinary read afterwards uses the saved keys.
 
 Supported environment: macOS on Apple silicon (arm64), WeChat 4.1.15 builds
 270102 and 270135 (`SUPPORTED_RELEASES` in
-`src/wechat_bridge/adapters/wechat_4_1.py`). WeChat 4.2.0 build 270348 is
+`src/wechat_bridge/source/release.py`). WeChat 4.2.0 build 270348 is
 accepted provisionally, and only with keys saved under 4.1.15 before the
 update. Setup capture is not validated on 4.2.0.
 The number of required databases is four fixed databases plus one per message

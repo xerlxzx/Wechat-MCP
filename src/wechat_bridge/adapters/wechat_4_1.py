@@ -3,8 +3,6 @@
 Source usernames and membership come from structured records. Unknown formats
 retain diagnostics rather than inferred relationships.
 """
-from pathlib import Path
-import plistlib
 import hashlib
 import heapq
 import json
@@ -18,18 +16,14 @@ from ..core.validate import require_int_range
 from ..source.discovery import discover, MESSAGE_SHARD
 from ..source.keys import load_manifest, verify_keys
 from ..source.reader import open_source
+from ..source.release import INFO_PLIST, SUPPORTED_RELEASES, read_installed_release
 from .identity import IdentityLookup, load_identity_key
 from .models import Contact, Conversation, Membership, SourceRef
 from .schema import SchemaDescriptor, MSG_TABLE, inspect_schema
 from .wire import parse_fields
 
 ADAPTER_VERSION = "wechat-4.1.15-4.2.0-270102-270135-270348-v3"
-# 270135 (auto-update, 14 Oct 2026) was accepted on evidence that every required
-# table and column is identical to 270102. 4.2.0 build 270348 is accepted
-# provisionally: its required schemas match after 4.2.0 wrote to them, but
-# original images, files and setup are unverified; see docs/compatibility.md. Each build is bound to its exact version
-# string, and a mixed pair is rejected.
-SUPPORTED_RELEASES = {"270102": "4.1.15", "270135": "4.1.15", "270348": "4.2.0"}
+# SUPPORTED_RELEASES (source/release.py) binds each accepted build to its exact version string.
 SUPPORTED_BUILDS = frozenset(SUPPORTED_RELEASES)
 # A build missing from SUPPORTED_RELEASES is accepted provisionally only when its
 # version is 4.x.y, the strict checks in select_adapter pass with parse_status
@@ -49,7 +43,6 @@ INTERPRETED_TABLES = {"contact/contact.db": frozenset(("contact", "chat_room", "
                       "message/message_resource.db": frozenset(("ChatName2Id", "MessageResourceInfo", "MessageResourceDetail")),
                       "hardlink/hardlink.db": frozenset(("dir2id", "file_hardlink_info_v4", "image_hardlink_info_v4")),
                       "message/message_<n>.db": frozenset(("Name2Id", "Msg_<hash>"))}
-INFO_PLIST = Path("/Applications/WeChat.app/Contents/Info.plist")
 CONTACT = {"id": "INTEGER", "username": "TEXT", "nick_name": "TEXT", "remark": "TEXT"}
 ROOM = {"id": "INTEGER", "username": "TEXT", "owner": "TEXT", "ext_buffer": "BLOB"}
 MEMBER = {"room_id": "INTEGER", "member_id": "INTEGER"}
@@ -168,12 +161,7 @@ def open_adapter(config: Config, *, build: str | None = None):
     """
     if build is not None:
         return _open_adapter(config, build)
-    try:
-        with INFO_PLIST.open("rb") as stream:
-            info = plistlib.load(stream)
-    except (OSError, plistlib.InvalidFileException):
-        raise BridgeError("source_version_unavailable") from None
-    build, version = info.get("CFBundleVersion"), info.get("CFBundleShortVersionString")
+    build, version = read_installed_release(INFO_PLIST)
     if not isinstance(build, str) or not isinstance(version, str):
         raise BridgeError("unsupported_build")
     if build in SUPPORTED_RELEASES:
