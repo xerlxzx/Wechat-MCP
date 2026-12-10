@@ -48,9 +48,7 @@ _GROUPS = {
         "operation_cancelled", "archive_refresh_in_progress", "setup_busy", "source_busy", "source_changed", "query_timeout",
         "call_timeout", "result_too_large",
         "process_inspection_unknown", "archive_query_failed", "image_decode_timeout", "ui_automation_timeout",
-        "ui_automation_unavailable", "ui_automation_failed",
-        # fetch: WeChat already downloads this file; the retry reads it or reports attachment_already_local.
-        "download_in_progress"),
+        "ui_automation_unavailable", "ui_automation_failed"),
     "fix_request": (
         "invalid_arguments", "invalid_filter", "invalid_query", "invalid_time_range", "invalid_timestamp",
         "invalid_limit", "invalid_context_limit", "invalid_content_limit", "invalid_id", "invalid_parameters",
@@ -64,17 +62,13 @@ _GROUPS = {
         "sql_invalid_query", "sql_single_statement_required", "sql_write_denied", "sql_temp_object_denied",
         "sql_attach_denied", "sql_pragma_denied", "sql_function_denied", "sql_transaction_denied",
         "sql_statement_failed", "sql_duplicate_column", "sql_text_encoding_invalid", "sql_too_many_rows",
-        "sql_result_too_large", "sql_timeout",
-        # fetch: files only; an original that is already local is read with get_attachment instead.
-        "unsupported_kind", "attachment_already_local"),
+        "sql_result_too_large", "sql_timeout"),
     "ask_user": (
         "source_not_found", "source_unreadable", "ui_automation_disabled", "ui_automation_permission_missing",
         "wechat_window_unavailable", "ui_automation_unverified", "conversation_name_unavailable",
         "setup_copy_failed", "unvalidated_build_not_confirmed",
         # The experimental CDN download: only the person turns it on, in a terminal.
-        "cdn_download_disabled", "cdn_enable_requires_terminal", "cdn_enable_cancelled", "cdn_output_exists",
-        # fetch through Accessibility: the person opens or scrolls the chat, or checks WeChat after a press.
-        "ui_element_not_found", "ui_element_ambiguous", "download_control_missing", "download_timeout"),
+        "cdn_download_disabled", "cdn_enable_requires_terminal", "cdn_enable_cancelled", "cdn_output_exists"),
     "wait_for_project_update": (
         "unsupported_build", "setup_build_unvalidated", "unsupported_schema", "unsupported_cipher_version",
         "unsupported_archive_schema"),
@@ -132,6 +126,15 @@ _SEND_GROUPS = {
 }
 
 ERROR_ACTIONS = {code: action for groups in (_GROUPS, _SEND_GROUPS) for action, codes in groups.items() for code in codes}
+
+# fetch through Accessibility (ax_fetch.py). Codes after its press never map to retry_later, so an agent
+# cannot loop on presses; download_in_progress comes before the download press, and its retry reads first.
+_FETCH_GROUPS = {
+    "fix_request": ("unsupported_kind", "attachment_already_local"),
+    "retry_later": ("download_in_progress",),
+    "ask_user": ("ui_element_not_found", "ui_element_ambiguous", "download_control_missing", "download_timeout"),
+}
+ERROR_ACTIONS |= {code: action for action, codes in _FETCH_GROUPS.items() for code in codes}
 
 # (code, reason) pairs whose action differs from the code's own action. Each reason is a REFUSAL_REASONS word.
 REASON_ACTIONS = {

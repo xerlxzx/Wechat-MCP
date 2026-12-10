@@ -13,11 +13,11 @@ REFUSAL_REASONS = frozenset({"invalid_version", "no_baseline", "invalid_baseline
                              "window_not_found", "chat_list_not_found", "main_window_ambiguous",
                              "chat_not_in_recent_list", "press_failed", "open_not_confirmed",
                              "press_not_confirmed", "row_ambiguous",
-                             "not_present", "key_missing", "unsupported_schema", "unreadable",
-                             # fetch: the check that stopped the download through Accessibility.
-                             "mode_not_offspace", "file_name_unavailable", "chat_window_not_found",
-                             "chat_window_ambiguous", "message_list_not_found", "message_list_ambiguous",
-                             "file_not_in_loaded_messages", "file_row_ambiguous", "download_control_ambiguous"})
+                             "not_present", "key_missing", "unsupported_schema", "unreadable"})
+# fetch (ax_fetch.py): the check that stopped the download through Accessibility.
+REFUSAL_REASONS |= {"mode_not_offspace", "file_name_unavailable", "chat_window_not_found", "chat_window_ambiguous",
+                    "message_list_not_found", "message_list_ambiguous", "file_not_in_loaded_messages",
+                    "file_row_ambiguous", "download_control_ambiguous"}
 
 
 class BridgeError(Exception):

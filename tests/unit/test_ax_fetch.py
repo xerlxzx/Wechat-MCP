@@ -400,3 +400,29 @@ def test_missing_attachments_name_the_fetch_command(tmp_path):
     from wechat_bridge.mcp.service import ToolService
     result = ToolService(case.config).missing_attachments()
     assert result["open_in_wechat"]["fetch_command"] == "wechat-bridge fetch ATTACHMENT_ID"
+
+
+def test_a_file_that_the_databases_declare_missing_is_confirmed_when_wechat_records_it(tmp_path):
+    from tests.support.encrypted import Engine
+    case, aid, path = fetch_case(tmp_path)
+    resources = case.config.account_root / "db_storage/message/message_resource.db"
+    with Engine(resources) as writer:
+        writer.run("UPDATE MessageResourceDetail SET status=0 WHERE resource_id=4")
+
+    def downloaded(ax):
+        # WeChat writes the file, then records it in its resource database.
+        path.write_bytes(b"test")
+        with Engine(resources) as writer:
+            writer.run("UPDATE MessageResourceDetail SET status=1 WHERE resource_id=4")
+    ax = StepAX({50: main_window(*standard_rows())}, callbacks=(opens(download_card()), downloaded))
+    assert run_fetch(case, aid, ax)["status"] == "downloaded"
+    assert labels(ax) == ["target", "download"]
+
+
+def test_a_file_still_declared_missing_is_not_confirmed(tmp_path):
+    from tests.support.encrypted import Engine
+    case, aid, path = fetch_case(tmp_path)
+    with Engine(case.config.account_root / "db_storage/message/message_resource.db") as writer:
+        writer.run("UPDATE MessageResourceDetail SET status=0 WHERE resource_id=4")
+    ax = StepAX({50: main_window(*standard_rows())}, callbacks=(opens(download_card()), writes(path)))
+    assert error_of(lambda: run_fetch(case, aid, ax)) == {"error": "download_timeout"}
