@@ -214,11 +214,14 @@ The plan's concrete commands are:
 - `ditto /Applications/WeChat.app <plan-directory>/WeChat-trial.app`.
 - `codesign --force --deep --sign - <plan-directory>/WeChat-trial.app`, then
   signature verification of the copy.
-- `/usr/bin/python3 <checkout>/src/wechat_bridge/setup/lldb_capture.py --exe <copy>/Contents/MacOS/WeChat --db-root <account>/db_storage --out <plan-directory>/captured.json --owned <plan-directory>/owned.json --timeout 150`,
-  with `PYTHONPATH` from `/usr/bin/lldb -P`.
+- `/usr/bin/python3 <checkout>/src/wechat_bridge/setup/lldb_capture.py --exe <copy>/Contents/MacOS/WeChat --out <plan-directory>/captured.json --owned <plan-directory>/owned.json --timeout 150`,
+  with `<account>/db_storage` on stdin. The helper gets a minimal
+  environment: `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `LANG`, `LC_*`,
+  `__CF_USER_TEXT_ENCODING` and `DEVELOPER_DIR` from the caller, a fixed
+  `PATH`, and `PYTHONPATH` from `/usr/bin/lldb -P`.
 
-The helper prints only capture counts and status, and no key appears in command
-arguments.
+The helper prints only capture counts and status. No key and no account path
+appears in command arguments.
 
 The helper's last `capture_finished` event also reports these fields, for
 diagnosis only:
