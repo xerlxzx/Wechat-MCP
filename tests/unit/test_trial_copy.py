@@ -225,9 +225,16 @@ def test_failed_copy_delete_keeps_the_plan_open_until_recover_succeeds(tmp_path)
     from wechat_bridge.setup.recovery import recover_setup
     plan, backend, _ = prepared(tmp_path)
     backend.running = False; backend.remove_fails = True
+    capture = backend.capture
+    def capture_with_leftover(p):
+        capture(p); (p.directory / "captured.new").write_text("partial helper output")
+    backend.capture = capture_with_leftover
     result = run_capture(plan, backend=backend)
+    # "verified" means captured.json existed and candidates.json was written.
     assert (result.status, result.recovery_status) == ("verified", "copy_cleanup_failed")
-    assert result.key_copies_removed is False
+    # The app copy stays, but the key copies are deleted all the same.
+    assert result.key_copies_removed is True
+    assert not any(os.path.lexists(plan.directory / n) for n in ("captured.json", "captured.new", "candidates.json"))
     assert leftovers(plan) == ["WeChat.disabled"]
     journal = read_private_json(plan.directory / "journal.json")
     assert journal["stage"] == "copy_cleanup_failed" and journal["recovered"] is False

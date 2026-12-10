@@ -113,14 +113,14 @@ def _recover_setup(plan: SetupPlan, *, backend=None) -> RecoveryResult:
 def _recovery_steps(plan: SetupPlan, *, backend=None) -> RecoveryResult:
     from .system import SystemBackend
     backend = backend or SystemBackend()
+    # The key copies are left to _recover_setup, which deletes them after every result.
     journal = read_private_json(plan.directory / "journal.json")
     if journal.get("recovered"):
         clear_active_plan(plan)
-        key_copies_removed = _remove_key_copies(plan)
         # Also deletes a disabled copy that a plan recovered by an earlier version left behind.
         if not backend.remove_copy(plan):
-            return RecoveryResult("copy_cleanup_failed", key_copies_removed)
-        return RecoveryResult("recovered", key_copies_removed)
+            return RecoveryResult("copy_cleanup_failed")
+        return RecoveryResult("recovered")
     if not backend.stop_owned(plan):
         update_journal(plan, stage="manual_restore_required")
         return RecoveryResult("manual_restore_required")
@@ -138,4 +138,4 @@ def _recovery_steps(plan: SetupPlan, *, backend=None) -> RecoveryResult:
         return RecoveryResult("copy_cleanup_failed")
     update_journal(plan, stage="recovered", recovered=True)
     clear_active_plan(plan)
-    return RecoveryResult("recovered", _remove_key_copies(plan))
+    return RecoveryResult("recovered")
