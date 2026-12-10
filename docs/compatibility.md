@@ -108,8 +108,8 @@ A provisional refusal keeps the code `unsupported_build` and adds a redacted
 
 Each complete refresh also records its `adapter_version` in the generation
 metadata, and `archive-status` and the `status` tool show it, so a generation
-built by a provisional adapter carries `+provisional`. Generations published
-before this change show `null`.
+built by a provisional adapter carries `+provisional`. Generations that an
+earlier release published show `null`.
 
 Residual risk: an identical schema does not prove identical content. A build
 can change text encoding, `packed_info`, message types or media formats without
@@ -138,7 +138,7 @@ setup capture. A future setup on this build needs its own revalidation.
 WeChat auto-updated from 4.1.15 to 4.2.0 build 270348 (update date unknown),
 and refresh failed closed with `unsupported_build`, leaving the last
 generation active. The adapter now accepts this exact version and build pair
-**provisionally**, on this evidence, gathered with ordinary reads:
+provisionally, on this evidence, gathered with ordinary reads:
 
 - All required databases: every table, column, declared type, primary key and
   rowid alias matched the schemas recorded under 4.1.15. The comparison ran

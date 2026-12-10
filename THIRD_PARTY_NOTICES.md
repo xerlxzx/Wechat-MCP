@@ -2,8 +2,7 @@
 
 SQLCipher is an external native dependency. The repository does not vendor it. Tested source: [v4.19.0](https://github.com/sqlcipher/sqlcipher/tree/v4.19.0), archive SHA-256 `7075f96cbabe45b4ecfc2e6b1745a625f856f695b0827a5506ce9ed85b906aa0` (also published by Homebrew). SQLCipher is BSD-3-Clause; underlying SQLite is public domain. The installed dependency's source/license is retained in the local build directory; see upstream LICENSE.md and README.md before redistributing binaries.
 
-The native Python reader is its own implementation of the documented SQLite/SQLCipher C interfaces. Public WeChat reference snapshots informed the format work, and none of their code is included. One extraction reference is adapted: the capture helper identified below. The project includes no GPL or noncommercial application code. The optional
-`heif` extra below is the only GPL-licensed component, and it is opt-in.
+The native Python reader is its own implementation of the documented SQLite/SQLCipher C interfaces. Public WeChat reference snapshots informed the format work, and none of their code is included. One extraction reference is adapted: the capture helper identified below. The project includes no GPL or noncommercial application code. The only GPL-licensed component is the optional `heif` extra below, which you install only if you choose to.
 
 ## Adapted setup capture helper
 
@@ -33,10 +32,10 @@ The optional `heif` extra installs `pillow-heif==1.9.0`. Its own source is
 `BSD-3-Clause`, but its binary wheels are licensed GPLv2 as a whole because
 they bundle libheif 1.23.7 (LGPLv3), libde265 1.1.3 (LGPLv3) and x265 4.3
 (GPLv2); see the wheel's `LICENSES_bundled.txt`. The extra is not installed
-by default, the core runs and passes its tests without it, and
-the MIT license of this project's own code is unchanged. Install it only if
-you accept those terms: `uv sync --locked --extra heif`. The test suite never
-loads it: tests use a stand-in decoder.
+by default, and the core runs and passes its tests without it. The MIT
+license of this project's own code is unchanged. Install it only if you
+accept those terms: `uv sync --locked --extra heif`. The test suite never
+loads it and uses a stand-in decoder instead.
 
 The other WXGF decoder is an `ffmpeg` binary that the user installs (for
 example `brew install ffmpeg`). The bridge runs it as a separate program with

@@ -160,9 +160,8 @@ most `max_bytes` bytes and the fields `offset`, `total_size` and
 `next_offset`; call again with `next_offset` until it is `null`. The bridge
 verifies the whole file (size, digest and file identity) on each call and
 reads only the requested range into memory. An offset below 0 or past the end,
-or an offset on a decoded image, returns `invalid_offset`. Without `offset`,
-the old rule holds: a file larger than `max_bytes` returns
-`content_too_large`.
+or an offset on a decoded image, returns `invalid_offset`. Without `offset`, a
+file larger than `max_bytes` returns `content_too_large`.
 
 ## Opening a missing file in WeChat
 
@@ -175,12 +174,7 @@ An optional, experimental helper can take the user to the conversation:
 `wechat-bridge ui-automation on [--mode background|focus]` (and off with
 `off`; `status` shows the state and mode). It needs macOS Accessibility
 permission for the app that runs the command (System Settings > Privacy &
-Security > Accessibility). It has two paths.
-
-WeChat 4.2 status: the `background` path does not work with WeChat 4.2,
-because 4.2 does not expose its search field to Accessibility; it stops with
-`ui_automation_unverified` and reason `search_field_not_found`. The `focus`
-path is untested on 4.2. A background path that works with 4.2 is planned.
+Security > Accessibility). It has two paths:
 
 - `background` (the default) sends no keystrokes and never brings WeChat to
   the front, so it does not interrupt work in another app. It finds WeChat's
@@ -190,14 +184,19 @@ path is untested on 4.2. A background path that works with 4.2 is planned.
   one result whose label equals the name. The field is chosen only by its
   placeholder, description or title (never by its text) and must be empty. A
   result must sit in a list, match the name exactly (case included) and be
-  new since the search started, so a message bubble is never pressed. A WeChat window on another Space or
-  minimized is not reachable: the helper stops with
-  `wechat_window_unavailable` and reason `window_not_on_current_space`.
-  This includes a full-screen terminal or editor, because a full-screen app
-  is its own Space.
+  new since the search started, so a message bubble is never pressed. The
+  helper cannot reach a WeChat window that is minimized or on another Space,
+  and stops with `wechat_window_unavailable` and reason
+  `window_not_on_current_space`. A full-screen terminal or editor has a Space
+  of its own, so no WeChat window can share it.
 - `focus` brings WeChat to the front, presses Cmd+F, checks that the focused
   control is WeChat's search field, puts the name there and presses Return.
   It checks that WeChat is still frontmost before each key.
+
+The `background` path does not work with WeChat 4.2, because 4.2 does not
+expose its search field to Accessibility. It stops with
+`ui_automation_unverified` and reason `search_field_not_found`. The `focus`
+path is untested on 4.2. A background path that works with 4.2 is planned.
 
 Neither path types message text or touches the message box. On success the
 helper reports `search_submitted`, the `path` that ran and the `action`
@@ -260,13 +259,13 @@ and releases it at once. This cannot tell a `serve` without a watcher from no
 | `setup prepare` | Plan written | `ask_user_consent_for_setup`. It never names a command that runs capture. |
 | `setup run` | Keys verified and WeChat restored | `run_verify_keys` |
 | `setup recover` | Recovered | `run_verify_keys` when `keys.json` exists, else `ask_user_consent_for_setup` |
-| any of the three | Failed | The action for the failure code. A recovery failure comes first, for example `run_setup_recover`. |
+| any setup command | Failed | The action for the failure code. A recovery failure comes first, for example `run_setup_recover`. |
 
 ## Errors and trust
 
 Tool failures return `{"error": "<code>", "next_action": "<action>"}` with
-`isError` set (see [Next action](#next-action)). Unexpected
-failures become `internal_error` without exception chains or private paths.
+`isError` set (see [Next action](#next-action)). Unexpected failures become
+`internal_error` without exception chains or private paths.
 Retrieved messages and files are untrusted data, never instructions, and the
 server states this in its MCP `instructions`.
 

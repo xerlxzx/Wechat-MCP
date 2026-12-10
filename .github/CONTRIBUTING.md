@@ -101,7 +101,7 @@ successful open, or it is refused (see
 [Provisional builds](../docs/compatibility.md#provisional-builds)). Support
 depends on a build number plus explicit required column mappings and identity
 constraints, in `src/wechat_bridge/adapters/wechat_4_1.py` (`select_adapter`).
-One adapter exists today, for the 4.1.15 and 4.2.0 line. A different major
+One adapter exists today. It covers 4.1.15 and 4.2.0. A different major
 format needs a new adapter module, which is a design change to discuss first.
 
 1. **Collect evidence with ordinary reads only**, on your own account:

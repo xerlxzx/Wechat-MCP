@@ -14,14 +14,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   validated. Each supported build is now bound to its exact version string,
   and a mixed version and build pair is refused with `unsupported_build`. See
   `docs/compatibility.md`.
-- An installed WeChat 4.x build that is not on the supported list now runs
+- A WeChat 4.x build that is not on the supported list now runs
   provisionally when its interpreted schema matches the schema recorded by the
-  last successful open, so an auto-update with an unchanged schema no longer
-  stops refreshes. Any other unlisted build is refused with
-  `unsupported_build`, and so are missing keys and schema mismatches on that
-  path; transient failures keep their own code. A table name that the recorded
-  schemas do not have also refuses the build. A provisional adapter version
-  ends with `+provisional`.
+  last successful open, so an auto-update that keeps the schema no longer
+  stops refreshes. Every other unlisted build is refused with
+  `unsupported_build`. On this path, missing keys, a schema mismatch and a
+  table name that the recorded schemas do not have also give
+  `unsupported_build`; transient failures keep their own code. A provisional
+  adapter version ends with `+provisional`.
 - A provisional `unsupported_build` refusal carries a redacted `reason` (one
   fixed word, such as `no_baseline`, `schema_changed` or `new_table`) in error
   output, in the failed `archive-refresh` result and as `last_refresh_reason`
@@ -48,24 +48,25 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   `image_decoding.unsupported` now names `WXGF_alpha` and `WXGF_animated`
   instead of `WXGF` and `HEVC`.
 - CLI commands `reveal <message_id>` and `ui-automation on|off|status`: an
-  optional, experimental macOS Accessibility helper, off by default, that opens a
-  conversation in WeChat. Known limit: the default `background` path does not
-  work with WeChat 4.2, which does not expose its search field to
-  Accessibility (`search_field_not_found`); the `focus` path is untested on
-  4.2; a background path for 4.2 is planned. It types only the conversation name into WeChat's
-  verified search field, presses Return, and sends no other input. When a
-  check fails it stops with `ui_automation_unverified` and a fixed `reason`
-  (`not_frontmost`, `search_field_not_found`, `search_field_not_verified`,
-  `search_value_not_set`, `search_field_ambiguous`, `search_field_not_empty`,
-  `result_ambiguous` or `no_ax_action`). The default `background` path (`ui-automation on --mode
-  background|focus`) sends no keystrokes and never brings WeChat forward: it
-  sets the search field and opens the match through Accessibility actions,
-  and stops with `wechat_window_unavailable` (reason
+  optional, experimental macOS Accessibility helper, off by default, that opens
+  a conversation in WeChat. `ui-automation on --mode background|focus` picks
+  its path. The default `background` path sends no keystrokes and never brings
+  WeChat forward. It sets the search field and opens the match through
+  Accessibility actions, and it stops with `wechat_window_unavailable` (reason
   `window_not_on_current_space`) when no WeChat window is on the current
-  Space. `reveal` output names the `path` and `action`; `status` shows
-  `ui_automation.mode`. `ui-automation probe` is a read-only diagnostic that
-  prints only counts of Accessibility roles and action names for WeChat
-  window 1.
+  Space. The `focus` path brings WeChat forward, presses Cmd+F, puts only the
+  conversation name into WeChat's verified search field and presses Return.
+  When a check fails, the helper stops with `ui_automation_unverified` and a
+  fixed `reason` (`not_frontmost`, `search_field_not_found`,
+  `search_field_not_verified`, `search_value_not_set`,
+  `search_field_ambiguous`, `search_field_not_empty`, `result_ambiguous` or
+  `no_ax_action`). `reveal` output names the `path` and `action`, and `status`
+  shows `ui_automation.mode`. `ui-automation probe` is a read-only diagnostic
+  that prints only counts of Accessibility roles and action names for WeChat
+  window 1. Known limit: the `background` path does not work with WeChat 4.2,
+  which does not expose its search field to Accessibility
+  (`search_field_not_found`). The `focus` path is untested on 4.2. A
+  background path for 4.2 is planned.
 - Optional extra `heif` (`uv sync --locked --extra heif`). The pillow-heif
   binary wheels are GPLv2 because they bundle x265; the MIT core does not
   need them. See `THIRD_PARTY_NOTICES.md`.
@@ -106,9 +107,6 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   search reads a row-ID range instead of the generation and kind index tokens,
   and a search with many candidates ranks them in two phases.
 - The MCP server now has ten read-only tools.
-
-### Changed
-
 - `setup run` now reports a specific status for each known LLDB capture
   failure, such as `capture_breakpoint_failed` or `capture_source_symlink`,
   in place of `capture_failed`. `capture_failed` remains for unknown causes.
@@ -125,8 +123,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ### Fixed
 
-- **Group system notices no longer leak source usernames or raw markup.** In
-  a group, a system notice (`source_type` `10000`) that starts with a
+- Group system notices no longer leak source usernames or raw markup. In a
+  group, a system notice (`source_type` `10000`) that starts with a
   `name:` line naming the room, a member or another source username now drops
   that line. A notice whose body is markup, such as a template notice, is now
   kept as an `unsupported` record with `unsupported_message_type` and no text,

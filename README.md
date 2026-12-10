@@ -8,8 +8,8 @@ and files.
 It reads your history and does nothing else. It cannot send messages, cannot
 post anything to your account, and does not talk to any cloud service. Your
 messages stay on your Mac. One optional helper, off unless you turn it on,
-can bring WeChat to the front and open a chat for you; it types only the chat
-name into WeChat's search field.
+can open a chat in WeChat for you. It puts only the chat name into WeChat's
+search field.
 
 > **Status: experimental.** It needs macOS 27 on an Apple silicon Mac. Setup
 > runs only on WeChat 4.1.15 builds 270102 and 270135. Other builds have
@@ -36,8 +36,8 @@ name into WeChat's search field.
 - WeChat 4.2.0 build 270348 works only with keys that setup saved on 4.1.15
   before the update.
 - Any other 4.x build runs provisionally while its database layout matches the
-  layout recorded on this Mac. If it does not match, the bridge reports
-  `unsupported_build` and keeps the last archive.
+  layout that an earlier successful run recorded on this Mac. If it does not
+  match, the bridge reports `unsupported_build` and keeps the last archive.
 - A new install on any build other than 270102 or 270135 must stop. It has no
   saved keys, and setup refuses the build. Wait for a project update.
 
@@ -359,10 +359,10 @@ codex mcp add wechat_bridge -- "$HOME/Wechat-MCP/.venv/bin/wechat-bridge" \
   --state-dir "$HOME/Library/Application Support/WechatBridge" serve
 ```
 
-By default, `codex mcp add` registers the server in your global Codex configuration, so
-every Codex session in every folder can read your chats. To limit it to one
-project, put the server in that project's `.codex/config.toml` instead
-(Codex reads it in trusted projects only). [docs/mcp.md](docs/mcp.md#launching)
+By default, `codex mcp add` writes your global Codex configuration, so every
+Codex session in every folder can read your chats. To limit the server to one
+project, put it in that project's `.codex/config.toml` instead. Codex reads
+that file only in a trusted project. [docs/mcp.md](docs/mcp.md#launching)
 shows the entry.
 
 Check it with `codex mcp list`, then start a new Codex session.
@@ -383,11 +383,11 @@ git checkout <tag>
 uv sync --locked
 ```
 
-Then start new agent sessions so they start the new version of the server.
-You do not need to register the server again, because its path stays the
-same, and you do not need to run setup again, because the saved keys stay in
-place. If `uv run wechat-bridge archive-status` then shows a `next_action`
-other than `none`, follow it.
+Then start new agent sessions so they run the new version of the server. The
+server's path stays the same, so the registration still works. The saved keys
+stay in place, so setup does not run again. If
+`uv run wechat-bridge archive-status` then shows a `next_action` other than
+`none`, follow it.
 
 ## Try it
 
@@ -522,9 +522,9 @@ WeChat.
 [docs/troubleshooting.md](docs/troubleshooting.md) covers more codes. To remove the
 bridge, see [docs/uninstall.md](docs/uninstall.md).
 
-The CLI prints errors as `{"error": "<code>", "next_action": "<action>"}`. A `status` value appears in the
-JSON that `setup run` prints. `verify-keys` prints `ready` and exits with `2`
-when it is not `true`.
+The CLI prints errors as `{"error": "<code>", "next_action": "<action>"}`. A
+`status` value appears in the JSON that `setup run` prints. `verify-keys`
+prints `ready` and exits with `2` when it is not `true`.
 
 Run `uv run wechat-bridge archive-status` at any time for a short coverage and
 freshness report. The report contains counts and no message text.
@@ -538,7 +538,7 @@ freshness report. The report contains counts and no message text.
   an original or a thumbnail.
 - Decode WeChat's WXGF images to JPEG when a WXGF decoder is installed
   (see [Optional WXGF decoding](#optional-wxgf-decoding)).
-- Read files of any size up to 200 MiB in parts.
+- Read files up to 200 MiB in parts.
 - List the files and images that never reached this Mac, with the chat,
   sender and time, so you can open each one in WeChat to download it. An
   optional helper, off by default, can open the chat for you.
@@ -550,7 +550,7 @@ Limits to expect:
 - A file or image that never downloaded to this Mac is not available until
   you open it in WeChat.
 - Messages that exist on your phone alone are not available.
-- Each attachment reply holds at most 8 MiB; larger files arrive in parts.
+- Each attachment reply holds at most 8 MiB. A larger file is read in parts.
 - [Which WeChat versions work](#which-wechat-versions-work) lists the
   supported builds and the limits of each.
 - The bridge has not passed its source acceptance check: that check needs a
@@ -618,8 +618,8 @@ Output is JSON. Exit codes: `0` ok, `2` blocked, not ready or any
 
 `status`, `list_conversations`, `list_contacts`, `get_group`,
 `search_messages`, `get_messages`, `get_context`, `list_attachments`,
-`list_missing_attachments`, `get_attachment`. Arguments, limits, paging and error codes are in
-[docs/mcp.md](docs/mcp.md). A generic client definition:
+`list_missing_attachments`, `get_attachment`. Arguments, limits, paging and
+error codes are in [docs/mcp.md](docs/mcp.md). A generic client definition:
 
 ```json
 {
