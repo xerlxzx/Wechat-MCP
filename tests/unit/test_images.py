@@ -75,3 +75,23 @@ def test_decoded_raster_budget_is_enforced_before_loading(mode,size):
     else:
         with pytest.raises(BridgeError,match='decoded_image_too_large'):
             decode_image(io.BytesIO(data.getvalue()),material=None)
+
+
+def test_xor_helper_matches_per_byte_xor_and_caches_tables():
+    from wechat_bridge.attachments import images
+    data = bytes(range(256)) * 3
+    for xor in (0, 1, 99, 255):
+        assert images._xor_bytes(data, xor) == bytes(v ^ xor for v in data)
+        assert images._xor_bytes(data[:0], xor) == b""
+    assert images._xor_bytes(data, 99) == bytes(v ^ 99 for v in data)
+    assert 99 in images._XOR_TABLES
+    with pytest.raises(ValueError):
+        images._xor_bytes(b"a", 256)
+
+
+def test_dat_xor_tail_and_legacy_xor_decode_with_translate_tables():
+    from wechat_bridge.attachments.images import decode_image, ImageKeyMaterial
+    raw = png(); key = b'0123456789abcdef'
+    material = ImageKeyMaterial(((key, 77),))
+    assert decode_image(io.BytesIO(dat(raw, key=key, variant=b'V2')), material=material).data == raw
+    assert decode_image(io.BytesIO(bytes(v ^ 255 for v in raw)), material=None).data == raw

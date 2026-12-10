@@ -54,7 +54,11 @@ def source_offset(text, normalized_offset):
 
 def terms(text):
     """Unigram and bigram index tokens of the normalized text, sorted."""
-    text = normalize(text)
+    return terms_of_normalized(normalize(text))
+
+
+def terms_of_normalized(text):
+    """Same tokens as terms() for text that normalize() already returned (it is idempotent)."""
     singles = {'u' + format(ord(char), 'x') for char in text}
     pairs = {'b' + format(ord(a), 'x') + 'x' + format(ord(b), 'x') for a, b in zip(text, text[1:])}
     return tuple(sorted(singles | pairs))
@@ -66,6 +70,6 @@ def match_expression(query, generation, kind):
     The FTS match only narrows candidates; callers confirm with an exact substring check.
     """
     normalized = normalize(query)
-    tokens = terms(normalized)
+    tokens = terms_of_normalized(normalized)
     wanted = [t for t in tokens if t.startswith('b')] or list(tokens)
     return normalized, ' AND '.join('"' + t + '"' for t in (f'z{generation}', 'k' + kind, *wanted))

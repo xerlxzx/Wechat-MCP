@@ -3,7 +3,7 @@ import json
 
 from ..core.errors import BridgeError
 from ..archive.store import KINDS
-from .tokenize import normalize, terms
+from .tokenize import normalize, terms_of_normalized
 
 INDEXED_KINDS = ('messages', 'contacts', 'conversations')
 
@@ -16,7 +16,7 @@ def index_records(db, generation, kind, records):
         text = (record.get('text') or '' if kind == 'messages' else
                 ' '.join(record.get(field) or '' for field in ('display_name', 'nickname', 'remark')))
         normalized = normalize(text)
-        tokens = ' '.join((f'z{generation}', 'k' + kind, *terms(normalized)))
+        tokens = ' '.join((f'z{generation}', 'k' + kind, *terms_of_normalized(normalized)))
         db.execute('INSERT INTO record_search(kind,generation,record_id,normalized,tokens) VALUES(?,?,?,?,?)',
                    (kind, generation, record[KINDS[kind]], normalized, tokens))
 

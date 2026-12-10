@@ -145,6 +145,17 @@ def _dat_parts(data):
     return size, encrypted, xor_size
 
 
+_XOR_TABLES = {}
+
+
+def _xor_bytes(data, xor):
+    """XOR every byte with one value; equal to bytes(v ^ xor for v in data) but done in C."""
+    table = _XOR_TABLES.get(xor)
+    if table is None:
+        table = _XOR_TABLES[xor] = bytes(v ^ xor for v in range(256))
+    return data.translate(table)
+
+
 def _decrypt_dat(data, key, xor, parts):
     size, encrypted, xor_size = parts
     if encrypted:
@@ -157,7 +168,7 @@ def _decrypt_dat(data, key, xor, parts):
     else:
         head = b""
     tail = data[15 + encrypted:]
-    return head + (tail[:-xor_size] + bytes(v ^ xor for v in tail[-xor_size:]) if xor_size else tail)
+    return head + (tail[:-xor_size] + _xor_bytes(tail[-xor_size:], xor) if xor_size else tail)
 
 
 def decode_image(source, *, material: ImageKeyMaterial | None, max_bytes: int = MAX_IMAGE_BYTES) -> DecodedImage:
@@ -199,6 +210,6 @@ def decode_image(source, *, material: ImageKeyMaterial | None, max_bytes: int = 
     if data:
         for signature in (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"RIFF"):
             xor = data[0] ^ signature[0]
-            if bytes(v ^ xor for v in data[:len(signature)]) == signature:
-                return _validate(bytes(v ^ xor for v in data), max_bytes=max_bytes)
+            if _xor_bytes(data[:len(signature)], xor) == signature:
+                return _validate(_xor_bytes(data, xor), max_bytes=max_bytes)
     raise BridgeError("unsupported_image_format")

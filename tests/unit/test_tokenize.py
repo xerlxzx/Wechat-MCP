@@ -55,3 +55,13 @@ def test_match_expression_cannot_be_injected_through_query_text():
 def test_source_offset_maps_normalized_position_to_source(text, offset, expected):
     from wechat_bridge.search.tokenize import source_offset
     assert source_offset(text, offset) == expected
+
+
+def test_terms_of_normalized_matches_terms_for_all_code_points():
+    from wechat_bridge.search.tokenize import normalize, terms, terms_of_normalized
+    for start in range(0, 0x110000, 0x400):
+        text = ''.join(chr(c) for c in range(start, min(start + 0x400, 0x110000)) if not 0xD800 <= c <= 0xDFFF)
+        assert normalize(normalize(text)) == normalize(text)
+        assert terms_of_normalized(normalize(text)) == terms(text)
+    for text in ("ＡＢＣ  x", "ＣＡＦＥ́", "ẞ ß", "ᄒᆞᆫ 한", "ạ́", "　x y"):
+        assert terms_of_normalized(normalize(text)) == terms(text)
