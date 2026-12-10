@@ -33,6 +33,9 @@ RETRY_CODES = frozenset({'source_busy', 'source_changed'})
 RETRY_BACKOFF = (0.15, 0.6)
 # A retry starts only when at least this many seconds of the call budget remain after its pause.
 RETRY_MIN_REMAINING = 1.5
+# Lookups that miss while shards are skipped: the record may sit in a skipped shard, so they become
+# key_coverage_incomplete rather than a definite *_not_found.
+SKIPPED_SHARD_MISSES = frozenset({'message_not_found', 'attachment_not_found'})
 # The message shards the adapter of the current attempt left out for want of a verified key ([count]).
 _UNREADABLE_SHARDS: ContextVar = ContextVar('wechat_bridge_unreadable_shards', default=None)
 
@@ -125,6 +128,8 @@ class ToolService:
                 try:
                     return callback(), holder[0]
                 except BridgeError as error:
+                    if holder[0] and error.code in SKIPPED_SHARD_MISSES:
+                        raise BridgeError('key_coverage_incomplete') from None
                     if error.code not in RETRY_CODES or attempt == len(RETRY_BACKOFF):
                         raise
                     pause = RETRY_BACKOFF[attempt] * self._jitter()

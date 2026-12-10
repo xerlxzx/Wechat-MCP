@@ -112,10 +112,33 @@ def test_warm_indexes_survive_a_shard_gap_and_its_repair(service):
         try:
             tools.queries.get_context(message_id)
         except BridgeError as error:
-            assert error.code == "message_not_found"
+            assert error.code == "key_coverage_incomplete"  # It may sit in the skipped shard.
         else:
             raise AssertionError("a message of the skipped shard was found")
     write_private_json(path, saved)
     repaired = calls()
     assert all("key_coverage_incomplete" not in result for result in repaired.values())
     assert ids() == every
+
+
+MISSING = {"message": "message_" + "0" * 64, "attachment": "attachment_" + "0" * 64}
+
+
+def test_a_miss_while_a_shard_is_skipped_is_not_a_definite_not_found(service):
+    from wechat_bridge.attachments import cdn
+    cfg, tools = service
+    write_private_json(cfg.state_dir / cdn.STATE_FILE, {"version": 1, "enabled": True})
+    lookups = {"get_context": lambda: tools.queries.get_context(MISSING["message"]),
+               "list_attachments": lambda: tools.queries.list_attachments(MISSING["message"]),
+               "get_attachment": lambda: tools.attachment(MISSING["attachment"]),
+               "download_from_cdn": lambda: tools.cdn_download(MISSING["attachment"])}
+    shard_sql = lambda: tools.queries.sql("SELECT 1 AS one", database="message/message_1.db")
+    assert {name: code(call).code for name, call in lookups.items()} == {
+        "get_context": "message_not_found", "list_attachments": "message_not_found",
+        "get_attachment": "attachment_not_found", "download_from_cdn": "attachment_not_found"}
+    assert shard_sql()["results"]
+    drop_key(cfg, "message/message_1.db")
+    lookups["sql"] = shard_sql
+    assert {name: code(call).code for name, call in lookups.items()} == dict.fromkeys(lookups, "key_coverage_incomplete")
+    # A database that does not exist keeps its own code.
+    assert code(lambda: tools.queries.sql("SELECT 1", database="message/message_9.db")).code == "sql_unknown_database"

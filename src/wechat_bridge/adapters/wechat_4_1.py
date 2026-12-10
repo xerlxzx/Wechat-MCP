@@ -246,7 +246,7 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
     adapter.config, adapter.inventory, adapter.coverage = config, inventory, coverage
     adapter._keys = entries
     adapter._dbs = {d.relative_path: d for d in inventory.databases if d.required and d.relative_path not in skipped}
-    adapter.unreadable_shard_count = len(skipped)
+    adapter.skipped_shards, adapter.unreadable_shard_count = skipped, len(skipped)
     adapter.identities = IdentityLookup(inventory.account_id, load_identity_key(config))
     if not skipped:
         # A partial open is never the baseline for provisional builds.
@@ -356,6 +356,7 @@ class Wechat41Adapter:
     """Maps WeChat 4.1.15 and 4.2.0 tables to archive records. Reads are bounded and read-only; callers use open_adapter."""
     version = ADAPTER_VERSION
     # Message shards without a verified key, left out of every read of this adapter (see _unreadable_shards).
+    skipped_shards = frozenset()
     unreadable_shard_count = 0
 
     def __init__(self, build, schemas):
