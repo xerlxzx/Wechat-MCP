@@ -282,5 +282,6 @@ An unrecovered plan blocks new plans (`setup_recovery_required`). The
    Do not report the connection as working until that call succeeds.
 
 Do not run setup again while `verify-keys` passes. A WeChat update that keeps
-the same build number and schema does not need it. A new build needs
-`unsupported_build` to clear first (see [compatibility.md](compatibility.md)).
+the same schema does not need it, even with a new build number (see
+[Provisional builds](compatibility.md#provisional-builds)). A build that reports
+`unsupported_build` needs a project update first.

@@ -95,7 +95,10 @@ stable ID); `src/wechat_bridge/setup/`; and adding or upgrading a dependency
 
 ## Adding support for a new WeChat build
 
-Production rejects any build not in `SUPPORTED_BUILDS` (fail closed). Support
+A build not in `SUPPORTED_RELEASES` runs only provisionally: it must be a
+4.x.y release whose interpreted schema matches the schema recorded by the last
+successful open, or it is refused (see
+[Provisional builds](../docs/compatibility.md#provisional-builds)). Support
 depends on a build number plus explicit required column mappings and identity
 constraints, in `src/wechat_bridge/adapters/wechat_4_1.py` (`select_adapter`).
 One adapter exists today, for the 4.1.15 and 4.2.0 line. A different major format needs a
@@ -107,7 +110,7 @@ new adapter module, which is a design change to discuss first.
    declared-type and primary-key structure against the tested build. See the
    build 270135 entry in [docs/compatibility.md](../docs/compatibility.md) for the
    level of evidence expected.
-2. **Schema identical:** add the build to `SUPPORTED_BUILDS`, bump
+2. **Schema identical:** add the build and its version to `SUPPORTED_RELEASES`, bump
    `ADAPTER_VERSION`, update the module docstring, and add or extend a test that
    covers selecting the adapter for the new build.
 3. **Schema differs:** add the new required mappings and hand-authored synthetic

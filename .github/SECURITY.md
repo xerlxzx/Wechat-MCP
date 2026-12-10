@@ -73,7 +73,8 @@ Trust boundaries and assumptions:
   matter.
 - **Source data is untrusted input.** Database rows, protobuf and XML fields and
   media files come from other people. Parsers are bounded, pinned to the
-  tested build's schema, and fail closed. The bridge never executes or
+  tested build's schema, and fail closed. An unlisted build runs only when its
+  interpreted schema matches a recorded one. The bridge never executes or
   interprets message text as instructions.
 - **The MCP client is semi-trusted.** The server exposes nine typed read-only
   tools over stdio, with annotated read-only semantics, bounded replies and

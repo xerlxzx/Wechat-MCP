@@ -32,7 +32,7 @@ returns the same fields plus the saved key count.
 | `setup_required` | `keys.json` does not exist. No capture has finished on this Mac. | Run the setup procedure once. If you had keys before, stop: do not recreate the file, and see [setup.md](setup.md#when-to-run-setup). |
 | `key_coverage_incomplete`, or `verify-keys` exits 2 with `"ready": false` | A required database has no verified key. WeChat may have created a new message shard. | Run `verify-keys` again and read `issues`. If a required database still shows `missing_key`, run setup once. Saved keys stay in place. |
 | `invalid_key_manifest` | `keys.json` failed validation. | Do not edit or delete it. Stop and report. Deleting it forces a new capture. |
-| `unsupported_build` | The installed WeChat is not 4.1.15 build 270102 or 270135, or 4.2.0 build 270348. | Wait for a project update. Setup cannot fix this and no downgrade is needed. See [compatibility.md](compatibility.md). |
+| `unsupported_build` | The installed WeChat is not 4.1.15 build 270102 or 270135 or 4.2.0 build 270348, and its schema does not match the recorded schema (or no recorded schema exists). | Wait for a project update. Setup cannot fix this and no downgrade is needed. See [compatibility.md](compatibility.md). |
 | `source_version_unavailable` | The bridge could not read `/Applications/WeChat.app/Contents/Info.plist`. | Check that WeChat is installed in `/Applications`, then run `doctor`. |
 | `unsupported_schema` | The database layout differs from the tested build. | Run `inspect-schema` and report the code. Do not run setup. |
 | `setup_prerequisites_missing` | The Mac is not arm64, or the command runs as root. | Run `setup prepare` as your normal user on an Apple silicon Mac. |
@@ -95,7 +95,7 @@ people ask about most:
 | Search returns no results | Matching is a literal substring, after Unicode normalization and case folding. It is not fuzzy or semantic. The query is at most 256 characters. | Try a shorter word. Check the filters (`conversation_id`, `start`, `end`, `type`). Check `coverage` in `archive-status` for missing message tables. |
 | A message you saw on your phone is absent | Messages that never synced to this Mac do not exist locally. `complete_phone_history` is always `false`. | Nothing to fix. The bridge reports what the Mac holds. |
 | An image arrives as a labeled thumbnail or source bytes | The original is WXGF (unsupported), animated, HEVC, or not downloaded to this Mac. The bridge never swaps a thumbnail in for an original. | Read `availability` and `diagnostic_code` on the attachment. See [compatibility.md](compatibility.md). |
-| WeChat updated and nothing works | The new build may be unsupported. | Run `doctor`. If `wechat_build` is not 270102, 270135 or 270348, wait for a project update. |
+| WeChat updated and nothing works | The new build may have changed its schema. | Run `doctor` and `archive-status`. An unlisted build with an unchanged schema keeps working provisionally. If refresh reports `unsupported_build`, wait for a project update. |
 
 ## What not to do
 

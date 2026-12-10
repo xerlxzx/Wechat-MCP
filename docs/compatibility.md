@@ -1,9 +1,11 @@
 # Compatibility and observed coverage
 
 The adapter supports one tested environment and an explicit list of builds.
-Production rejects any other installed build with `unsupported_build`. A new
-build needs new evidence, plus fixtures and an adapter change when its schema
-differs.
+An installed build that is not on the list is accepted provisionally only when
+its schema matches the schema recorded by the last successful open (see
+[Provisional builds](#provisional-builds)); otherwise it is refused with
+`unsupported_build`. A build whose schema differs needs new evidence, fixtures
+and an adapter change.
 
 ## Tested environment
 
@@ -20,11 +22,11 @@ differs.
 `select_adapter` (`src/wechat_bridge/adapters/wechat_4_1.py`) gates support in
 three steps:
 
-1. The installed app's `CFBundleVersion` must be in `SUPPORTED_RELEASES`, and
-   its `CFBundleShortVersionString` must equal the version bound to that build:
+1. If the installed app's `CFBundleVersion` is in `SUPPORTED_RELEASES`, its
+   `CFBundleShortVersionString` must equal the version bound to that build:
    `270102` and `270135` with `4.1.15`, `270348` with `4.2.0`. A mixed pair
-   (for example `4.2.0` with `270135`) is refused. Otherwise the adapter raises
-   `unsupported_build`.
+   (for example `4.2.0` with `270135`) is refused with `unsupported_build`. A
+   build that is not on the list follows the provisional rule below.
 2. The required tables and columns must match the explicit mappings, and the
    rowid and primary-key identity constraints must hold. Otherwise the adapter
    raises `unsupported_schema`.
@@ -33,6 +35,37 @@ three steps:
 
 The gate stops short of a literal account-wide schema fingerprint, because
 dynamic conversation tables make one non-portable.
+
+### Provisional builds
+
+When WeChat updates itself to a build that is not in `SUPPORTED_RELEASES`,
+`open_adapter` tries it provisionally instead of stopping. It accepts the build
+only if all of these hold, and it checks them again on every open; nothing
+records a build as accepted:
+
+- The version is `4.x.y` and the build number is digits only.
+- `adapter-schemas.json` in the private state folder holds the schemas from
+  the last successful open. A fresh install on an unlisted build has none and
+  is refused.
+- The saved keys verify, and the required-mapping and rowid checks in
+  `select_adapter` pass with `parse_status` `ok`. Any column the adapter does
+  not know refuses the build.
+- Every interpreted table (contacts, chat rooms and members, sessions, message
+  resources, hard links, and each shard's `Name2Id` and message tables) has a
+  shape (columns, declared types, primary key, rowid alias) that already
+  appears in the recorded schemas. New message shards with known shapes pass.
+
+Any failure on this path, including missing keys, is `unsupported_build`, so
+an unlisted build never leads to setup. An accepted build reports its real
+version and build, and its adapter version ends with `+provisional`, for
+example in `inspect-schema` output and proof reports.
+
+Residual risk: an identical schema does not prove identical content. A build
+can change text encoding, `packed_info`, message types or media formats without
+a schema change. Records the adapter cannot parse stay explicit unsupported
+records, but a silent change in meaning is possible. To move a provisional
+build onto the list, gather the evidence described in
+[CONTRIBUTING.md](../.github/CONTRIBUTING.md#adding-support-for-a-new-wechat-build).
 
 ### Build 270135 (14 October 2026)
 

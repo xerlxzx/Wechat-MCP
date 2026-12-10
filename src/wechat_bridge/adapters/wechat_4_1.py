@@ -7,10 +7,12 @@ from pathlib import Path
 import plistlib
 import hashlib
 import heapq
+import json
+import re
 from dataclasses import replace
 
 from ..core.clock import now_utc
-from ..core.config import Config, write_private_json
+from ..core.config import Config, read_private_json, write_private_json
 from ..core.errors import BridgeError
 from ..core.validate import require_int_range
 from ..source.discovery import discover, MESSAGE_SHARD
@@ -29,6 +31,19 @@ ADAPTER_VERSION = "wechat-4.1.15-4.2.0-270102-270135-270348-v3"
 # string, and a mixed pair is rejected.
 SUPPORTED_RELEASES = {"270102": "4.1.15", "270135": "4.1.15", "270348": "4.2.0"}
 SUPPORTED_BUILDS = frozenset(SUPPORTED_RELEASES)
+# A build missing from SUPPORTED_RELEASES is accepted provisionally only when its
+# version is 4.x.y, the strict checks in select_adapter pass with parse_status
+# ok, and every interpreted table shape already appears in the schemas recorded
+# by the last successful open. The check runs on every open; nothing records a
+# build as accepted. Any failure on that path is unsupported_build.
+PROVISIONAL_VERSION = re.compile(r"4\.[0-9]{1,4}\.[0-9]{1,4}")
+PROVISIONAL_BUILD = re.compile(r"[0-9]{1,12}")
+PROVISIONAL_SUFFIX = "+provisional"
+INTERPRETED_TABLES = {"contact/contact.db": frozenset(("contact", "chat_room", "chatroom_member")),
+                      "session/session.db": frozenset(("SessionTable",)),
+                      "message/message_resource.db": frozenset(("ChatName2Id", "MessageResourceInfo", "MessageResourceDetail")),
+                      "hardlink/hardlink.db": frozenset(("dir2id", "file_hardlink_info_v4", "image_hardlink_info_v4")),
+                      "message/message_<n>.db": frozenset(("Name2Id", "Msg_<hash>"))}
 INFO_PLIST = Path("/Applications/WeChat.app/Contents/Info.plist")
 CONTACT = {"id": "INTEGER", "username": "TEXT", "nick_name": "TEXT", "remark": "TEXT"}
 ROOM = {"id": "INTEGER", "username": "TEXT", "owner": "TEXT", "ext_buffer": "BLOB"}
@@ -51,13 +66,15 @@ TIME_VALID = f"(typeof(create_time)='integer' AND create_time BETWEEN {MIN_TIME}
 TIME_SORT = f"(CASE WHEN {TIME_VALID} THEN create_time ELSE 0 END)"
 
 
-def select_adapter(build: str, schemas: tuple[SchemaDescriptor, ...]):
+def select_adapter(build: str, schemas: tuple[SchemaDescriptor, ...], *, provisional_version: str | None = None):
     """Bind an adapter to a supported build after checking every required table, column and rowid alias.
 
     Unknown extra columns set parse_status to partial and are never dropped silently.
+    With provisional_version, an unlisted build is bound only if parse_status stays ok.
     Raises unsupported_build or unsupported_schema.
     """
-    if build not in SUPPORTED_BUILDS:
+    provisional = build not in SUPPORTED_BUILDS
+    if provisional and provisional_version is None:
         raise BridgeError("unsupported_build")
     by_path = {s.relative_path: s for s in schemas}
     expected = {"contact/contact.db": {"contact": CONTACT, "chat_room": ROOM},
@@ -82,7 +99,9 @@ def select_adapter(build: str, schemas: tuple[SchemaDescriptor, ...]):
         if any(t.name.startswith("Msg_") and not MSG_TABLE.fullmatch(t.name) for t in schema.tables):
             raise BridgeError("unsupported_schema")
     adapter = Wechat41Adapter(build, schemas)
-    adapter.wechat_version = SUPPORTED_RELEASES[build]
+    adapter.wechat_version = provisional_version if provisional else SUPPORTED_RELEASES[build]
+    if provisional:
+        adapter.version = ADAPTER_VERSION + PROVISIONAL_SUFFIX
     contact = by_path["contact/contact.db"]
     if (not contact.table("chatroom_member") or not contact.table("chatroom_member").has(MEMBER)
             or any(n not in KNOWN_CONTACT_COLUMNS for n, _ in contact.table("contact").columns)):
@@ -100,23 +119,72 @@ def select_adapter(build: str, schemas: tuple[SchemaDescriptor, ...]):
                 adapter.parse_status = "partial"
             if MSG_TABLE.fullmatch(table.name) and "packed_info_data" in dict(table.columns) and dict(table.columns)["packed_info_data"] != "BLOB":
                 adapter.parse_status = "partial"
+    if provisional and adapter.parse_status != "ok":
+        raise BridgeError("unsupported_build")
     return adapter
+
+
+def _interpreted_shapes(schemas) -> set:
+    """Shapes of the interpreted tables in private schema dicts, with shard paths and message tables normalized."""
+    shapes = set()
+    for schema in schemas:
+        path = "message/message_<n>.db" if MESSAGE_SHARD.fullmatch(schema["relative_path"]) else schema["relative_path"]
+        for table in schema["tables"]:
+            name = "Msg_<hash>" if MSG_TABLE.fullmatch(table["name"]) else table["name"]
+            if name in INTERPRETED_TABLES.get(path, ()):
+                shapes.add(json.dumps([path, name, [list(c) for c in table["columns"]], list(table["primary_key"]),
+                                       table["rowid_alias"], table["has_rowid"]]))
+    return shapes
+
+
+def _recorded_shapes(config: Config) -> set:
+    """Interpreted table shapes from the last successful open; raises unsupported_build if absent or malformed."""
+    try:
+        recorded = read_private_json(config.state_dir / "adapter-schemas.json")
+        if recorded.get("version") != 1 or not isinstance(recorded.get("schemas"), list):
+            raise BridgeError("unsupported_build")
+        shapes = _interpreted_shapes(recorded["schemas"])
+    except BridgeError:
+        raise BridgeError("unsupported_build") from None
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise BridgeError("unsupported_build") from None
+    if not shapes:
+        raise BridgeError("unsupported_build")
+    return shapes
 
 
 def open_adapter(config: Config, *, build: str | None = None):
     """Discover, verify the saved keys and return a bound adapter; never runs setup or touches WeChat.
 
+    An installed build missing from SUPPORTED_RELEASES is tried provisionally (see
+    PROVISIONAL_VERSION); every failure on that path raises unsupported_build, so an
+    unlisted build never leads to setup. An explicit build argument is allowlist-only.
     Raises setup_required, key_coverage_incomplete, unsupported_build or source_version_unavailable.
     """
-    if build is None:
-        try:
-            with INFO_PLIST.open("rb") as stream:
-                info = plistlib.load(stream)
-            build = info.get("CFBundleVersion")
-            if not isinstance(build, str) or SUPPORTED_RELEASES.get(build) != info.get("CFBundleShortVersionString"):
-                raise BridgeError("unsupported_build")
-        except (OSError, plistlib.InvalidFileException):
-            raise BridgeError("source_version_unavailable") from None
+    if build is not None:
+        return _open_adapter(config, build)
+    try:
+        with INFO_PLIST.open("rb") as stream:
+            info = plistlib.load(stream)
+    except (OSError, plistlib.InvalidFileException):
+        raise BridgeError("source_version_unavailable") from None
+    build, version = info.get("CFBundleVersion"), info.get("CFBundleShortVersionString")
+    if not isinstance(build, str) or not isinstance(version, str):
+        raise BridgeError("unsupported_build")
+    if build in SUPPORTED_RELEASES:
+        if SUPPORTED_RELEASES[build] != version:
+            raise BridgeError("unsupported_build")
+        return _open_adapter(config, build)
+    if not PROVISIONAL_VERSION.fullmatch(version) or not PROVISIONAL_BUILD.fullmatch(build):
+        raise BridgeError("unsupported_build")
+    recorded = _recorded_shapes(config)
+    try:
+        return _open_adapter(config, build, provisional_version=version, recorded=recorded)
+    except BridgeError:
+        raise BridgeError("unsupported_build") from None
+
+
+def _open_adapter(config: Config, build: str, *, provisional_version: str | None = None, recorded: set | None = None):
     inventory = discover(config)
     path = config.state_dir / "keys.json"
     if not path.exists():
@@ -132,12 +200,14 @@ def open_adapter(config: Config, *, build: str | None = None):
             key = entries[db.database_id]
             with open_source(db, key.raw_key, config=config, profile=key.profile) as reader:
                 schemas.append(inspect_schema(reader))
-    adapter = select_adapter(build, tuple(schemas))
+    adapter = select_adapter(build, tuple(schemas), provisional_version=provisional_version)
+    if provisional_version is not None and not _interpreted_shapes([s.private_dict() for s in schemas]) <= recorded:
+        raise BridgeError("unsupported_build")
     adapter.config, adapter.inventory, adapter.coverage = config, inventory, coverage
     adapter._keys = entries
     adapter._dbs = {d.relative_path: d for d in inventory.databases if d.required}
     adapter.identities = IdentityLookup(inventory.account_id, load_identity_key(config))
-    write_private_json(config.state_dir / "adapter-schemas.json", {"version": 1, "adapter_version": ADAPTER_VERSION,
+    write_private_json(config.state_dir / "adapter-schemas.json", {"version": 1, "adapter_version": adapter.version,
                        "schemas": [s.private_dict() for s in schemas]})
     return adapter
 
