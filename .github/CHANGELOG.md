@@ -19,8 +19,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   last successful open, so an auto-update with an unchanged schema no longer
   stops refreshes. Any other unlisted build is refused with
   `unsupported_build`, and so are missing keys and schema mismatches on that
-  path; transient failures keep their own code. A provisional adapter version
+  path; transient failures keep their own code. A table name that the recorded
+  schemas do not have also refuses the build. A provisional adapter version
   ends with `+provisional`.
+- A provisional `unsupported_build` refusal carries a redacted `reason` (one
+  fixed word, such as `no_baseline`, `schema_changed` or `new_table`) in error
+  output, in the failed `archive-refresh` result and as `last_refresh_reason`
+  in `archive-status` and the `status` tool.
+- `archive-status` and the `status` tool show the `adapter_version` that built
+  the active generation. Older generations show `null`.
 
 ### Changed
 

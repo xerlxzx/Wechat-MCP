@@ -1,12 +1,24 @@
 """Public errors contain codes, never source material."""
 
+# Redacted reasons for an unsupported_build refusal of an unlisted build. Each
+# is a fixed word; none carries a path, name or count.
+REFUSAL_REASONS = frozenset({"invalid_version", "no_baseline", "invalid_baseline", "state_permissions",
+                             "missing_key", "key_coverage_incomplete", "schema_changed", "new_table"})
+
+
 class BridgeError(Exception):
-    """Snake_case error code; native_code carries the SQLite result code when one applies."""
-    def __init__(self, code: str, *, native_code: int | None = None):
+    """Snake_case error code; native_code carries the SQLite result code when one applies.
+
+    reason, when given, must be one of REFUSAL_REASONS.
+    """
+    def __init__(self, code: str, *, native_code: int | None = None, reason: str | None = None):
+        if reason is not None and reason not in REFUSAL_REASONS:
+            raise ValueError("unknown refusal reason")
         self.code = code
         self.native_code = native_code
+        self.reason = reason
         super().__init__(code)
 
     def public_dict(self) -> dict:
-        """Wire shape for callers: the code only."""
-        return {"error": self.code}
+        """Wire shape for callers: the code, plus the redacted reason when one applies."""
+        return {"error": self.code} | ({"reason": self.reason} if self.reason else {})

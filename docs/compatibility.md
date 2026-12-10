@@ -50,10 +50,24 @@ records a build as accepted:
 - The saved keys verify, and the required-mapping and rowid checks in
   `select_adapter` pass with `parse_status` `ok`. Any column the adapter does
   not know refuses the build.
+- Every table name in the required databases already appears in the recorded
+  schemas, so a build that adds a table (for example, to move messages) is
+  refused instead of reporting a stale archive as `ok`. Message tables match
+  by pattern, so a new chat adds nothing.
 - Every interpreted table (contacts, chat rooms and members, sessions, message
   resources, hard links, and each shard's `Name2Id` and message tables) has a
   shape (columns, declared types, primary key, rowid alias) that already
-  appears in the recorded schemas. New message shards with known shapes pass.
+  appears in the recorded schemas.
+
+A new message shard has no saved key, because keys bind to the account, the
+path and the database salt. On an unlisted build it is refused with
+`unsupported_build`. The bridge keeps serving the last complete archive. The
+only way to add the key is setup, which is not validated on an unlisted build,
+so wait for a project update that lists the build and checks setup on it.
+
+The gate does not see a new database outside the required set (the four fixed
+databases and the message shards). If a build moved messages into such a
+database, the archive would stop growing without an error.
 
 On this path, missing keys, incomplete key coverage and any schema mismatch
 are reported as `unsupported_build`, so an unlisted build never leads to setup.
@@ -61,6 +75,27 @@ Transient failures such as `source_changed` keep their own code and retry as
 usual. An accepted build reports its real version and build, and its adapter
 version ends with `+provisional`, for example in `inspect-schema` output and
 proof reports.
+
+A provisional refusal keeps the code `unsupported_build` and adds a redacted
+`reason`. The reason appears in the error output of `inspect-schema` and
+`archive-refresh`, and as `last_refresh_reason` in `archive-status` and the
+`status` tool. It is one fixed word and never holds a path, name or count:
+
+| `reason` | What it means | What to do |
+| --- | --- | --- |
+| `invalid_version` | The version is not `4.x.y`, or the build number is not plain digits. | Wait for a project update. A new major version needs a new adapter. |
+| `no_baseline` | No schema was recorded by an earlier successful open, for example on a fresh install. | Wait for a project update that lists the build. |
+| `invalid_baseline` | `adapter-schemas.json` is unreadable, malformed or too large. | Stop and report. Do not edit the file. |
+| `state_permissions` | `adapter-schemas.json` is a link, or other users can read it. | Restore owner-only access (`chmod 600`), then run `archive-refresh`. |
+| `missing_key` | `keys.json` does not exist. | Do not run setup on an unlisted build. Wait for a project update. |
+| `key_coverage_incomplete` | A required database, usually a new message shard, has no saved key. | Do not run setup on an unlisted build. The last archive stays in use. Wait for a project update. |
+| `schema_changed` | A column, type, primary key or rowid alias differs from the recorded schema, or the adapter does not know a column. | Wait for a project update. The last archive stays in use. |
+| `new_table` | A required database has a table that the recorded schema does not have. | Wait for a project update. The last archive stays in use. |
+
+Each complete refresh also records its `adapter_version` in the generation
+metadata, and `archive-status` and the `status` tool show it, so a generation
+built by a provisional adapter carries `+provisional`. Generations published
+before this change show `null`.
 
 Residual risk: an identical schema does not prove identical content. A build
 can change text encoding, `packed_info`, message types or media formats without

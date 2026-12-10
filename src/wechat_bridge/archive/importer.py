@@ -111,6 +111,7 @@ def refresh_archive(config, *, adapter_factory=open_adapter, cancel_event=None):
                 raise BridgeError('source_changed')
             _checkpoint(cancel_event)
             metadata = {'source_fingerprint': after, 'adapter_status': adapter.parse_status,
+                        'adapter_version': adapter.version,
                         'source_observations': dict(adapter.observations),
                         'coverage': {'missing_message_tables': len(missing), 'missing_conversation_ids': missing,
                                      'mapped_message_tables': len(covered_tables),
@@ -123,8 +124,9 @@ def refresh_archive(config, *, adapter_factory=open_adapter, cancel_event=None):
             raise
         except Exception as error:
             code = error.code if isinstance(error, BridgeError) else 'archive_refresh_failed'
-            archive.fail(generation, code)
-            return _public_status(archive.status()) | {'status': 'failed', 'error': code}
+            reason = error.reason if isinstance(error, BridgeError) else None
+            archive.fail(generation, code, reason=reason)
+            return _public_status(archive.status()) | {'status': 'failed', 'error': code} | ({'reason': reason} if reason else {})
         return _public_status(archive.status()) | {'status': 'complete'}
 
 
