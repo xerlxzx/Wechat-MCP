@@ -138,7 +138,7 @@ def test_every_cli_subcommand_has_a_help_line():
 def _stub_verify(monkeypatch, ready):
     from types import SimpleNamespace
     from wechat_bridge.source import keys
-    coverage = SimpleNamespace(ready=ready, public_dict=lambda: {"ready": ready, "issues": []})
+    coverage = SimpleNamespace(ready=ready, public_dict=lambda: {"ready": ready, "issues": []}, statuses=lambda: ())
     monkeypatch.setattr(keys, "load_manifest", lambda path: object())
     monkeypatch.setattr(keys, "verify_keys", lambda *a, **k: coverage)
     monkeypatch.setattr(keys, "publish_verified_manifest", lambda *a, **k: None)

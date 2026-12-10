@@ -56,7 +56,7 @@ limitation meanwhile.
 | P-3 | Low | Leakage | Aggregates and per-database byte sizes from the maintainer's real archive in a research manifest | Resolved |
 | H-1 | Medium | Data handling | Plaintext keys, archive and media at rest; extra key copies never removed; backup exposure | Known limitation, tracked |
 | H-2 | Low | Data handling | Decoded-image cache is write-only, unbounded and plaintext | Resolved: the cache write was removed |
-| H-3 | Low | Secret handling | Setup helper inherits the full environment and exposes the account path in argv | Known limitation, tracked |
+| H-3 | Low | Secret handling | Setup helper inherits the full environment and exposes the account path in argv | Resolved: minimal environment; the account path goes on stdin |
 | H-4 | Low | Supply chain | Native library path is trusted without pinning; dependency CVE status unverified | Known limitation, tracked |
 | H-5 | Low | Injection | Retrieved text carries no per-item trust marker (indirect prompt injection) | Known limitation, tracked |
 | H-6 | Low | Data exposure | CLI prints raw tracebacks for non-`BridgeError` failures | Resolved: the CLI prints `internal_error` for unexpected exceptions |
@@ -179,19 +179,22 @@ or backup access; file modes (0600/0700, symlink and owner checks in
 **Impact:** Full disclosure of message history and the ability to decrypt the
 source databases offline.
 
-**Status:** Partially resolved. `setup run` and `setup recover` now delete
-`captured.json` and `candidates.json` once keys are verified and recovery
-completes, and report `key_copies_removed`. The `WeChat.disabled` app copy
-remains as a recovery artifact, and older setups may still hold the key copies.
+**Status:** Partially resolved. Each recovery result of `setup run` and
+`setup recover` now deletes `captured.json`, `captured.new` and
+`candidates.json`, whatever the capture status, and reports
+`key_copies_removed`. The `WeChat.disabled` app copy remains as a recovery
+artifact. Older setups may still hold the key copies until `setup recover`
+runs for the plan. `master_secrets.json` is a new asset
+of the same kind: it opens future databases too.
 `README.md` and `SECURITY.md` document the backup exposure and tell users to
 exclude the state directory from backups. Tracked in
 [issue #1](https://github.com/xerlxzx/Wechat-MCP/issues/1).
 
-**Affected surfaces:** `keys.json`, `identity.json`, `archive.sqlite3` (+WAL),
+**Affected surfaces:** `keys.json`, `master_secrets.json`, `identity.json`, `archive.sqlite3` (+WAL),
 `proofs/*.json`, `setup/<plan>/{captured,candidates}.json`, `decoded/`.
 
-**Mitigation:** (a) delete `captured.json` and `candidates.json` once the plan is
-verified and recovered, keeping only `keys.json` (done; the disabled app copy
+**Mitigation:** (a) delete the key copies on every recovery result, keeping
+only `keys.json` and `master_secrets.json` (done; the disabled app copy
 remains); (b) set the
 backup-exclusion attribute on the state directory when it is created (`NSURL`
 `isExcludedFromBackup`, equivalent `xattr com.apple.metadata:com_apple_backup_excludeItem`);
@@ -243,7 +246,8 @@ documents `decoded/` and must change with it.
 
 **Title:** The LLDB helper runs with the caller's full environment and the account path in argv.
 
-**Status:** Known limitation, tracked in [issue #4](https://github.com/xerlxzx/Wechat-MCP/issues/4).
+**Status:** Resolved ([issue #4](https://github.com/xerlxzx/Wechat-MCP/issues/4)). The helper and the `import lldb`
+preflight get a minimal environment, and the account path reaches the helper on stdin.
 
 **Severity:** Low
 

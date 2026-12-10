@@ -98,10 +98,13 @@ use the matching commands below. Tell me the result of each step in one line.
    `ask_user_consent_for_setup`, go to step 5.
 5. STOP and ask me for explicit confirmation before you do anything else
    here. Tell me this: "Key capture makes a copy of WeChat.app, signs the
-   copy with a local signature, runs that copy under Apple's debugger for up
-   to 150 seconds to read the database keys, then closes the copy and reopens
-   WeChat. WeChat must be quit first, and WeChat may ask me to confirm sign-in
-   on my phone. The installed WeChat is not modified." Wait for my yes. After
+   copy with a local signature, runs that copy under Apple's debugger to read
+   the database keys, then closes the copy and reopens WeChat. It takes up to
+   240 seconds. WeChat must be quit first, and WeChat may ask me to confirm
+   sign-in on my phone. The installed WeChat is not modified. Setup also saves
+   a master secret in master_secrets.json (mode 0600) that opens databases
+   WeChat creates later; deleting that file stops this, and keys.json keeps
+   working." Wait for my yes. After
    my yes: run `uv run wechat-bridge setup prepare`, ask me to quit WeChat
    myself, then run `uv run wechat-bridge setup run --plan-id <plan_id>` and
    `uv run wechat-bridge verify-keys`. Success: `setup run` prints
@@ -276,7 +279,7 @@ then:
    ```
 
 3. A second WeChat window opens within a few seconds. Sign in or confirm on
-   your phone if it asks. Setup finishes within about 150 seconds, closes that
+   your phone if it asks. Setup finishes within about 240 seconds, closes that
    window, and reopens your normal WeChat if it was open earlier.
 
 You should see `{"status": "verified", "recovery_status": "recovered"}`.
@@ -446,18 +449,24 @@ from backups as well.
 
 Setup writes extra copies of the raw database keys to
 `setup/<plan>/captured.json` and `setup/<plan>/candidates.json` in the private
-folder. Once setup has verified the keys and recovery has restored WeChat,
-setup removes both files and reports `"key_copies_removed": true`. If
-coverage is partial or recovery is incomplete, the files stay until
-`setup recover` finishes for a verified plan. If removal fails, setup still
-succeeds and reports `false`. Setups run by older versions may still have these
-files. Delete them by hand after the plan reports `verified` and `recovered`.
+folder. Recovery deletes them each time it runs, whatever the capture status,
+and reports `"key_copies_removed": true`. If removal fails, setup still
+reports its status and `key_copies_removed` is `false`. Setups run by older
+versions may still have these files. Run `setup recover` for that plan, or
+delete them by hand.
 
 Setup deletes its copy of the WeChat app when recovery finishes. Versions
 before 0.3.0 left a disabled copy (`WeChat.disabled`) in that folder. Run
 `setup recover --plan-id PLAN_ID` for that plan to delete it. Ordinary reads use the `keys.json` file
 in the folder root. Leave the rest of `setup/` in place until `setup recover`
 has finished for that plan.
+
+Setup also saves the master secret in `master_secrets.json` in the folder
+root, when capture finds one. It is a passphrase that opens at least two of
+WeChat's databases, so it also opens databases that WeChat rebuilds or creates
+later with the same passphrase. Protect it like `keys.json`.
+Delete the file to stop `verify-keys` from deriving new keys. `keys.json`
+stays valid.
 
 A backup tool such as Time Machine copies the private folder with the archive
 and the keys. Exclude the whole `~/Library/Application Support/WechatBridge`
@@ -611,7 +620,7 @@ The state directory defaults to `~/Library/Application Support/WechatBridge`
 | `discover` | Select the local account and inventory database headers; reads no messages |
 | `inspect-schema` | Validate the tested build's required column mappings |
 | `setup prepare` / `setup run --plan-id ID` / `setup recover --plan-id ID` | One-time key capture and its recovery |
-| `verify-keys [--manifest PATH]` | Re-authenticate saved keys against each database |
+| `verify-keys [--manifest PATH]` | Re-authenticate saved keys against each database; derive keys for new or rebuilt databases from the saved master secret |
 | `archive-refresh` | Full reconciliation into a new archive generation |
 | `archive-status` | Coverage and freshness |
 | `archive-watch [--debounce-seconds N] [--reconcile-seconds N]` | Watch DB/WAL changes and reconcile on a timer |

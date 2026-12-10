@@ -73,7 +73,9 @@ Steps 6 and 7 run at query time and never touch the source databases.
   required coverage returns `key_coverage_incomplete`. Neither starts a
   debugger.
 - **Where keys come from:** one-time `setup/` capture, never at query or
-  import time.
+  import time. When a database has no working key, `verify-keys` derives one
+  from the master secret in `master_secrets.json`, if setup saved one, and
+  keeps it only if it opens the database. `serve` never derives keys.
 
 ### 3. Read
 

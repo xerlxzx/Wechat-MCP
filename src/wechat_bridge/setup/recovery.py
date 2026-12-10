@@ -1,8 +1,11 @@
-"""Idempotent recovery limited to this setup's owned resources."""
-from dataclasses import dataclass
+"""Idempotent recovery limited to this setup's owned resources.
+
+The master-secret scrub: Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
+"""
+from dataclasses import dataclass, replace
 import os
 import stat
-from ..core.config import read_private_json, reject_symlinks
+from ..core.config import read_private_json, reject_symlinks, write_private_json
 from ..core.errors import BridgeError
 from .prepare import SetupPlan, update_journal
 from .lock import setup_lock, check_active_plan, clear_active_plan
@@ -13,27 +16,51 @@ class RecoveryResult:
     status: str
     key_copies_removed: bool = False
 
-KEY_COPIES = ("captured.json", "candidates.json")
+# captured.new is the helper's temp file; a killed helper can leave it behind.
+KEY_COPIES = ("captured.json", "captured.new", "candidates.json")
+
+
+def scrub_master_secrets(plan: SetupPlan) -> list:
+    """Remove master_secrets from captured.json and delete captured.new; return the removed rows.
+
+    The rows are not validated. If the rewrite fails, captured.json is deleted, because
+    it is only a candidate copy. Never raises: recovery calls this first on every path.
+    """
+    try:
+        reject_symlinks(plan.directory, "unsafe_state_path")
+        new = plan.directory / "captured.new"
+        if new.is_file() and not new.is_symlink():
+            new.unlink()
+    except (BridgeError, OSError):
+        pass
+    path = plan.directory / "captured.json"
+    try:
+        raw = read_private_json(path)
+    except (BridgeError, OSError):
+        return []
+    if "master_secrets" not in raw:
+        return []
+    rows = raw["master_secrets"]
+    try:
+        write_private_json(path, {k: v for k, v in raw.items() if k != "master_secrets"})
+    except (BridgeError, OSError):
+        try:
+            path.unlink()
+        except OSError:
+            pass
+    return rows if isinstance(rows, list) else [None]
 
 
 def _remove_key_copies(plan: SetupPlan) -> bool:
-    """Delete the raw-key copies of a verified, recovered plan; True only if both are gone.
+    """Delete the raw-key copies of this plan; True only if all of them are gone.
 
-    Failure is reported as False, never raised: setup has already succeeded and
-    keys.json holds the verified keys.
+    Runs on every recovery result, whatever the capture status and whether or not the
+    plan reached recovered: keys.json holds every verified key, and an unverified
+    candidate opens nothing. A symlink, a non-regular file or a file another user owns
+    stays in place. Failure is reported as False, never raised.
     """
     directory_fd = None
     try:
-        journal = read_private_json(plan.directory / "journal.json")
-        coverage = journal.get("coverage")
-        if (journal.get("capture_status") != "verified" or journal.get("recovered") is not True
-                or not isinstance(coverage, dict) or coverage.get("ready") is not True):
-            return False
-        # Never delete the only copy: keys.json must already hold the verified keys.
-        entries = read_private_json(plan.config.state_dir / "keys.json").get("entries")
-        verified = coverage.get("verified_count")
-        if not isinstance(entries, list) or not isinstance(verified, int) or not entries or len(entries) < verified:
-            return False
         # Unlink by name relative to a pinned directory fd so a swapped path cannot redirect the delete.
         reject_symlinks(plan.directory, "unsafe_state_path")
         directory_fd = os.open(plan.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -72,6 +99,18 @@ def recover_setup(plan: SetupPlan, *, backend=None) -> RecoveryResult:
 
 
 def _recover_setup(plan: SetupPlan, *, backend=None) -> RecoveryResult:
+    # First, before anything that can raise: a killed setup run can leave a secret behind.
+    scrub_master_secrets(plan)
+    try:
+        result = _recovery_steps(plan, backend=backend)
+    except BaseException:
+        _remove_key_copies(plan)
+        raise
+    # Every result deletes the key copies, also one that leaves the plan unrecovered.
+    return replace(result, key_copies_removed=_remove_key_copies(plan))
+
+
+def _recovery_steps(plan: SetupPlan, *, backend=None) -> RecoveryResult:
     from .system import SystemBackend
     backend = backend or SystemBackend()
     journal = read_private_json(plan.directory / "journal.json")

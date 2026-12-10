@@ -55,6 +55,12 @@ its ID and awaits key reverification. See
 **Key manifest.** `keys.json`, the verified per-database keys. See
 [setup.md](setup.md).
 
+**Master secret.** A passphrase from which SQLCipher derives a database key
+with that database's salt, when WeChat uses one passphrase for several
+databases. Setup saves it in `master_secrets.json`, and
+`verify-keys` uses it to derive keys for new or rebuilt databases. See
+[setup.md](setup.md#master-secret).
+
 **LLDB capture.** The one-time step that runs a signed copy of WeChat under
 Apple's debugger to obtain database keys. See [setup.md](setup.md).
 

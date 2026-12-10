@@ -49,6 +49,7 @@ rm -r "<state-dir>"
 | Path | Contents |
 | --- | --- |
 | `keys.json` | Verified database keys |
+| `master_secrets.json` | Master secret that derives database keys, if a capture saved one |
 | `identity.json` | Identity secret |
 | `archive.sqlite3` (and `-wal`, `-shm`) | Archive and search index |
 | `config.json`, `inventory.json`, `adapter-schemas.json` | Account selection and database inventory |
@@ -70,9 +71,10 @@ the directory and clean it up by hand.
   takes real disk space. Current versions delete it during recovery. Run
   `setup recover --plan-id <plan-id>` to delete an old one, or delete it by
   hand after that plan reports `recovered`.
-- **`setup/<plan-id>/captured.json` and `candidates.json`.** Raw key copies
-  from setups that older versions ran. Current versions delete both once the
-  keys verify and recovery completes. Delete them by hand if they remain.
+- **`setup/<plan-id>/captured.json`, `captured.new` and `candidates.json`.**
+  Raw key copies. Current versions delete them each time recovery runs. Older
+  versions may have left them. Run `setup recover` for that plan, or delete
+  them by hand.
 - **`decoded/`.** A decoded-image cache that earlier versions wrote. Version
   0.1.1 removed the cache, so the folder is safe to delete.
 
