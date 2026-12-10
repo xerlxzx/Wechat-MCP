@@ -1,4 +1,7 @@
-"""Small explicit local commands; diagnostics are redacted JSON."""
+"""Small explicit local commands; diagnostics are redacted JSON.
+
+Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
+"""
 import argparse
 import json
 import os

@@ -1,6 +1,6 @@
 """macOS subprocess boundary. No UI automation, original re-signing or sudo.
 
-The entitlement-preserving re-sign in sign_copy: Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
+Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
 """
 import hashlib
 import os
