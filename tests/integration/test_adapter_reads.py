@@ -214,8 +214,10 @@ def test_memberships_of_several_groups_are_independent_and_read_contacts_once(tm
     assert [m.group_nickname for m in second] == [None, "BobCard", None]
     assert second[2].diagnostic_codes == ("member_contact_missing",)
     assert [(m.contact_id, m.group_nickname, m.diagnostic_codes) for m in again] == [(m.contact_id, m.group_nickname, m.diagnostic_codes) for m in first]
-    # SessionTable: once for the direct conversations() call, once for the conversation() cache.
-    assert reads == {"contact": 1, "chat_room": 1, "chatroom_member": 1, "SessionTable": 2}
+    # SessionTable: once in contacts() for the conversation usernames, once for the direct
+    # conversations() call and once for the conversation() cache. Member contacts and the
+    # room row are read by rowid, not by scans.
+    assert reads == {"contact": 1, "chat_room": 1, "chatroom_member": 1, "SessionTable": 3}
 
 
 def test_duplicate_chat_room_username_stays_conflicting(tmp_path):
@@ -331,3 +333,50 @@ def test_undecodable_hardlink_row_falls_back_to_filtered_queries_once(tmp_path):
     # One failed full scan, then one filtered query per file message.
     assert reads[("file_hardlink_info_v4", False)] == 1 and reads[("dir2id", False)] == 0
     assert reads[("file_hardlink_info_v4", True)] == 2 and reads[("dir2id", True)] == 2
+
+
+def test_wide_key_fallback_keeps_the_same_order(tmp_path, monkeypatch):
+    from wechat_bridge.adapters import wechat_4_1
+    # With 2-bit ranks every table of more than 3 rows takes the Python-int key path.
+    monkeypatch.setattr(wechat_4_1, "_RANK_BITS", 2)
+    monkeypatch.setattr(wechat_4_1, "_RANK_MASK", 3)
+    rows = message_rows()[:40]
+    cfg = account_case(tmp_path, changes={"message/message_0.db": insert_sql(rows)})
+    with wechat_4_1.open_adapter(cfg, build="270102") as adapter:
+        chat = next(c for c in adapter.conversations() if c.source_username == CHAT)
+        messages = [m for b in adapter.message_batches(chat.conversation_id, batch_size=7) for m in b]
+    assert [m.source.local_id for m in messages] == expected_order(rows)
+
+
+def test_chunked_int64_sort_merges_in_order(monkeypatch):
+    from array import array
+    import random
+    from wechat_bridge.adapters import wechat_4_1
+    monkeypatch.setattr(wechat_4_1, "_SORT_CHUNK", 5)
+    values = [random.Random(7).randrange(-(1 << 63), 1 << 63) for _ in range(1)] + [random.Random(i).randrange(-1000, 1000) for i in range(37)]
+    assert list(wechat_4_1.sorted_int64(array("q", values))) == sorted(values)
+    assert list(wechat_4_1.sorted_int64(array("q"))) == []
+
+
+def test_non_integer_member_id_stays_a_missing_contact(tmp_path):
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = account_case(tmp_path, changes={"contact/contact.db": "INSERT INTO chatroom_member VALUES(10,'not-a-rowid'),(10,NULL),(10,2.5),('x',1)"})
+    with open_adapter(cfg, build="270102") as adapter:
+        ids = {c.source_username: c.contact_id for c in adapter.contacts()}
+        group = next(c for c in adapter.conversations() if c.source_username == CHAT)
+        members = list(adapter.memberships(group.conversation_id))
+    assert [m.contact_id for m in members] == [ids["fictional-alice"], ids["fictional-bob"], None, None, None]
+    assert all(m.diagnostic_codes == ("member_contact_missing",) for m in members[2:])
+
+
+def test_room_renamed_after_the_index_was_read_is_conflicting(tmp_path):
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    from wechat_bridge.core.errors import BridgeError
+    cfg = account_case(tmp_path)
+    with open_adapter(cfg, build="270102") as adapter:
+        group = next(c for c in adapter.conversations() if c.source_username == CHAT)
+        with Engine(cfg.account_root / "db_storage/contact/contact.db") as writer:
+            writer.run("UPDATE chat_room SET username='renamed@chatroom' WHERE id=10")
+        with pytest.raises(BridgeError, match="group_identity_conflicting"):
+            next(adapter.memberships(group.conversation_id))
+

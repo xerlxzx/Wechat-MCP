@@ -10,6 +10,7 @@ import plistlib
 import weakref
 import hashlib
 import heapq
+from itertools import islice
 import json
 import re
 from dataclasses import replace
@@ -256,6 +257,30 @@ def _unpack_local_id(key):
     return (key & _ID_MASK) - _ID_OFFSET
 
 
+# Compact pass-1 keys: (time key << 24) | rank, where rank is the row's position
+# in local_id order. The time key is under 2**39, so a key fits a signed int64
+# and the keys live in an array("q") at 8 bytes per row. Ties on the time key
+# sort by rank, which is local_id order. Tables of 2**24 rows or more use the
+# Python-int keys above.
+_RANK_BITS = 24
+_RANK_MASK = (1 << _RANK_BITS) - 1
+_SORT_CHUNK = 1 << 13
+
+
+def sorted_int64(values):
+    """Iterate an array("q") in ascending order with bounded extra memory.
+
+    Sorts fixed-size chunks in place (each chunk briefly becomes a Python list),
+    then merges the chunks lazily. The array must not change while iterating.
+    """
+    view = memoryview(values)
+    chunks = []
+    for start in range(0, len(values), _SORT_CHUNK):
+        values[start:start + _SORT_CHUNK] = array("q", sorted(values[start:start + _SORT_CHUNK]))
+        chunks.append(view[start:start + _SORT_CHUNK])
+    return iter(chunks[0]) if len(chunks) == 1 else heapq.merge(*chunks)
+
+
 def _close_readers(readers):
     """Close and forget every reader in a cache dict; safe to call twice."""
     while readers:
@@ -274,12 +299,12 @@ class Wechat41Adapter:
         self.parse_status = "ok"
         self.observations = {}
         self._conversations = None
-        self._contacts = None
-        self._contacts_by_rowid = None
-        self._chat_rooms = None
-        self._rooms_by_username = None
-        self._members_by_room = None
-        self._hardlink_maps = None
+        # Compact per-adapter caches; each is assigned only after a complete read.
+        self._display_names = None   # conversation username -> display name
+        self._room_index = None      # ((rowid, raw username), ...) of chat_room in rowid order
+        self._room_ids = None        # raw username -> [rowid, ...]
+        self._room_members = None    # room_id -> member_ids (array("q"), or a list when one is not an int)
+        self._hardlink_maps = None   # see attachments/mapping.py
         # One open reader per relative path, reused for every read of this adapter.
         self._readers = {}
         self._finalizer = weakref.finalize(self, _close_readers, self._readers)
@@ -338,48 +363,67 @@ class Wechat41Adapter:
     def contacts(self):
         """Yield contacts in rowid order; raises source_identity_invalid for a malformed username.
 
-        The contact table is read once per adapter; a completed read is cached and replayed.
+        A complete read also keeps the display names of conversation usernames for conversations().
         """
-        if self._contacts is not None:
-            yield from self._contacts
-            return
-        built = []
+        wanted = self._conversation_usernames() if self._display_names is None else None
+        names = {}
         for row in self._rows("contact/contact.db", "contact"):
-            username = self._username(row["username"])
-            nickname = row["nick_name"] or None; remark = row["remark"] or None
-            contact = Contact(self.identities.contact_id(username), username, nickname, remark,
-                              remark or nickname, self._source("contact/contact.db", "contact", row),
-                              self.parse_status, ("schema_partial",) if self.parse_status == "partial" else ())
-            built.append(contact)
+            contact = self._contact(row)
+            if wanted is not None and contact.source_username in wanted:
+                names[contact.source_username] = contact.display_name
             yield contact
-        self._contacts = tuple(built)
+        if wanted is not None:
+            self._display_names = names
 
-    def _chat_room_rows(self):
-        """All chat_room rows in rowid order, read once per adapter."""
-        if self._chat_rooms is None:
-            self._chat_rooms = tuple(self._rows("contact/contact.db", "chat_room"))
-        return self._chat_rooms
+    def _contact(self, row):
+        username = self._username(row["username"])
+        nickname = row["nick_name"] or None; remark = row["remark"] or None
+        return Contact(self.identities.contact_id(username), username, nickname, remark,
+                       remark or nickname, self._source("contact/contact.db", "contact", row),
+                       self.parse_status, ("schema_partial",) if self.parse_status == "partial" else ())
+
+    def _rooms(self):
+        """chat_room as ((rowid, raw username), ...) in rowid order, read once per adapter."""
+        if self._room_index is None:
+            index = tuple((row["bridge_rowid"], row["username"]) for row in self._rows("contact/contact.db", "chat_room"))
+            ids = {}
+            for rowid, username in index:
+                ids.setdefault(username, []).append(rowid)
+            self._room_index, self._room_ids = index, ids
+        return self._room_index
+
+    def _conversation_usernames(self):
+        """Raw usernames that can name a conversation: SessionTable plus chat_room."""
+        usernames = {row["username"] for row in self._rows("session/session.db", "SessionTable")}
+        usernames.update(username for _, username in self._rooms())
+        return usernames
+
+    def _contact_display_names(self):
+        """Display name per conversation username; the last contact row of a username wins, as before."""
+        if self._display_names is None:
+            for _ in self.contacts():
+                pass
+        return self._display_names
 
     def conversations(self):
         """Yield each session or group once; membership is recorded only when the source table supports it."""
-        contacts = {c.source_username: c for c in self.contacts()}
-        rooms = self._chat_room_rows()
-        groups = {self._username(r["username"]): r for r in rooms}
+        names = self._contact_display_names()
+        rooms = self._rooms()
+        groups = {self._username(username) for _, username in rooms}
         member = self._schemas["contact/contact.db"].table("chatroom_member")
         supported = bool(member and member.has(MEMBER) and member.has_rowid)
         seen = set()
         for relative, table in (("session/session.db", "SessionTable"), ("contact/contact.db", "chat_room")):
-            for row in (self._rows(relative, table) if table == "SessionTable" else rooms):
+            for row in (self._rows(relative, table) if table == "SessionTable"
+                        else ({"bridge_rowid": rowid, "username": username} for rowid, username in rooms)):
                 username = self._username(row["username"])
                 if username in seen:
                     continue
                 seen.add(username)
                 group = username.endswith("@chatroom")
-                contact = contacts.get(username)
                 membership = "recorded" if group and username in groups and supported else "unsupported"
                 yield Conversation(self.identities.conversation_id(username), "group" if group else "direct", username,
-                                   contact.display_name if contact else None,
-                                   (self._source(relative, table, row),), membership, self.parse_status)
+                                   names.get(username), (self._source(relative, table, row),), membership, self.parse_status)
 
     def conversation(self, conversation_id):
         """Return the single matching conversation; zero or several matches raise conversation_not_found."""
@@ -404,13 +448,14 @@ class Wechat41Adapter:
             raise BridgeError("group_not_found")
         if group.membership_status != "recorded":
             raise BridgeError("membership_unsupported")
-        rooms = self._rooms_for(group.source_username)
+        self._rooms()
+        rooms = self._room_ids.get(group.source_username, ())
         if len(rooms) != 1:
             raise BridgeError("group_identity_conflicting")
-        room = rooms[0]; diagnostics = ()
-        contacts = self._contact_rowids()
-        member_rows = self._members_for(room["id"])
-        recorded_names = {contacts[r["member_id"]].source_username for r in member_rows if r["member_id"] in contacts}
+        member_ids = self._members_for(rooms[0])
+        room, contacts = self._room_and_members(rooms[0], group.source_username, member_ids)
+        diagnostics = ()
+        recorded_names = set(contacts.values())
         nicknames = {}
         if room["ext_buffer"]:
             try:
@@ -442,38 +487,58 @@ class Wechat41Adapter:
                 diagnostics = ("invalid_text_encoding",)
                 nicknames = {}
         diagnostics = tuple(sorted(set(diagnostics)))
-        for row in member_rows:
-            contact = contacts.get(row["member_id"])
-            codes = diagnostics + (() if contact else ("member_contact_missing",))
-            yield Membership(conversation_id, contact.contact_id if contact else None,
-                             nicknames.get(contact.source_username) if contact else None,
+        for member_id in member_ids:
+            username = contacts.get(member_id)
+            codes = diagnostics + (() if username else ("member_contact_missing",))
+            yield Membership(conversation_id, self.identities.contact_id(username) if username else None,
+                             nicknames.get(username) if username else None,
                              self.observations[self._dbs["contact/contact.db"].database_id],
                              parse_status="partial" if codes else "ok", diagnostic_codes=codes)
 
-    def _rooms_for(self, username):
-        """chat_room rows whose username equals username, in rowid order (raw values as keys, like SQL =)."""
-        if self._rooms_by_username is None:
-            grouped = {}
-            for row in self._chat_room_rows():
-                grouped.setdefault(row["username"], []).append(row)
-            self._rooms_by_username = grouped
-        return self._rooms_by_username.get(username, [])
+    def _room_and_members(self, room_id, username, member_ids):
+        """Read one chat_room row and its members' contact usernames by rowid in one transaction.
 
-    def _contact_rowids(self):
-        """Contacts keyed by source rowid, built once per adapter."""
-        if self._contacts_by_rowid is None:
-            self._contacts_by_rowid = {int(c.source.local_id): c for c in self.contacts()}
-        return self._contacts_by_rowid
+        Returns (room row, {member rowid: username}). A room that vanished or was
+        renamed since the index was read is group_identity_conflicting, as a fresh
+        lookup by username would be. Usernames are validated like contacts().
+        """
+        wanted = sorted({m for m in member_ids if type(m) is int})
+        with self._open("contact/contact.db") as reader, reader.transaction() as tx:
+            rooms = tx.query("SELECT id,username,ext_buffer FROM " + self._schemas["contact/contact.db"].quote_table("chat_room") + " WHERE rowid=?", (room_id,), max_rows=1)
+            contacts = {}
+            quoted = self._schemas["contact/contact.db"].quote_table("contact")
+            for start in range(0, len(wanted), 200):
+                chunk = wanted[start:start + 200]
+                for row in tx.query("SELECT rowid AS bridge_rowid,username FROM " + quoted + " WHERE rowid IN (" + ",".join("?" for _ in chunk) + ")", tuple(chunk), max_rows=200):
+                    contacts[row["bridge_rowid"]] = self._username(row["username"])
+            self.observations[reader.db.database_id] = now_utc()
+        if len(rooms) != 1 or rooms[0]["username"] != username:
+            raise BridgeError("group_identity_conflicting")
+        return rooms[0], contacts
 
     def _members_for(self, room_id):
-        """chatroom_member rows whose room_id equals room_id, in rowid order; the table is read once."""
-        if self._members_by_room is None:
+        """member_id values of one room in chatroom_member rowid order; the table is read once per adapter.
+
+        Ids are kept in an array("q") per room. A room with a non-integer member_id
+        keeps a list with None in its place: such a value never matches a contact rowid.
+        """
+        if self._room_members is None:
             grouped = {}
             for row in self._rows("contact/contact.db", "chatroom_member"):
-                if row["room_id"] is not None:
-                    grouped.setdefault(row["room_id"], []).append(row)
-            self._members_by_room = {key: tuple(rows) for key, rows in grouped.items()}
-        return self._members_by_room.get(room_id, ()) if room_id is not None else ()
+                room, member = row["room_id"], row["member_id"]
+                if type(room) is not int:
+                    continue  # INTEGER affinity: a non-integer room_id never equals a chat_room id
+                members = grouped.get(room)
+                if members is None:
+                    members = grouped[room] = array("q")
+                if type(member) is int:
+                    members.append(member)
+                else:
+                    if isinstance(members, array):
+                        members = grouped[room] = list(members)
+                    members.append(None)
+            self._room_members = grouped
+        return self._room_members.get(room_id, ())
 
     def public_dict(self):
         """Redacted adapter summary: version, build and counts."""
@@ -522,8 +587,7 @@ class Wechat41Adapter:
             columns += ",packed_info_data"
         ids = self._sorted_message_ids(schema, quoted)
         with self._open(schema.relative_path) as reader:
-            for start in range(0, len(ids), batch_size):
-                wanted = ids[start:start + batch_size].tolist()
+            while wanted := list(islice(ids, batch_size)):
                 with reader.transaction() as tx:
                     found = tx.query("SELECT " + columns + " FROM " + quoted + " WHERE local_id IN (" + ",".join("?" for _ in wanted) + ")", tuple(wanted), max_rows=batch_size)
                     observed = now_utc()
@@ -548,12 +612,13 @@ class Wechat41Adapter:
                     yield message
 
     def _sorted_message_ids(self, schema, quoted):
-        """Pass 1: local_ids of one message table in (time valid, time, local_id) order.
+        """Pass 1: iterate the local_ids of one message table in (time valid, time, local_id) order.
 
-        Reads 200 keys per short transaction with a keyset on local_id. Keys are packed
-        into one integer each while sorting, and only an int64 array of ids is kept.
+        Reads 200 keys per short transaction with a keyset on local_id. Keeps two
+        int64 arrays (ids in local_id order and packed sort keys), about 16 bytes
+        per row, and merges sorted chunks lazily.
         """
-        keys = []
+        ids, keys = array("q"), array("q")
         cursor = None
         with self._open(schema.relative_path) as reader:
             while True:
@@ -566,10 +631,18 @@ class Wechat41Adapter:
                 if not rows:
                     break
                 for row in rows:
-                    keys.append(_pack_order_key(row["bridge_time_valid"], row["bridge_time_sort"], row["local_id"]))
+                    if type(row["local_id"]) is not int:
+                        raise BridgeError("source_identity_invalid")
+                    time_key = row["bridge_time_sort"] - MIN_TIME + 1 if row["bridge_time_valid"] == 1 else 0
+                    keys.append((time_key << _RANK_BITS) | (len(ids) & _RANK_MASK))
+                    ids.append(row["local_id"])
                 cursor = rows[-1]["local_id"]
-        keys.sort()
-        return array("q", (_unpack_local_id(k) for k in keys))
+        if len(ids) > _RANK_MASK:
+            # Ranks no longer fit 24 bits: rebuild full Python-int keys for this rare table size.
+            wide = sorted(_pack_order_key((k >> _RANK_BITS) != 0, (k >> _RANK_BITS) + MIN_TIME - 1, i) for k, i in zip(keys, ids))
+            del keys
+            return (_unpack_local_id(k) for k in wide)
+        return (ids[k & _RANK_MASK] for k in sorted_int64(keys))
 
     def message_batches(self, conversation_id, *, batch_size=50):
         """Yield tuples of at most batch_size messages merged across shards in a stable order.
