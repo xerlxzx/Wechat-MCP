@@ -68,6 +68,10 @@ REFUSAL_CODES = frozenset(_READER_CODES.values()) | frozenset((
     "sql_transaction_denied", "sql_duplicate_column"))
 
 
+# These checks read every page while the statement is prepared, before the progress handler can stop them.
+FULL_SCAN_PRAGMAS = frozenset((b"integrity_check", b"quick_check", b"cipher_integrity_check"))
+
+
 class SqlReader(SourceReader):
     """A SourceReader for caller statements: records denials and refuses statements that are not read-only."""
 
@@ -82,7 +86,10 @@ class SqlReader(SourceReader):
         try:
             if self._guard and action == constants.SQLITE_FUNCTION and arg2 and arg2.lower() in SQL_FUNCTIONS:
                 return 0
-            result = super()._authorize(handle, action, arg1, arg2, db, origin)
+            if action == constants.SQLITE_PRAGMA and (arg1 or b"").lower() in FULL_SCAN_PRAGMAS and self._guard:
+                result = constants.SQLITE_DENY
+            else:
+                result = super()._authorize(handle, action, arg1, arg2, db, origin)
             if result and len(self.denials) < 16:
                 self.denials.append((action, arg1))
             return result
