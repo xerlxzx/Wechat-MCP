@@ -217,6 +217,7 @@ def reveal_offspace(name: str, ax=None, *, clock=time.monotonic, sleep=time.slee
         raise BridgeError("ui_automation_unverified", reason="main_window_ambiguous")
     rows = candidates[0]
     wanted = _nfc(name)
+    showing_before = session.chat_windows_showing(before, wanted)
     matches, near = [], 0
     for row in rows:
         text = session.leading_text(row)
@@ -228,7 +229,10 @@ def reveal_offspace(name: str, ax=None, *, clock=time.monotonic, sleep=time.slee
         raise BridgeError("ui_automation_unverified", reason="row_ambiguous")
     if not matches:
         raise BridgeError("ui_automation_unverified", reason="chat_not_in_recent_list")
-    showing_before = session.chat_windows_showing(before, wanted)
+    # The row may have changed while the windows were scanned: read it again before the press.
+    again = session.leading_text(matches[0])
+    if again is None or not _row_matches(again, wanted):
+        raise BridgeError("ui_automation_unverified", reason="chat_not_in_recent_list")
     front_before = session.ax.frontmost_pid()
     error = session.ax.press(matches[0])
     if error == PRESS_API_DISABLED:
