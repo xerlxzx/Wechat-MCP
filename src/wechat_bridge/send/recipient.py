@@ -20,7 +20,9 @@ class Recipient:
 def resolve_recipient(config, conversation_id: str, *, open_adapter=None) -> Recipient:
     """Resolve one conversation ID from the live databases.
 
-    name_count counts entities, not rows: a contact that already has a conversation is counted once.
+    name_count counts distinct accounts (usernames), not rows: every contact or conversation whose display name,
+    remark or nickname equals the conversation's display name. This includes contacts that have no chat and so
+    never show in WeChat's chat list. The target itself counts once, so a unique name gives 1.
     Raises conversation_not_found, plus the adapter's own open and read codes.
     """
     if open_adapter is None:
@@ -38,7 +40,8 @@ def resolve_recipient(config, conversation_id: str, *, open_adapter=None) -> Rec
     name = record.display_name if isinstance(record.display_name, str) and record.display_name else None
     count = 0
     if name is not None:
-        usernames = {c.source_username for c in conversations}
-        count = sum(1 for c in conversations if c.display_name == name)
-        count += len({c.source_username for c in contacts if c.display_name == name and c.source_username not in usernames})
+        holders = {c.source_username for c in conversations if c.display_name == name}
+        holders |= {c.source_username for c in contacts if name in (c.display_name, c.remark, c.nickname)}
+        holders.add(record.source_username)
+        count = len(holders)
     return Recipient(name, record.kind, count)

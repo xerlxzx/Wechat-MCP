@@ -112,6 +112,40 @@ def test_live_lookup_counts_entities_and_reads_the_databases_each_call(tmp_path)
     assert code(lambda: resolve_recipient(cfg, OTHER)) == 'conversation_not_found'
 
 
+@pytest.mark.parametrize('row', [
+    "(4,'fictional-carol','Fictional group','Carol')",   # nickname equals, remark differs: not in any chat list
+    "(4,'fictional-carol','Carol','Fictional group')",   # remark equals
+])
+def test_lookup_counts_off_screen_contacts_by_nickname_and_remark(tmp_path, row):
+    from tests.support.schemas import account_case, CHAT
+    from tests.support.encrypted import Engine
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = account_case(tmp_path)
+    group = next(c for c in open_adapter(cfg).conversations() if c.source_username == CHAT)
+    with Engine(cfg.account_root / 'db_storage/contact/contact.db') as w:
+        w.run('INSERT INTO contact VALUES' + row)
+    assert resolve_recipient(cfg, group.conversation_id).name_count == 2
+
+
+def test_an_off_screen_duplicate_refuses_before_any_ui_step(tmp_path):
+    from contextlib import nullcontext
+    from tests.support.schemas import account_case, CHAT
+    from tests.support.encrypted import Engine
+    from tests.unit.test_send import Fake
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    from wechat_bridge.send.log import SendLog
+    from wechat_bridge.send.sender import Sender
+    cfg = account_case(tmp_path)
+    group = next(c for c in open_adapter(cfg).conversations() if c.source_username == CHAT)
+    with Engine(cfg.account_root / 'db_storage/contact/contact.db') as w:
+        w.run("INSERT INTO contact VALUES(4,'fictional-carol','Fictional group','Carol')")
+    driver = Fake(title='Fictional group', count='(3)')
+    sender = Sender(driver, SendLog(tmp_path / 'send', b'k' * 32), lambda cid: resolve_recipient(cfg, cid),
+                    check_allowlist=lambda cid: None, check_account=lambda pid: None, lock=nullcontext)
+    assert code(lambda: sender.send(group.conversation_id, 'Fictional group', 'hi')) == 'refused_recipient_ambiguous'
+    assert driver.calls == []
+
+
 def test_lookup_closes_the_adapter_on_failure():
     closed = []
 
