@@ -75,11 +75,11 @@ def live_status_action(environment: dict, *, key_error: str | None, source_error
                      setup_allowed=setup_allowed(environment), source_error=source_error)
 
 
-def error_action(code: str, state_dir: Path, command: str | None = None) -> str:
-    """Action for an error code; setup is never suggested on a build that setup refuses."""
-    action = for_error(code)
+def error_action(code: str, state_dir: Path, command: str | None = None, reason: str | None = None) -> str:
+    """Action for an error code and its reason; setup is never suggested on a build that setup refuses."""
+    action = for_error(code, reason=reason)
     if action == "ask_user_consent_for_setup":
-        action = for_error(code, setup_allowed=setup_allowed(doctor(state_dir)))
+        action = for_error(code, reason=reason, setup_allowed=setup_allowed(doctor(state_dir)))
     if command == "discover" and action == "run_discover":
         return "stop_and_report"  # discover itself could not create or read config.json.
     return action
@@ -404,6 +404,12 @@ def main(argv: list[str] | None = None) -> int:
             result = coverage.public_dict()
             result["next_action"] = (keys_verified_action(cfg) if coverage.ready
                                      else error_action("partial_coverage", args.state_dir))
+            from .adapters.wechat_4_1 import TEXT_INDEX_DB
+            if result["next_action"] == "none" and any(
+                    db.relative_path == TEXT_INDEX_DB and item.status in ("missing_key", "key_or_format_mismatch")
+                    for db, item in zip(inventory.databases, coverage.databases)):
+                # Ready, but search still has no key for WeChat's text index: only a capture adds it.
+                result["next_action"] = error_action("text_index_unavailable", args.state_dir, reason="key_missing")
             print(json.dumps(result))
             return 0 if coverage.ready else 2
         else:
@@ -412,7 +418,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except BridgeError as error:
         try:
-            action = error_action(error.code, args.state_dir, args.command)
+            action = error_action(error.code, args.state_dir, args.command,
+                                  reason=error.reason if args.command == "search" else None)
         except Exception:
             action = for_error(error.code)
         print(json.dumps(error.public_dict() | {"next_action": action}),

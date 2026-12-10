@@ -663,7 +663,7 @@ for a ready archive it returns `restart_server` unless `archive-watch` runs.
 
 | Command | Result | `next_action` |
 | --- | --- | --- |
-| `verify-keys` | Ready | `none`, or `install_requirements` when `doctor` reports something missing |
+| `verify-keys` | Ready | `none`, or `install_requirements` when `doctor` reports something missing. `ask_user_consent_for_setup` (or `wait_for_project_update` on a build that setup refuses) while `message_fts.db` exists without a working key |
 | `verify-keys` | Not ready | The action for `partial_coverage` (`ask_user_consent_for_setup`) |
 | `setup prepare` | Plan written | `ask_user_consent_for_setup`. It never names a command that runs capture. |
 | `setup run` | Keys verified and WeChat restored | `run_verify_keys` |
