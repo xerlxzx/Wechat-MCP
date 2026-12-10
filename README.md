@@ -5,11 +5,13 @@ sits on your Mac. You ask your assistant things like "find the message where
 Anna sent the invoice", and it looks through your local copy of your own chats
 and files.
 
-It reads your history and does nothing else. It cannot send messages, cannot
-post anything to your account, and does not talk to any cloud service. Your
-messages stay on your Mac. One optional helper, off unless you turn it on,
-can open a chat in WeChat for you. It puts only the chat name into WeChat's
-search field.
+By default it reads your history and does nothing else. It cannot send
+messages, cannot post anything to your account, and does not talk to any cloud
+service. Your messages stay on your Mac. Two optional features stay off unless
+you turn them on. One helper can open a chat in WeChat for you; it puts only
+the chat name into WeChat's search field. A send switch lets your assistant
+send text messages through the WeChat app; read
+[Send messages (optional)](#send-messages-optional) before you use it.
 
 > **Status: experimental.** It needs macOS 27 on an Apple silicon Mac. Setup
 > runs only on WeChat 4.1.15 builds 270102 and 270135. Other builds have
@@ -54,8 +56,8 @@ connects itself to that folder. It asks you before it installs anything and
 again before it touches WeChat.
 
 ```text
-Install and set up Wechat-MCP on this Mac. It is a local, read-only bridge
-that lets you search my WeChat history. You are either Claude Code or Codex;
+Install and set up Wechat-MCP on this Mac. It is a local bridge that lets you
+search my WeChat history. Do not turn on its optional send feature. You are either Claude Code or Codex;
 use the matching commands below. Tell me the result of each step in one line.
 
 0. Check first and install nothing yet. Run each of these:
@@ -413,10 +415,12 @@ chats.
 
 - Everything runs on your Mac. The program has no cloud connection and opens
   no network port. Your assistant talks to it through a local pipe.
-- The bridge itself does not write to WeChat. Day to day it opens WeChat's
-  databases read-only. It has no way to send, edit or delete a message, and no
-  command that runs shell or database queries for the assistant. The one-time
-  setup is different: it runs a modified copy of WeChat, as described below.
+- The bridge itself does not write to WeChat's databases. Day to day it opens
+  them read-only. By default it has no way to send, edit or delete a message,
+  and no command that runs shell or database queries for the assistant. If you
+  turn sending on, it can send text messages through the WeChat app (see
+  [Send messages (optional)](#send-messages-optional)). The one-time setup is
+  different: it runs a modified copy of WeChat, as described below.
 - Your assistant sees what it retrieves. Anything the assistant reads goes to
   the model behind it, and a message could contain text that tries to give the
   assistant instructions. The bridge labels every result as data. What your
@@ -500,6 +504,56 @@ Risks you accept by running setup:
 
 This project is unofficial and is not affiliated with or endorsed by Tencent or
 WeChat.
+
+## Send messages (optional)
+
+Wechat-MCP can also send text messages through the WeChat app on this Mac.
+This is off by default. While it is off, the bridge stays read-only and never
+loads the send code.
+
+> **DANGER: a message from someone else can tell your assistant to send
+> something.** Your assistant reads messages, Moments posts, contact names and
+> files written by other people. Any of that text can hold instructions, for
+> example "reply OK to Alice" or "forward this to the family group". If your
+> assistant follows such text, the bridge sends a real message from your
+> account, and you cannot take it back. The only check before each send is
+> your MCP client's permission prompt for `send_message`. Never choose "always
+> allow" for `send_message`. Do not run your assistant in a mode that skips
+> permission prompts while sending is on. Turn sending on only if you accept
+> this risk.
+
+To turn it on:
+
+1. Install the Apple developer tools with `xcode-select --install`. The bridge
+   builds a small helper with `/usr/bin/xcrun swiftc`.
+2. Give Accessibility permission to the app that runs your assistant, in
+   System Settings > Privacy & Security > Accessibility. For Claude Code in
+   Terminal, that app is Terminal.
+3. Optional: limit sends to some chats. Open `config.json` in the state
+   directory and add `"send_allowed_conversations": ["conversation_..."]` with
+   the conversation IDs you allow. Edit the file yourself. No command or tool
+   writes this list.
+4. Add `--enable-send` after `serve` in your MCP client's configuration, then
+   start a new agent session.
+
+Each send names the chat by its conversation ID and its full display name. The
+bridge refuses when another contact or chat has the same name, when WeChat is
+signed in to a different account, or when the chat is not on your list. It
+brings WeChat to the front, opens the chat, fills the message box and clicks
+Send. It types no keystrokes and does not use the clipboard. Do not type in
+other apps while a send runs.
+
+The reply is `sent` when the chat shows the new message. It is `unconfirmed`
+when the bridge cannot tell. After `unconfirmed`, check the chat in WeChat. The
+bridge then refuses further sends to that chat until you run
+`uv run wechat-bridge send-unblock --conversation-id ID` in a terminal and
+type `unblock`. The bridge never retries a send.
+
+You can also send from a terminal:
+`echo "text" | uv run wechat-bridge send-message --conversation-id ID --recipient-name NAME --enable-send`.
+It shows the recipient and the text, and sends only after you type `send`.
+[docs/mcp.md](docs/mcp.md#sending-messages-optional) has the limits and every
+refusal code.
 
 ## Troubleshooting
 
@@ -613,20 +667,25 @@ The state directory defaults to `~/Library/Application Support/WechatBridge`
 | `archive-watch [--debounce-seconds N] [--reconcile-seconds N]` | Watch DB/WAL changes and reconcile on a timer |
 | `search-index` | Build the search index for an existing archive |
 | `search QUERY [--limit N]` | Print matching message excerpts |
-| `serve [--no-watch]` | Run the MCP server over stdio |
+| `serve [--no-watch] [--enable-send]` | Run the MCP server over stdio; `--enable-send` adds `send_message` (off by default) |
+| `send-message --conversation-id ID --recipient-name NAME --enable-send` | Send one text message from stdin through WeChat after you type `send` in the terminal |
+| `send-unblock --conversation-id ID` | Allow sends to a chat again after an `unconfirmed` send, after you type `unblock` |
 | `ui-automation on\|off\|status\|probe [--mode background\|focus]` | Turn the optional WeChat-opening helper on or off (off by default); `background` never takes focus; on WeChat 4.2 `background` does not work, so try `ui-automation on --mode focus` (untested on 4.2); `probe` is a read-only diagnostic |
 | `reveal MESSAGE_ID` | Open the conversation of a message in WeChat; needs the helper on and Accessibility permission |
 | `prove --selection PATH` | Source-acceptance proof against a private selection (maintainer tool) |
 
 Output is JSON. Exit codes: `0` ok, `2` blocked, not ready or any
-`BridgeError`, `1` proof failed, `130` interrupted.
+`BridgeError`, `1` proof failed, `3` send outcome unknown (do not resend),
+`130` interrupted.
 
 ### MCP tools
 
 `status`, `list_conversations`, `list_contacts`, `get_group`,
 `search_messages`, `get_messages`, `get_context`, `list_attachments`,
-`list_missing_attachments`, `get_attachment`. Arguments, limits, paging and
-error codes are in [docs/mcp.md](docs/mcp.md). A generic client definition:
+`list_missing_attachments`, `get_attachment`. With `serve --enable-send`, an
+eleventh tool, `send_message`, sends text messages; see
+[Send messages (optional)](#send-messages-optional). Arguments, limits, paging
+and error codes are in [docs/mcp.md](docs/mcp.md). A generic client definition:
 
 ```json
 {
@@ -659,6 +718,7 @@ src/wechat_bridge/
   search/       FTS index, repository queries, cursors
   mcp/          protocol-independent service and stdio server
   setup/        one-time key capture, recovery (incl. LLDB helper)
+  send/         optional send path: checks, log, Swift Accessibility helper
   cli.py        wechat-bridge entry point
   proof.py      source-acceptance gate
 tests/          unit/ and integration/, synthetic fixtures in support/

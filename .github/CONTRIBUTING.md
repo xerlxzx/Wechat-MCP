@@ -47,9 +47,10 @@ change should not add one. Match the style of the surrounding file by hand.
 A change that weakens one of these needs a discussion with the maintainers in
 an issue before you write code.
 
-1. **Read-only in production.** Source databases are never written. No sending,
-   UI automation, cloud endpoint, network listener, SQL, shell or
-   arbitrary-path surface.
+1. **Read-only in production.** Source databases are never written. No cloud
+   endpoint, network listener, SQL, shell or arbitrary-path surface. Sending
+   and UI automation exist only behind their opt-in switches (`--enable-send`,
+   `ui-automation on`), and a default `serve` never loads the send code.
 2. **Private data stays private.** State lives outside the repository. Never
    commit, print or log keys, identity secrets, account identifiers, message
    content or private paths. Errors are `BridgeError("<snake_case_code>")`, never

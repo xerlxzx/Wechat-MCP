@@ -74,6 +74,9 @@ the directory and clean it up by hand.
   keys verify and recovery completes. Delete them by hand if they remain.
 - **`decoded/`.** A decoded-image cache that earlier versions wrote. Version
   0.1.1 removed the cache, so the folder is safe to delete.
+- **`send/` and `send-helper/`.** The send log, block list and compiled send
+  helper, present only if you used sending. The log holds times and
+  conversation IDs, never message text.
 
 ### Folders outside the state directory
 
@@ -92,8 +95,8 @@ the directory and clean it up by hand.
 
 ### Accessibility permission
 
-If you turned on the `reveal` helper, macOS gave Accessibility permission to
-the app that ran it, for example your terminal. Remove that entry in System
+If you turned on the `reveal` helper or sending, macOS gave Accessibility
+permission to the app that ran it, for example your terminal. Remove that entry in System
 Settings > Privacy & Security > Accessibility if no other tool needs it.
 
 ## 3. Clear the Time Machine exclusion

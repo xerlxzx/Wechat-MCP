@@ -1,7 +1,9 @@
 # Architecture
 
 `wechat-bridge` is a local, read-only, one-directional pipeline from WeChat's
-encrypted local databases to a private archive and a stdio MCP server. This page
+encrypted local databases to a private archive and a stdio MCP server. The one
+exception is the optional send path in `send/`, which is off by default and
+drives the WeChat app through Accessibility. This page
 describes the code as implemented; update it in the same change as any
 structural code change.
 
@@ -34,6 +36,7 @@ invariant; read it before editing the module.
 | `search/` | FTS index built inside the import transaction; NFKC/casefold literal substring matching over Unicode unigrams/bigrams; small indexed queries with no decryption or import at query time; authenticated opaque cursors bound to method, filters, limit and a pinned generation. | `index`, `tokenize`, `repository`, `cursor` |
 | `attachments/` | Exact resource/hardlink joins on tested layouts; no-follow descriptor reads pinned beneath the account's media roots with size/digest/streaming SHA-256 checks; static image decoding; media key material is separate from database keys. | `mapping`, `resolver`, `images`, `models` |
 | `mcp/` | `service` produces verified bounded bytes and safe status independently of protocol; `server` exposes ten typed read-only tools over stdio (stdout is protocol only). See [mcp.md](mcp.md). | `service`, `server` |
+| `send/` | Optional text send path, loaded only by `serve --enable-send`, `send-message` and `send-unblock`. Checks the allowlist, the live recipient (`recipient.py`, the one place that reads contacts for a send) and the account; keeps the log, lock and block list in `send/`; builds and checks the Swift Accessibility helper in `send-helper/`. See [mcp.md](mcp.md#sending-messages-optional). | `sender`, `log`, `allowlist`, `recipient`, `account`, `macos`, `wechat_ui.swift`, `tool`, `terminal` |
 | `setup/` | One-time key capture, never called by retrieval. Expiring plan → ad-hoc-signed *copy* of WeChat under Apple LLDB → page-authenticated, natively verified keys → idempotent recovery. See [setup.md](setup.md). | `prepare`, `capture`, `lldb_capture`, `recovery`, `lock`, `system` |
 | `proof.py` | Source-acceptance gate: private selection of samples with explicit expected values; redacted public report. | none |
 | `cli.py` | `wechat-bridge` entry point; lazy-imports each subsystem per command. | none |
@@ -62,6 +65,7 @@ foundation = core/ (config, errors, next_action, clock, validate, serialize, lim
   ← source ← adapters ← archive ⇄ search ← mcp
                       ← attachments (also imported by search, mcp, proof)
   source ← setup
+  source, adapters ← send
 ```
 
 Known exceptions, all function-local imports:
@@ -71,6 +75,7 @@ Known exceptions, all function-local imports:
 | `archive/importer.py`, `archive/store.py` → `search.index` | The search index is built inside the import transaction, so `archive` and `search` are coupled by design (`search` imports `archive.store` at module level). |
 | `adapters/wechat_4_1.py` → `attachments.mapping` | Attachment references are derived while adapting messages; `attachments.mapping` itself imports `adapters.identity` and `adapters.wire`. |
 | `mcp/service.py` → `cli.doctor` | `status()` reuses the CLI's environment report. |
+| `mcp/server.py` → `send.tool` | Only with `enable_send`, so a default server never imports the send package. |
 
 Add no new upward imports. Move shared code down a layer.
 
@@ -93,6 +98,8 @@ Private state lives outside the repository, by default in
 | `image-material.json` | Optional explicit image-key candidates; when absent, material is derived from known app-data locations |
 | `ui-automation.json` | Optional `{"version": 1, "enabled": true\|false, "mode": "background"\|"focus"}` switch for the `reveal` helper; absent or unreadable means off, and a missing mode means `background` |
 | `adapter-schemas.json` | Schema observation written each time an adapter opens |
+| `send/send-log.jsonl`, `send/blocked.json`, `send/send.lock` | Send attempts and results (keyed text digests, never text), chats blocked after an unconfirmed send, and the send lock; only when sending is used |
+| `send-helper/` | The compiled send helper, a copy of its Swift source and a record of the binary's SHA-256 |
 | `archive.sqlite3` (+ WAL/SHM) | Archive generations and search index |
 | `setup/<plan-id>/`, `setup/active.json` | Setup plans, journals, capture diagnostics; the plan that owns setup now |
 | `proofs/<uuid>.json` | Private proof evidence |

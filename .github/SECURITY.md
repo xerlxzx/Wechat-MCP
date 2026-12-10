@@ -35,8 +35,9 @@ Pre-1.0: the latest commit on `main` receives fixes.
 
 In scope:
 
-- Anything that lets the bridge write to WeChat's databases, send messages or
-  act on the account
+- Anything that lets the bridge write to WeChat's databases or act on the
+  account, any send without `--enable-send`, and any way past the send checks
+  in [docs/mcp.md](../docs/mcp.md#sending-messages-optional)
 - Leaks of keys, the identity secret, message content, identifiers or private
   paths into logs, errors, diagnostics, tracked files or the wheel
 - Escapes from the MCP surface: arbitrary SQL, shell, path or network access,
@@ -55,7 +56,8 @@ Out of scope:
   machine (they can read the files)
 - Misbehavior of an MCP client or model that follows instructions embedded in
   messages. The bridge labels content as untrusted, and clients decide what to
-  do with it
+  do with it. With sending on, such a model can send messages; see
+  [Optional sending](#optional-sending)
 - Unsupported WeChat builds, platforms or accounts
 - Findings that require committing real data to the repository
 
@@ -63,7 +65,8 @@ Out of scope:
 
 Assets: the per-database keys (`keys.json`), the identity secret
 (`identity.json`), the archive (`archive.sqlite3`), decoded media caches and
-setup and proof evidence, all in the private state directory.
+setup and proof evidence, plus the send log and the compiled send helper when
+sending is on, all in the private state directory.
 
 Trust boundaries and assumptions:
 
@@ -76,11 +79,12 @@ Trust boundaries and assumptions:
   tested build's schema, and fail closed. An unlisted build runs only when its
   interpreted schema matches a recorded one. The bridge never executes or
   interprets message text as instructions.
-- **The MCP client is semi-trusted.** The server exposes ten typed read-only
-  tools over stdio, with annotated read-only semantics, bounded replies and
-  opaque authenticated cursors. It has no SQL, shell, send, network-listener or
-  arbitrary-path capability. The client and its model see whatever the client
-  retrieves.
+- **The MCP client is semi-trusted.** By default the server exposes ten typed
+  read-only tools over stdio, with annotated read-only semantics, bounded
+  replies and opaque authenticated cursors. It has no SQL, shell,
+  network-listener or arbitrary-path capability, and it cannot send unless the
+  user starts it with `--enable-send`. The client and its model see whatever
+  the client retrieves.
 - **Setup is a privileged, explicit step.** Key capture runs an ad-hoc-signed
   copy of the app under LLDB. It never re-signs the installed bundle, needs no
   sudo or SIP change, and passes no key on a command line. See
@@ -98,6 +102,39 @@ Details: [docs/architecture.md](../docs/architecture.md) and the invariants in
 [CONTRIBUTING.md](CONTRIBUTING.md#invariants-you-must-not-break). The
 independent review in [docs/security-review.md](../docs/security-review.md)
 tracks the open hardening items.
+
+## Optional sending
+
+> **DANGER: a message from someone else can tell your assistant to send
+> something.** Your assistant reads messages, Moments posts, contact names and
+> files written by other people. Any of that text can hold instructions. If
+> your assistant follows them, the bridge sends a real message from your
+> account, and you cannot take it back. The only check before each send is
+> your MCP client's permission prompt for `send_message`. Never choose "always
+> allow" for `send_message`. Do not run the client in a mode that skips
+> permission prompts while sending is on. The steps to turn sending on are in
+> the [README](../README.md#send-messages-optional).
+
+Sending is off by default, and a default server never loads the send code.
+`serve --enable-send` registers `send_message`. The `send-message` command
+needs `--enable-send` and a word typed at the controlling terminal.
+
+These checks apply to every send: the client's permission prompt, the tool
+description and server instructions, an optional allowlist in `config.json`
+that no tool or command writes, a live recipient check that refuses a display
+name used by more than one contact or chat, a check that the running WeChat
+holds the configured account, and rate limits. After an unconfirmed send the
+chat stays blocked until a person runs `send-unblock` at a terminal. None of
+this stops a model that follows injected text while the user approves each
+prompt without reading it, or while prompts are off.
+
+The helper runs with the Accessibility permission of the app that runs the
+client. That permission controls the interface of every app, not only WeChat.
+The bridge builds the helper with `/usr/bin/xcrun swiftc` into a private folder
+and checks its digest before each run. A process that runs as your user can
+still change the bridge's own Python code, so these checks do not defend
+against such a process. The account check and the Accessibility identifiers
+have not been tested against a live WeChat.
 
 ## Known limitations
 
@@ -128,6 +165,8 @@ tracks the open hardening items.
   and a screen lock.
 - Register the MCP server with clients and models you trust with your
   messages, and review what a client does with retrieved content.
+- Leave sending off unless you need it. When it is on, read each
+  `send_message` prompt and never choose "always allow".
 - Review diagnostic output before you share it. Diagnostics are redacted
   aggregates by design, and only `search` and MCP results carry personal
   content.

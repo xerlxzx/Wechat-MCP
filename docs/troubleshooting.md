@@ -132,6 +132,29 @@ people ask about most:
 | Every `wechat_bridge` tool returns `invalid_private_state` with `"next_action": "run_discover"` | Setup is incomplete: `serve` started without `config.json`. | Finish setup from `discover` on. The tools work on the next call; then start a new session so the watcher starts. |
 | The assistant lists no `wechat_bridge` tools | The client has not loaded the server, or the path moved. | Run `claude mcp list` or `codex mcp list`, check the path to `.venv/bin/wechat-bridge`, and start a new session. |
 
+## Send errors
+
+These codes come from `send_message`, `send-message` and `send-unblock`, which
+are off unless you turn sending on. The full list is in
+[mcp.md](mcp.md#send-codes). The bridge never retries a send. Do not resend
+after an error or an `unconfirmed` reply until you have checked the chat in
+WeChat.
+
+| You see | What it means | Safe next step |
+| --- | --- | --- |
+| `"state": "unconfirmed"` | The bridge clicked Send but could not see the new message. It may or may not have gone out. The chat is now blocked. | Check the chat in WeChat. Then run `wechat-bridge send-unblock --conversation-id ID` in a terminal and type `unblock`. |
+| `refused_conversation_blocked` | An earlier send to this chat is unconfirmed, or a send stopped half way. | As for `unconfirmed`. |
+| `send_disabled` | `send-message` ran without `--enable-send`. | Add `--enable-send` only if you mean to send. |
+| `send_confirmation_unavailable` | The command has no controlling terminal to ask you. Agents usually have none. | Run the command yourself in a terminal window. |
+| `refused_recipient_ambiguous` | Another contact or chat has the same display name. | Rename one of them in WeChat (a remark is enough), then try again. |
+| `refused_recipient_mismatch` | `recipient_name` differs from the chat's display name. | Use the exact `display_name` from `list_conversations`. |
+| `refused_recipient_not_allowed`, `invalid_send_allowlist` | `send_allowed_conversations` in `config.json` does not hold this chat, or is not a list of conversation IDs. | Edit `config.json` yourself. Remove the key to allow every chat. |
+| `refused_wrong_account` | The running WeChat is signed in to an account other than the configured one. | Sign in to the configured account in WeChat. |
+| `refused_no_accessibility` | The app that runs the client has no Accessibility permission. | Turn it on in System Settings > Privacy & Security > Accessibility, then start a new session. |
+| `refused_draft_present` | The chat's message box already holds text. | Send or clear that draft in WeChat yourself. |
+| `send_helper_unavailable` | `/usr/bin/xcrun swiftc` is missing or the helper build failed. | Run `xcode-select --install`. |
+| `throttled`, `duplicate_send` | One send every 3 seconds, 30 per hour, and the same text to the same chat once in 10 minutes. | Stop. Ask the user before you send again. |
+
 ## Symptoms without an error code
 
 | You see | What it means | Safe next step |

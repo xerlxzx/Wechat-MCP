@@ -159,7 +159,7 @@ Steps 6 and 7 run at query time and never touch the source databases.
 | WeChat media | Read through no-follow descriptors; never modified | `attachments/resolver.py` |
 | Private state | Owner-only, symlink-rejecting, atomic writes | `core/config.py` |
 | Query time | No decrypt, no import, no source read | `search/` reads the archive only |
-| MCP surface | Ten read-only tools; no SQL, shell, send or arbitrary path | `mcp/server.py` tool set |
+| MCP surface | Ten read-only tools by default; no SQL, shell or arbitrary path; `send_message` only with `serve --enable-send` | `mcp/server.py` tool set |
 
 Setup is the one exception to "never touches WeChat". It launches a signed
 copy of the app under LLDB, once. See [setup.md](setup.md).
