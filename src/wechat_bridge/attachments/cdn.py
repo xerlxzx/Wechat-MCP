@@ -575,7 +575,7 @@ def download(config: Config, attachment_id: str, *, source, output_dir: Path | N
     """Download, decrypt, verify and save one attachment from the CDN; the result carries the warning.
 
     source(config, attachment_id) returns (AttachmentRef, decoded message payload bytes);
-    see mcp/cdn_source.py. Without output_dir the file goes to the private
+    ToolService.cdn_download passes LiveRepository.message_payload. Without output_dir the file goes to the private
     cdn-downloads folder of the state directory. An earlier download of the same id
     stops the call before the network. Raises cdn_download_disabled first when the
     option is off, then cdn_fields_missing, cdn_url_refused, cdn_output_refused,

@@ -709,6 +709,7 @@ Codes a tool call can return:
 | `cdn_too_large` | The declared or received size passed the cap |
 | `cdn_decrypt_failed` | The decrypt failed, or the size or MD5 does not match the XML |
 | `cdn_output_exists`, `cdn_output_refused`, `cdn_write_failed` | A file for this attachment exists, the folder is a symlink or missing, or the write failed |
+| `invalid_id`, `source_busy`, `payload_too_large`, `malformed_compression`, `unsupported_compression` | `download_from_cdn` can also return these from its live read of the message: a malformed attachment ID, a locked database (retried once or twice inside the call budget first), or a message payload that is too large or whose compression cannot be read |
 | `internal_error` | Any other failure |
 
 When an attachment exists but its bytes are not deliverable, `get_attachment`

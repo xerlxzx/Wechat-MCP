@@ -175,10 +175,12 @@ class ToolService:
         """EXPERIMENTAL, untested: download one missing original from the CDN as a new private file.
 
         The MCP tool never passes output_dir, so its files go to the state folder.
-        Raises cdn_download_disabled unless the person turned the option on in a terminal.
+        Raises cdn_download_disabled unless the person turned the option on in a terminal. The message
+        payload is read through self.queries, so the read keeps the call budget, the source_busy retry and
+        the in-memory indexes; the download itself runs after that read and is never retried.
         """
-        from .cdn_source import message_xml
-        return cdn.download(self.config, attachment_id, source=message_xml, output_dir=output_dir)
+        return cdn.download(self.config, attachment_id, output_dir=output_dir,
+                            source=lambda config, attachment_id: self.queries.message_payload(attachment_id))
 
     def attachment(self, attachment_id: str, *, representation: str = 'auto', max_bytes: int = DEFAULT_CONTENT_BYTES, generation: int | None = None, offset: int | None = None) -> tuple:
         """Return (metadata, bytes or None) for one attachment, at most max_bytes.

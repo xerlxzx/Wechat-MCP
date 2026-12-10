@@ -31,16 +31,14 @@ def no_network(monkeypatch):
 
 
 def cdn_case(tmp_path, monkeypatch, *, enabled=True):
-    from wechat_bridge.archive.importer import refresh_archive
+    """A synthetic account read live: no archive exists, and the image message holds CDN fields."""
     from wechat_bridge.core.config import write_private_json
     from wechat_bridge.mcp.service import ToolService
-    from tests.integration.test_importer import factory
     case = proof_case(tmp_path)
     xml = (f'<msg><img aeskey="{KEY.hex()}" cdnbigimgurl="{URL}" hdlength="{len(JPEG)}" '
            f'md5="{hashlib.md5(JPEG).hexdigest()}" /></msg>')
     with Engine(case.config.account_root / "db_storage/message/message_0.db") as writer:
         writer.run(f"UPDATE {TABLE} SET message_content='{xml}' WHERE local_id=3")
-    refresh_archive(case.config, adapter_factory=factory)
     if enabled:
         write_private_json(case.config.state_dir / cdn.STATE_FILE, {"version": 1, "enabled": True})
     requests = []
@@ -50,20 +48,9 @@ def cdn_case(tmp_path, monkeypatch, *, enabled=True):
         return encrypt(JPEG)
     monkeypatch.setattr(cdn, "fetch", fake_fetch)
     service = ToolService(case.config)
+    assert not (case.config.state_dir / "archive.sqlite3").exists()
     ids = {item["kind"]: item["attachment_id"] for item in service.queries.list_attachments()["items"]}
     return case, service, ids, requests
-
-
-def test_source_seam_reads_the_message_xml_of_one_attachment(tmp_path, monkeypatch):
-    from wechat_bridge.mcp.cdn_source import message_xml
-    case, _, ids, _ = cdn_case(tmp_path, monkeypatch)
-    ref, data = message_xml(case.config, ids["image"])
-    assert ref.kind == "image" and b"cdnbigimgurl" in data
-    ref, data = message_xml(case.config, ids["file"])
-    assert ref.kind == "file" and b"<appmsg>" in data
-    with pytest.raises(BridgeError) as caught:
-        message_xml(case.config, "attachment_" + "0" * 64)
-    assert caught.value.code == "attachment_not_found"
 
 
 def test_service_downloads_into_the_private_state_folder(tmp_path, monkeypatch):
@@ -148,3 +135,21 @@ def test_service_download_runs_through_the_real_fetch(tmp_path, monkeypatch):
     assert result["verification_basis"] == "md5_and_size" and requests == []
     assert connect.calls == [((PUBLIC, 443), cdn.CONNECT_TIMEOUT)] and context.names == [HOST]
     assert connect.sockets[0].closed
+
+
+def test_the_payload_read_keeps_the_call_budget_and_the_busy_retry(tmp_path, monkeypatch):
+    from wechat_bridge.core import budget
+    from wechat_bridge.search.live import LiveRepository
+    case, service, ids, requests = cdn_case(tmp_path, monkeypatch)
+    service._sleep = lambda seconds: None
+    real, seen = LiveRepository.message_payload, []
+
+    def flaky(self, attachment_id):
+        seen.append(budget.deadline())
+        if len(seen) == 1:
+            raise BridgeError("source_busy")
+        return real(self, attachment_id)
+    monkeypatch.setattr(LiveRepository, "message_payload", flaky)
+    result = service.cdn_download(ids["image"])
+    assert len(seen) == 2 and all(deadline is not None for deadline in seen)
+    assert requests == [(URL, len(JPEG) + 16)] and result["size"] == len(JPEG)
