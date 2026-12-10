@@ -18,6 +18,11 @@ dependencies = [
 [project.scripts]
 wechat-bridge = "wechat_bridge.cli:main"
 
+[project.optional-dependencies]
+heif = [
+    "pillow-heif==1.9.0",
+]
+
 [dependency-groups]
 dev = ["pytest>=8"]
 
