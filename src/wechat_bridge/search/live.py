@@ -879,43 +879,19 @@ class LiveRepository:
         """
         valid_id(attachment_id, 'attachment')
         with self._source() as adapter:
-            return self._locate_attachment(adapter, attachment_id)[0]
-
-    def _locate_attachment(self, adapter, attachment_id):
-        """(AttachmentRef, (relative path, table, local_id) of its message); raises attachment_not_found."""
-        _, people = self._people(adapter)
-        hardlinks = self._hardlinks(adapter)
-        try:
-            for force in (False, True):
-                state = self._attachment_index(adapter, people, force=force)
-                locations = [state['locations'][w] for w in state['index'].get(prefix(attachment_id))]
-                for location, refs in self._refs_at(adapter, people, locations).items():
-                    for ref in refs:
-                        if ref.attachment_id == attachment_id:
-                            return ref, location
-            raise BridgeError('attachment_not_found')
-        finally:
-            self._keep_hardlinks(adapter, hardlinks)
-
-    def attachment_message_row(self, attachment_id: str) -> tuple:
-        """(AttachmentRef, raw source row of its message) for one attachment, read in the same call.
-
-        The row holds local_type, message_content (as bytes) and WCDB_CT_message_content. It is for in-process
-        use only (the experimental CDN download reads the message XML from it) and never leaves the process.
-        Raises invalid_id, attachment_not_found, message_not_found and the source read codes.
-        """
-        valid_id(attachment_id, 'attachment')
-        with self._source() as adapter:
-            ref, (relative, table, local_id) = self._locate_attachment(adapter, attachment_id)
-            schema = next((s for s in self._shards(adapter) if s.relative_path == relative), None)
-            if schema is None or not schema.table(table):
-                raise BridgeError('message_not_found')
-            with adapter._open(relative) as reader, reader.transaction() as tx:
-                rows = tx.query('SELECT local_type,CAST(message_content AS BLOB) AS message_content,WCDB_CT_message_content FROM '
-                                + schema.quote_table(table) + ' WHERE local_id=? LIMIT 2', (local_id,), max_rows=2)
-            if len(rows) != 1:
-                raise BridgeError('message_not_found')
-            return ref, rows[0]
+            _, people = self._people(adapter)
+            hardlinks = self._hardlinks(adapter)
+            try:
+                for force in (False, True):
+                    state = self._attachment_index(adapter, people, force=force)
+                    locations = [state['locations'][w] for w in state['index'].get(prefix(attachment_id))]
+                    for refs in self._refs_at(adapter, people, locations).values():
+                        for ref in refs:
+                            if ref.attachment_id == attachment_id:
+                                return ref
+                raise BridgeError('attachment_not_found')
+            finally:
+                self._keep_hardlinks(adapter, hardlinks)
 
     # ---- send ---------------------------------------------------------------------------------------------------
 

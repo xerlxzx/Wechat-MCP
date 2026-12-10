@@ -31,13 +31,16 @@ def no_network(monkeypatch):
 
 
 def cdn_case(tmp_path, monkeypatch, *, enabled=True):
+    from wechat_bridge.archive.importer import refresh_archive
     from wechat_bridge.core.config import write_private_json
     from wechat_bridge.mcp.service import ToolService
+    from tests.integration.test_importer import factory
     case = proof_case(tmp_path)
     xml = (f'<msg><img aeskey="{KEY.hex()}" cdnbigimgurl="{URL}" hdlength="{len(JPEG)}" '
            f'md5="{hashlib.md5(JPEG).hexdigest()}" /></msg>')
     with Engine(case.config.account_root / "db_storage/message/message_0.db") as writer:
         writer.run(f"UPDATE {TABLE} SET message_content='{xml}' WHERE local_id=3")
+    refresh_archive(case.config, adapter_factory=factory)
     if enabled:
         write_private_json(case.config.state_dir / cdn.STATE_FILE, {"version": 1, "enabled": True})
     requests = []
@@ -47,7 +50,6 @@ def cdn_case(tmp_path, monkeypatch, *, enabled=True):
         return encrypt(JPEG)
     monkeypatch.setattr(cdn, "fetch", fake_fetch)
     service = ToolService(case.config)
-    assert not (case.config.state_dir / "archive.sqlite3").exists()  # Every read is live.
     ids = {item["kind"]: item["attachment_id"] for item in service.queries.list_attachments()["items"]}
     return case, service, ids, requests
 
