@@ -117,7 +117,8 @@ synced on the same account, the checks were repeated:
 
 Not checked for 270348: retrieval of an original image or an ordinary file
 written by 4.2.0 (none was local), and the LLDB setup capture. Use 4.2.0 only
-with keys saved before the update.
+with keys saved before the update. Setup refuses 4.2.0 with
+`setup_build_unvalidated`.
 
 ## Format support
 

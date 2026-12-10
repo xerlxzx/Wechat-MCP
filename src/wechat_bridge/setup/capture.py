@@ -7,7 +7,7 @@ from ..core.config import read_private_json, write_private_json
 from ..core.errors import BridgeError
 from ..source.discovery import discover
 from ..source.keys import KeyEntry, KeyManifest, verify_keys, publish_verified_manifest
-from .prepare import SetupPlan, fingerprint, update_journal
+from .prepare import SetupPlan, fingerprint, require_validated_build, update_journal
 from .recovery import _recover_setup
 from .lock import setup_lock, check_active_plan
 
@@ -23,7 +23,8 @@ class CaptureResult:
 def run_capture(plan: SetupPlan, *, backend=None) -> CaptureResult:
     """Capture and verify keys from a signed copy, then always run recovery, under the setup lock.
 
-    Raises setup_busy, setup_recovery_required, setup_plan_stale or client_exit_required.
+    Raises setup_busy, setup_recovery_required, setup_plan_stale, client_exit_required,
+    source_version_unavailable or setup_build_unvalidated.
     Other failures return as a status code.
     """
     with setup_lock(plan.config):
@@ -41,6 +42,8 @@ def _run_capture(plan: SetupPlan, *, backend=None) -> CaptureResult:
         raise BridgeError("setup_plan_stale")
     if backend.is_running(plan.app_path):
         raise BridgeError("client_exit_required")
+    # Checked before the active marker, so a refusal leaves nothing to recover.
+    require_validated_build(plan.app_path)
     # The active marker blocks other plans until recovery clears it.
     write_private_json(plan.config.state_dir / "setup/active.json", {"plan_id": plan.plan_id})
     status, candidate_path = "capture_failed", None

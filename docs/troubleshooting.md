@@ -36,6 +36,7 @@ returns the same fields plus the saved key count.
 | `source_version_unavailable` | The bridge could not read `/Applications/WeChat.app/Contents/Info.plist`. | Check that WeChat is installed in `/Applications`, then run `doctor`. |
 | `unsupported_schema` | The database layout differs from the tested build. | Run `inspect-schema` and report the code. Do not run setup. |
 | `setup_prerequisites_missing` | The Mac is not arm64, or the command runs as root. | Run `setup prepare` as your normal user on an Apple silicon Mac. |
+| `setup_build_unvalidated` | `setup prepare` or `setup run` found a WeChat build other than 4.1.15 build 270102 or 270135. Setup capture is not validated on it (4.2.0 build 270348 included). Nothing was copied or launched. | Do not retry and do not downgrade. Existing keys stay. Stop and report. |
 | `setup_command_failed` | An Apple tool (`lldb`, `codesign`, `ditto` or the system `python3`) failed. | Run `xcode-select --install`, then start again from `setup prepare`. |
 | `client_exit_required` | A WeChat process is running. | Quit WeChat yourself (Cmd+Q), confirm with `pgrep -x WeChat`, then rerun `setup run`. Do not kill the process. |
 | `setup_plan_stale`, `invalid_setup_plan` | The plan expired after one hour, WeChat or its databases changed, or the plan id is wrong. | Run `setup prepare` again and use the new `plan_id`. |

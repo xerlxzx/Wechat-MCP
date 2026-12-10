@@ -28,6 +28,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   failure, such as `capture_breakpoint_failed` or `capture_source_symlink`,
   in place of `capture_failed`. `capture_failed` remains for unknown causes.
   See the failure table in `docs/setup.md`.
+- `setup prepare` and `setup run` now refuse every WeChat build except 4.1.15
+  builds 270102 and 270135 with `setup_build_unvalidated`, before they copy or
+  launch anything. This includes 4.2.0 build 270348, which still reads with
+  keys saved before the update.
 
 ## [0.1.2] - 2026-10-24
 
