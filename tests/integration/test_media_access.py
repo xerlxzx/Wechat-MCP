@@ -183,6 +183,7 @@ def test_a_modified_file_is_refused_on_a_later_page(tmp_path, monkeypatch):
 
 
 def test_a_changed_identity_forces_a_full_verify(tmp_path, monkeypatch):
+    import os
     from tests.integration.test_attachment_io import ref
     from tests.support.schemas import account_case
     from wechat_bridge.attachments.resolver import DigestCache, resolve_attachment
@@ -201,6 +202,12 @@ def test_a_changed_identity_forces_a_full_verify(tmp_path, monkeypatch):
     path.write_bytes(b'evil')  # same size, wrong digest: verified again and refused
     assert read() == ('identity_mismatch', None) and len(calls) == 3
     assert read() == ('identity_mismatch', None) and len(calls) == 4  # a refusal is never cached
+    path.write_bytes(b'test')
+    assert read() == ('original_available', b'test') and len(calls) == 5
+    replacement = path.with_name('replacement.bin')
+    replacement.write_bytes(b'evil')  # new inode, same size, different bytes
+    os.replace(replacement, path)
+    assert read() == ('identity_mismatch', None) and len(calls) == 6
 
 
 def test_a_swapped_file_is_refused(tmp_path, monkeypatch):
