@@ -78,3 +78,30 @@ def test_validly_signed_but_ill_shaped_payloads_are_rejected(payload):
 def test_forge_helper_accepts_a_valid_payload():
     from wechat_bridge.search.cursor import decode_cursor
     assert decode_cursor(forge({"v": 1, "g": 3, "b": "bound", "last": [1, 2, 3, 4]}), KEY, "bound") == (3, [1, 2, 3, 4])
+
+
+def test_live_cursor_round_trips_and_refuses_another_contract():
+    from wechat_bridge.core.errors import BridgeError
+    from wechat_bridge.search.cursor import binding, decode_live_cursor, encode_live_cursor
+    key = b'k' * 32
+    bound = binding('timeline', {'conversation_id': None}, 50)
+    token = encode_live_cursor(key, bound, [1700000000, 'message_' + 'a' * 64])
+    assert decode_live_cursor(token, key, bound) == [1700000000, 'message_' + 'a' * 64]
+    for other in (binding('timeline', {'conversation_id': None}, 51), 'x'):
+        with pytest.raises(BridgeError, match='invalid_cursor'):
+            decode_live_cursor(token, key, other)
+    with pytest.raises(BridgeError, match='invalid_cursor'):
+        decode_live_cursor(token, b'j' * 32, bound)
+    with pytest.raises(BridgeError, match='invalid_cursor'):
+        decode_live_cursor(token[:-2], key, bound)
+
+
+def test_an_archive_cursor_on_a_live_path_is_expired_not_invalid():
+    from wechat_bridge.core.errors import BridgeError
+    from wechat_bridge.search.cursor import binding, decode_live_cursor, encode_cursor
+    key = b'k' * 32
+    bound = binding('contacts', {'query': ''}, 50)
+    with pytest.raises(BridgeError, match='cursor_expired'):
+        decode_live_cursor(encode_cursor(key, 3, bound, ['contact_' + 'a' * 64]), key, bound)
+    with pytest.raises(BridgeError, match='invalid_cursor'):
+        decode_live_cursor(encode_cursor(b'j' * 32, 3, bound, ['contact_' + 'a' * 64]), key, bound)
