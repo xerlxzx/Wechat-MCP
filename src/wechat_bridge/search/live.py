@@ -101,6 +101,23 @@ def _budget(items):
             raise BridgeError('content_too_large')
 
 
+# ---- unread counts and recency -----------------------------------------------------------------
+# Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
+
+# Session activity of a conversation without a SessionTable row: no unread count, no time, sorts last.
+NO_ACTIVITY = (None, None, NO_TIME, ())
+
+
+def _activity_item(record, activity, missing):
+    """A public conversation item with unread_count and last_timestamp; codes say why a value is null."""
+    unread, stamp, _, codes = activity
+    if missing:
+        codes = (*codes, 'session_activity_unavailable')
+    item = _public(record) | {'unread_count': unread, 'last_timestamp': stamp}
+    item['diagnostic_codes'] = list(dict.fromkeys((*item.get('diagnostic_codes', ()), *codes)))
+    return item
+
+
 class IdIndex:
     """64-bit ID prefixes to int values: a sorted base in two arrays plus an unsorted tail of recent additions.
 
@@ -561,20 +578,48 @@ class LiveRepository:
             token = self._token(bound, [selected[limit - 1]['contact_id']]) if len(selected) > limit else None
             return self._result(items, next_cursor=token)
 
-    def list_conversations(self, query: str = '', *, kind: str | None = None, limit: int = DEFAULT_RECORDS, cursor: str | None = None) -> dict:
-        """Conversations by name substring in conversation ID order, optionally direct or group only; raises invalid_filter."""
-        if kind not in (None, 'direct', 'group'):
+    def list_conversations(self, query: str = '', *, kind: str | None = None, unread_only: bool = False, sort: str = 'name',
+                           limit: int = DEFAULT_RECORDS, cursor: str | None = None) -> dict:
+        """Conversations by name substring, each with unread_count and last_timestamp read from session.db at call time.
+
+        kind keeps direct or group conversations only; unread_only keeps those with unread messages. sort 'name'
+        is conversation ID order; 'recent' is last activity newest first, then conversation ID. Raises
+        invalid_filter, invalid_sort, and session_activity_unavailable when unread_only or sort='recent' needs a
+        column that this build's SessionTable lacks.
+        """
+        if kind not in (None, 'direct', 'group') or type(unread_only) is not bool:
             raise BridgeError('invalid_filter')
+        if sort not in ('name', 'recent'):
+            raise BridgeError('invalid_sort')
         valid_limit(limit); query = query_text(query)
-        bound = binding('conversations', {'kind': kind, 'query': query}, limit)
+        filters = {'kind': kind, 'query': query}
+        # Only options that are set enter the binding, so a default call binds its cursor as before.
+        if unread_only:
+            filters['unread_only'] = True
+        if sort != 'name':
+            filters['sort'] = sort
+        bound = binding('conversations', filters, limit)
         last = self._cursor(cursor, bound)
         with self._source() as adapter:
             _, people = self._people(adapter)
-            selected = [r for r in people['records'] if (not query or query in r['search_text']) and (kind is None or r['kind'] == kind)
-                        and (not last or r['conversation_id'] > last[0])][:limit + 1]
-            items = [_public(r) for r in selected[:limit]]
+            missing, activity = self._activity(adapter, unread_only=unread_only, recent=sort == 'recent')
+            records = [(r, activity.get(r['source_username'], NO_ACTIVITY)) for r in people['records']
+                       if (not query or query in r['search_text']) and (kind is None or r['kind'] == kind)]
+            if unread_only:
+                records = [(r, a) for r, a in records if (a[0] or 0) > 0]
+            if sort == 'recent':
+                records.sort(key=lambda p: (-p[1][2], p[0]['conversation_id']))
+                if last:
+                    records = [(r, a) for r, a in records if (-a[2], r['conversation_id']) > (-last[0], last[1])]
+                key_of = lambda p: [p[1][2], p[0]['conversation_id']]
+            else:
+                if last:
+                    records = [(r, a) for r, a in records if r['conversation_id'] > last[0]]
+                key_of = lambda p: [p[0]['conversation_id']]
+            selected = records[:limit + 1]
+            items = [_activity_item(r, a, missing) for r, a in selected[:limit]]
             _budget(items)
-            token = self._token(bound, [selected[limit - 1]['conversation_id']]) if len(selected) > limit else None
+            token = self._token(bound, key_of(selected[limit - 1])) if len(selected) > limit else None
             return self._result(items, next_cursor=token)
 
     def get_conversation(self, conversation_id: str) -> dict:
@@ -1134,6 +1179,21 @@ class LiveRepository:
             if conversation_id is not None:
                 self._people(adapter)  # Sets adapter._conversations, which adapter.conversation() then reads.
             return run_sql(adapter, query, database=database, conversation_id=conversation_id, raw=raw)
+
+    # ---- unread counts and recency ---------------------------------------------------------------
+
+    def _activity(self, adapter, *, unread_only=False, recent=False):
+        """(missing columns, {username: (unread_count, last_timestamp, sort, codes)}) of SessionTable.
+
+        Kept apart from contacts and conversations and keyed on session.db alone, so a new message re-reads
+        only this small table. Raises session_activity_unavailable, with the missing column as reason, when
+        unread_only or recent needs a column this build lacks: an empty page or zeros would look like an answer.
+        """
+        missing, activity = self._cached('activity', file_signature(adapter, (SESSION_DB,)), adapter.session_activity)
+        for column, needed in (('unread_count', unread_only), ('last_timestamp', recent)):
+            if needed and column in missing:
+                raise BridgeError('session_activity_unavailable', reason=column + '_missing')
+        return missing, activity
 
     # ---- status -------------------------------------------------------------------------------------------------
 

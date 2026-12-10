@@ -215,9 +215,10 @@ def create_server(config, *, watch=True, state_dir=None, enable_send=False, send
         return _invoke(lambda: _status_fields(ready.status(), ready.config, enable_send))
 
     @tool
-    def list_conversations(query: NameQuery = '', kind: str | None = None, limit: RecordLimit = DEFAULT_RECORDS, cursor: str | None = None) -> CallToolResult:
-        """List local conversations; default50/max200; follow next_cursor for more."""
-        return _invoke(lambda: service.queries.list_conversations(query, kind=kind, limit=limit, cursor=cursor))
+    def list_conversations(query: NameQuery = '', kind: str | None = None, unread_only: StrictFlag = False, sort: str = 'name',
+                           limit: RecordLimit = DEFAULT_RECORDS, cursor: str | None = None) -> CallToolResult:
+        """List local conversations with unread_count and last_timestamp; unread_only keeps chats with unread messages; sort='recent' puts the newest activity first (default 'name'); default50/max200; follow next_cursor for more."""
+        return _invoke(lambda: service.queries.list_conversations(query, kind=kind, unread_only=unread_only, sort=sort, limit=limit, cursor=cursor))
 
     @tool
     def list_contacts(query: NameQuery = '', limit: RecordLimit = DEFAULT_RECORDS, cursor: str | None = None) -> CallToolResult:

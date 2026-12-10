@@ -7,6 +7,7 @@ Live read methods adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
 """
 from array import array
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 import weakref
 import hashlib
 import heapq
@@ -91,11 +92,41 @@ TEXT_INDEX_PREFIX = 8192
 TEXT_INDEX_STATUSES = {"verified": "available", "missing_key": "key_missing", "busy": "busy"}
 # Names are cut in SQL, so one oversized contact row cannot push a page over the reader's result limit.
 MAX_NAME_CHARACTERS = 256
+# Session activity: the SessionTable columns read for unread counts and recency, and the largest plausible count.
+SESSION_ACTIVITY_COLUMNS = ("unread_count", "last_timestamp")
+MAX_UNREAD = 1_000_000
 
 
 def _capped(column):
     """A select item that keeps at most MAX_NAME_CHARACTERS of a text column; other value types pass unchanged."""
     return f"CASE WHEN typeof({column})='text' THEN substr({column},1,{MAX_NAME_CHARACTERS}) ELSE {column} END AS {column}"
+
+
+def session_activity(row, columns):
+    """(unread_count, last_timestamp, sort key, diagnostic codes) of one SessionTable row; never guesses a value.
+
+    columns are the column names of this build's SessionTable. A missing column gives
+    session_activity_unavailable. A value that is not a plausible integer (a bool, a negative count, a
+    time outside 1..MAX_TIME seconds such as milliseconds) gives session_activity_invalid. last_timestamp
+    is UTC ISO-8601; the sort key is the same time in seconds, or NO_TIME when it is unknown.
+    """
+    codes, unread, last, stamp = [], None, None, None
+    if any(c not in columns for c in SESSION_ACTIVITY_COLUMNS):
+        codes.append("session_activity_unavailable")
+    if "unread_count" in columns:
+        value = row.get("unread_count")
+        if type(value) is int and 0 <= value <= MAX_UNREAD:
+            unread = value
+        elif value is not None:
+            codes.append("session_activity_invalid")
+    if "last_timestamp" in columns:
+        value = row.get("last_timestamp")
+        if type(value) is int and 0 < value <= MAX_TIME:
+            last = value
+            stamp = (datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=value)).isoformat()
+        elif value is not None and value != 0:
+            codes.append("session_activity_invalid")
+    return unread, stamp, (last if last is not None else NO_TIME), tuple(dict.fromkeys(codes))
 
 
 def select_adapter(build: str, schemas: tuple[SchemaDescriptor, ...], *, provisional_version: str | None = None):
@@ -515,6 +546,22 @@ class Wechat41Adapter:
         if len(found) != 1:
             raise BridgeError("conversation_not_found")
         return found[0]
+
+    def session_activity(self):
+        """(missing columns, {username: session_activity() values}) of SessionTable, read at call time.
+
+        missing names the SESSION_ACTIVITY_COLUMNS that this build's SessionTable lacks. Only username and
+        the activity columns that exist are read. The first row of a username wins, as in conversations().
+        """
+        present = frozenset(name for name, _ in self._schemas["session/session.db"].table("SessionTable").columns)
+        missing = tuple(c for c in SESSION_ACTIVITY_COLUMNS if c not in present)
+        columns = ",".join(("username", *(c for c in SESSION_ACTIVITY_COLUMNS if c in present)))
+        found = {}
+        for row in self._rows("session/session.db", "SessionTable", columns=columns):
+            username = self._username(row["username"])
+            if username not in found:
+                found[username] = session_activity(row, present)
+        return missing, found
 
     def memberships(self, conversation_id):
         """Yield recorded group members. Unparsed nickname data becomes diagnostic codes, never guessed names."""

@@ -24,9 +24,26 @@ def both(tmp_path, monkeypatch):
     return QueryRepository(cfg), LiveRepository(cfg, adapter_factory=factory)
 
 
+# Fields only the live path adds: session activity on conversations.
+LIVE_ONLY = {"unread_count", "last_timestamp"}
+
+
+def archive_shape(value):
+    """value without observed_at and the LIVE_ONLY fields; activity diagnostic codes are live-only too."""
+    value = without_times(value)
+    if isinstance(value, dict):
+        value = {k: archive_shape(v) for k, v in value.items() if k not in LIVE_ONLY}
+        if "diagnostic_codes" in value:
+            value["diagnostic_codes"] = [c for c in value["diagnostic_codes"] if not c.startswith("session_activity_")]
+        return value
+    if isinstance(value, list):
+        return [archive_shape(v) for v in value]
+    return value
+
+
 def same(archive_call, live_call, *args, **arguments):
-    archived = without_times(pages(archive_call, *args, **arguments)[0])
-    assert without_times(pages(live_call, *args, **arguments)[0]) == archived
+    archived = archive_shape(pages(archive_call, *args, **arguments)[0])
+    assert archive_shape(pages(live_call, *args, **arguments)[0]) == archived
     return archived
 
 
@@ -61,8 +78,8 @@ def test_context_matches(both):
             for before, after in ((0, 0), (3, 3), (10, 0), (0, 10)):
                 expected = archive.get_context(message["message_id"], before=before, after=after)
                 result = live.get_context(message["message_id"], before=before, after=after)
-                assert without_times(result["items"]) == without_times(expected["items"])
-                assert without_times(result["message"]) == without_times(expected["message"])
+                assert archive_shape(result["items"]) == archive_shape(expected["items"])
+                assert archive_shape(result["message"]) == archive_shape(expected["message"])
 
 
 def test_attachments_match_for_every_filter(both):
