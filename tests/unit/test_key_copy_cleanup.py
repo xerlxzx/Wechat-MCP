@@ -22,7 +22,7 @@ def test_verified_and_recovered_removes_both_copies(tmp_path):
     assert not any(p.exists() for p in copies(plan))
     assert (plan.config.state_dir / "keys.json").is_file()
     assert (plan.directory / "plan.json").is_file() and (plan.directory / "journal.json").is_file()
-    assert (plan.directory / "WeChat.disabled").exists()
+    assert not (plan.directory / "WeChat.disabled").exists()
 
 
 def test_partial_coverage_keeps_copies(tmp_path):

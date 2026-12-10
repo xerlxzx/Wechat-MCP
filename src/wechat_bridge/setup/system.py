@@ -1,11 +1,18 @@
-"""macOS subprocess boundary. No UI automation, original re-signing or sudo."""
+"""macOS subprocess boundary. No UI automation, original re-signing or sudo.
+
+The entitlement-preserving re-sign in sign_copy is adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
+"""
 import hashlib
 import os
 from pathlib import Path
 import platform
+import plistlib
+import shutil
 import signal
+import stat
 import subprocess
 import time
+from xml.parsers.expat import ExpatError
 
 from ..core.config import read_private_json, reject_symlinks
 from ..core.errors import BridgeError
@@ -14,6 +21,11 @@ from .lldb_capture import EXIT_CODES
 # Only these fixed codes leave the helper; any other exit status is capture_failed.
 CAPTURE_EXIT_STATUS = {3: "capture_timeout", 4: "capture_process_ended",
                        **{exit_code: code for code, exit_code in EXIT_CODES.items()}}
+# The trial copy's fixed name, and the name it gets once disabled; recovery deletes both.
+COPY_NAME = "WeChat-trial.app"
+DISABLED_NAME = "WeChat.disabled"
+# codesign prints the entitlements of one executable; a larger answer is refused, never parsed.
+ENTITLEMENTS_LIMIT = 1 << 20
 
 
 def command(args, *, timeout=30, env=None):
@@ -51,6 +63,40 @@ def process_identity(pid):
         raise BridgeError("process_inspection_unknown") from None
 
 
+def check_trial_copy(path, app):
+    """Refuse any path but a trial copy outside /Applications; raises invalid_setup_copy.
+
+    Only string checks and an lstat of the copy itself, so the installed app is
+    never opened here.
+    """
+    path = Path(path)
+    if (path.name != COPY_NAME or path == Path(app) or not path.is_absolute()
+            or Path("/Applications") in path.parents):
+        raise BridgeError("invalid_setup_copy")
+    try:
+        if not stat.S_ISDIR(os.lstat(path).st_mode): raise BridgeError("invalid_setup_copy")
+        reject_symlinks(path, "invalid_setup_copy")
+    except OSError:
+        raise BridgeError("invalid_setup_copy") from None
+
+
+def entitlements(path):
+    """The entitlements dictionary of a bundle's main executable; empty when it has none.
+
+    Raises setup_entitlements_mismatch when codesign fails or prints anything
+    other than an XML property-list dictionary.
+    """
+    try:
+        out, _ = command(["/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", str(path)])
+        if len(out) > ENTITLEMENTS_LIMIT: raise ValueError
+        if not out.strip(): return {}
+        value = plistlib.loads(out, fmt=plistlib.FMT_XML)
+    except (BridgeError, ValueError, ExpatError):
+        raise BridgeError("setup_entitlements_mismatch") from None
+    if not isinstance(value, dict): raise BridgeError("setup_entitlements_mismatch")
+    return value
+
+
 class SystemBackend:
     """Subprocess operations for setup on macOS; only the signed copy is ever modified."""
     app = Path("/Applications/WeChat.app")
@@ -81,16 +127,33 @@ class SystemBackend:
         raise BridgeError("process_inspection_unknown")
 
     def copy_bundle(self, app, dest):
-        """Copy the bundle to a new path; raises setup_copy_exists."""
+        """Copy the bundle to a new path; raises setup_copy_exists or setup_copy_failed."""
         if dest.exists(): raise BridgeError("setup_copy_exists")
         reject_symlinks(dest, "unsafe_state_path")
-        command(["/usr/bin/ditto", str(app), str(dest)], timeout=180)
+        try:
+            command(["/usr/bin/ditto", str(app), str(dest)], timeout=180)
+        except BridgeError:
+            raise BridgeError("setup_copy_failed") from None
 
     def sign_copy(self, path):
-        """Ad-hoc sign the trial copy only; refuses the installed app (invalid_setup_copy)."""
-        if path == self.app or path.name != "WeChat-trial.app": raise BridgeError("invalid_setup_copy")
-        command(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", str(path)], timeout=120)
-        command(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(path)], timeout=60)
+        """Ad-hoc sign the trial copy only, keeping the entitlements its copied signature carries.
+
+        Without its entitlements the copy cannot open the WeChat container and
+        exits at launch. Hardened-runtime flags are not kept, so LLDB can start
+        it. Raises invalid_setup_copy (not the trial copy), setup_sign_failed or
+        setup_entitlements_mismatch (the copy's entitlements changed or could
+        not be read).
+        """
+        check_trial_copy(path, self.app)
+        before = entitlements(path)
+        try:
+            command(["/usr/bin/codesign", "--force", "--deep", "--sign", "-",
+                     "--preserve-metadata=entitlements", str(path)], timeout=120)
+            command(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(path)], timeout=60)
+        except BridgeError:
+            raise BridgeError("setup_sign_failed") from None
+        if entitlements(path) != before:
+            raise BridgeError("setup_entitlements_mismatch")
 
     def capture(self, plan):
         """Run the LLDB helper against the copy with a 180 s ceiling.
@@ -152,7 +215,35 @@ class SystemBackend:
         """Rename the trial copy so it cannot launch."""
         if plan.copy_path.exists():
             reject_symlinks(plan.copy_path, "unsafe_state_path")
-            plan.copy_path.rename(plan.directory / "WeChat.disabled")
+            # A disabled copy left by an earlier failed delete would block the rename.
+            if not self._remove(plan, (DISABLED_NAME,)): return
+            plan.copy_path.rename(plan.directory / DISABLED_NAME)
+
+    def remove_copy(self, plan):
+        """Delete the trial copy and its disabled form; True when neither remains.
+
+        Call only after stop_owned confirmed the copy is not running. Never
+        raises: a False answer keeps the plan unrecovered, so recover retries.
+        Only real directories owned by this user, inside the plan directory,
+        are deleted, and the delete does not follow symlinks.
+        """
+        return self._remove(plan, (COPY_NAME, DISABLED_NAME))
+
+    def _remove(self, plan, names):
+        try:
+            reject_symlinks(plan.directory, "unsafe_state_path")
+            for name in names:
+                path = plan.directory / name
+                try:
+                    info = os.lstat(path)
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+                    return False
+                shutil.rmtree(path)
+            return not any(os.path.lexists(plan.directory / name) for name in names)
+        except (BridgeError, OSError):
+            return False
 
     def launch_original(self, app):
         """Start the installed app detached, restoring the pre-setup state."""

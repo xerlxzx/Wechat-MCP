@@ -39,7 +39,7 @@ _GROUPS = {
         "invalid_capture_output", "setup_io_failed", "journal_write_failed"),
     "run_setup_recover": (
         "setup_recovery_required", "setup_copy_exists", "invalid_setup_copy", "capture_output_exists",
-        "manual_restore_required"),
+        "manual_restore_required", "copy_cleanup_failed"),
     "run_archive_refresh": (
         "archive_not_ready", "search_not_ready", "source_changed", "archive_refresh_failed"),
     "retry_later": (
@@ -53,10 +53,11 @@ _GROUPS = {
         "invalid_generation", "invalid_offset", "content_too_large", "result_limit", "invalid_watch_interval",
         "invalid_proof_selection", "synthetic_selection_not_allowed", "unsupported_attachment_kind",
         "conversation_not_found", "contact_not_found", "message_not_found", "attachment_not_found",
-        "group_not_found"),
+        "group_not_found", "unvalidated_build_mismatch"),
     "ask_user": (
         "source_not_found", "source_unreadable", "ui_automation_disabled", "ui_automation_permission_missing",
-        "wechat_window_unavailable", "ui_automation_unverified", "conversation_name_unavailable"),
+        "wechat_window_unavailable", "ui_automation_unverified", "conversation_name_unavailable",
+        "setup_copy_failed", "unvalidated_build_not_confirmed"),
     "wait_for_project_update": (
         "unsupported_build", "setup_build_unvalidated", "unsupported_schema", "unsupported_cipher_version",
         "unsupported_archive_schema"),
@@ -64,6 +65,7 @@ _GROUPS = {
         # Setup failures that must not be retried.
         "setup_prerequisites_missing", "capture_failed", "capture_breakpoint_failed", "capture_arch_unsupported",
         "capture_source_symlink", "capture_no_encrypted_pages", "original_signature_changed",
+        "setup_sign_failed", "setup_entitlements_mismatch",
         # Private state, source integrity and archive invariants.
         "invalid_key_manifest", "private_permissions", "unsafe_state_path", "state_unreadable",
         "state_too_large", "state_write_failed", "state_inside_repository", "unsafe_archive_path",

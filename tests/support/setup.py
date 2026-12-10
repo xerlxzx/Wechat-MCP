@@ -21,6 +21,7 @@ class FakeBackend:
         self.owned_identity = None
         self.current_identity = None
         self.stopped = []
+        self.remove_fails = False
 
     def set_release(self, build, version):
         """Write a synthetic Info.plist for the fake installed app."""
@@ -48,4 +49,9 @@ class FakeBackend:
         return True
     def disable_copy(self, plan):
         if plan.copy_path.exists(): plan.copy_path.rename(plan.directory / "WeChat.disabled")
+    def remove_copy(self, plan):
+        if self.remove_fails: return False
+        for name in ("WeChat-trial.app", "WeChat.disabled"):
+            if (plan.directory / name).exists(): shutil.rmtree(plan.directory / name)
+        return True
     def launch_original(self, app): self.launched += 1; self.running = True
