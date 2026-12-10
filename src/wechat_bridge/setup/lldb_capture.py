@@ -127,6 +127,10 @@ def private_json(path, data):
 
 
 def main():
+    # setup run starts this helper in its own session. Record the parent first: if setup
+    # run dies, the parent changes to launchd (pid 1), and the helper must not hand a
+    # secret to a plan that recovery may already have scrubbed.
+    parent = os.getppid()
     import lldb
     ap = argparse.ArgumentParser()
     ap.add_argument('--exe', required=True)
@@ -153,10 +157,6 @@ def main():
     found = {}
     counts = {'pbkdf_calls':0,'matched_salt_calls':0}
     tally = PassphraseTally()
-    # setup run starts this helper in its own session. If setup run dies, the parent
-    # changes, and the helper must not hand a secret to a plan that recovery may already
-    # have scrubbed.
-    parent = os.getppid()
     os.umask(0o077)
     started = time.monotonic()
     debugger = lldb.SBDebugger.Create()
@@ -248,7 +248,8 @@ def main():
         candidates_error=False
         try: candidates=tally.report(rows,budget=min(60,started+225-time.monotonic()))
         except Exception: candidates,candidates_error=[],True
-        shared = tally.shared_secrets() if found and not candidates_error and os.getppid()==parent else []
+        parent_alive = parent != 1 and os.getppid() == parent
+        shared = tally.shared_secrets() if found and not candidates_error and parent_alive else []
         if shared:
             # One passphrase opens several databases: hand it to setup, which checks it again
             # before it stores it beside keys.json. captured.json is 0600, like the raw keys.
