@@ -36,7 +36,7 @@ search field.
 - WeChat 4.2.0 build 270348 works only with keys that setup saved on 4.1.15
   before the update.
 - Any other 4.x build runs provisionally while its database layout matches the
-  layout that an earlier successful run recorded on this Mac. If it does not
+  layout recorded by the last successful open on this Mac. If it does not
   match, the bridge reports `unsupported_build` and keeps the last archive.
 - A new install on any build other than 270102 or 270135 must stop. It has no
   saved keys, and setup refuses the build. Wait for a project update.
@@ -385,7 +385,7 @@ uv sync --locked
 
 Then start new agent sessions so they run the new version of the server. The
 server's path stays the same, so the registration still works. The saved keys
-stay in place, so setup does not run again. If
+stay in place, so you do not need to run setup again. If
 `uv run wechat-bridge archive-status` then shows a `next_action` other than
 `none`, follow it.
 

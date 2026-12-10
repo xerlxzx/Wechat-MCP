@@ -148,8 +148,8 @@ Steps 6 and 7 run at query time and never touch the source databases.
   never satisfies an original.
 - **Bounds:** attachments of 1 MiB by default and 8 MiB at most, 1 MiB for a
   metadata reply, 12 MiB for a binary reply on the wire.
-- **Errors:** `{"error": "<code>"}`. Unexpected failures become
-  `internal_error` with no chain or path.
+- **Errors:** `{"error": "<code>", "next_action": "<action>"}`. Unexpected
+  failures become `internal_error` with no chain or path.
 
 ## Where read-only holds
 

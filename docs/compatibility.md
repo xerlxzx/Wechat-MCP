@@ -35,7 +35,7 @@ and an adapter change.
 Build 270348 is on the list, so it does not use the provisional rule. Its
 status says that original images, files and setup are not checked on it. A
 build that is not on the list runs only through the rule in
-[Provisional builds](#provisional-builds): the schemas recorded by an earlier
+[Provisional builds](#provisional-builds): the schemas recorded by the last
 successful open must exist and match, so a fresh install on an unlisted build
 is refused. Setup is blocked on every build except 4.1.15 builds 270102 and
 270135 (`SETUP_VALIDATED_BUILDS`), so the fork's setup result on 270604 does
