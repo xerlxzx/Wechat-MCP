@@ -167,3 +167,21 @@ def test_helper_never_presses_a_control_it_cannot_identify():
     clicks = re.findall(r'\bmouseClick\((?!_ )(\w+)', source)
     assert sorted(set(clicks)) == ['b', 'rw']   # rw: the session_item_ row; b: the one 发送 button
     assert 'URLSession' not in source and 'NSPasteboard' not in source and 'keyboardEvent' not in source
+
+
+def test_helper_compares_names_and_text_scalar_by_scalar():
+    """String == is canonical equivalence (NFC equals NFD); the bridge compares code points, so the helper must too."""
+    import re
+    source = SOURCE.read_text(encoding='utf-8')
+    assert 'Array(s.unicodeScalars)' in source
+    assert not re.search(r'(==|!=)\s*(name|text)\b|\b(name|text)\s*(==|!=)', source)
+    assert 'dropFirst("session_item_"' not in source and 'hasPrefix("session_item_")' not in source
+    assert 'same(s?["title"] as? String, name)' in source
+    assert source.count('same(s?["composer_text"] as? String, text)') == 2
+    assert 'rowName($0) == nameScalars' in source
+
+
+def test_names_reach_the_helper_with_their_code_points_unchanged(tmp_path):
+    mac, runner, _ = driver(tmp_path, Runner({'open': {'ok': True}}))
+    mac.open_chat(1, 'Café', 'direct')
+    assert json.loads(runner.runs[-1][1]['input'])['name'] == 'Café'

@@ -4,10 +4,12 @@ Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
 """
 import re
 import time
+import unicodedata
 
 from ..core.errors import BridgeError
 from .driver import UiDriver, UiError, WindowState
 from .log import SendLog
+from .names import emoji_joiner, ignorable, unsafe_name
 
 MAX_TEXT_CHARACTERS = 2000
 CONFIRM_SECONDS = 3.0
@@ -42,17 +44,48 @@ def ui_refusal(code: str) -> str:
     return UI_REFUSALS.get(code, "refused_ui_unavailable")
 
 
+# A message may not hold a code point that can hide or reorder text: every Default_Ignorable_Code_Point and every
+# character in Cc (C0 and C1 controls, except newline), Cf, Zl, Zp, Co, Cn (unassigned in Python's Unicode data) and
+# Cs. Exceptions: U+FE0E and U+FE0F directly after an emoji base (a symbol, So, or a keycap digit, # or * followed by
+# U+20E3), and U+200D between two emoji (names.emoji_joiner).
+_TEXT_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cn", "Cs"})
+_PRESENTATION = ("\ufe0e", "\ufe0f")
+_KEYCAP_BASES = frozenset("0123456789#*")
+
+
+def _presentation_selector(text: str, index: int) -> bool:
+    if index == 0:
+        return False
+    before = text[index - 1]
+    if unicodedata.category(before) == "So":
+        return True
+    return before in _KEYCAP_BASES and text[index + 1:index + 2] == "\u20e3"
+
+
+def _hidden(text: str, index: int) -> bool:
+    c = text[index]
+    if c == "\n" or not (unicodedata.category(c) in _TEXT_CATEGORIES or ignorable(c)):
+        return False
+    if c in _PRESENTATION:
+        return not _presentation_selector(text, index)
+    if c == "\u200d":
+        return not emoji_joiner(text, index)
+    return True
+
+
 def check_text(text) -> str:
-    """Non-empty text of at most 2000 characters with no control character except newline; raises invalid_text."""
+    """Non-empty text of at most 2000 characters with no code point that can hide or reorder text (see
+    _TEXT_CATEGORIES); raises invalid_text."""
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT_CHARACTERS:
         raise BridgeError("invalid_text")
-    if any(ord(c) < 32 and c != "\n" or ord(c) == 127 for c in text):
+    if any(_hidden(text, i) for i in range(len(text))):
         raise BridgeError("invalid_text")
     return text
 
 
 def title_matches(state: WindowState, name: str, kind: str) -> bool:
-    # Exact title; a group also shows a member-count label, a direct chat never does.
+    # Exact title, compared code point by code point like the helper (no normalization, so a look-alike title never
+    # matches); a group also shows a member-count label, a direct chat never does.
     return state.title == name and (state.count_label is not None) == (kind == "group")
 
 
@@ -80,11 +113,15 @@ class Sender:
             raise BridgeError("invalid_id")
         if not isinstance(recipient_name, str) or not recipient_name:
             raise BridgeError("refused_recipient_mismatch")
+        if unsafe_name(recipient_name):
+            raise BridgeError("refused_recipient_name_unsafe")
         self.check_allowlist(conversation_id)
         recipient = self.resolve(conversation_id)
         name, kind = recipient.display_name, recipient.kind
         if not name or kind not in ("direct", "group"):
             raise BridgeError("refused_recipient_unnamed")
+        if unsafe_name(name):
+            raise BridgeError("refused_recipient_name_unsafe")
         if recipient.name_count != 1:
             raise BridgeError("refused_recipient_ambiguous")
         if recipient_name != name:

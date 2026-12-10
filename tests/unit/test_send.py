@@ -11,7 +11,7 @@ from wechat_bridge.core.errors import BridgeError
 from wechat_bridge.send.driver import PressUncertain, UiError, WindowState
 from wechat_bridge.send.log import MAX_PER_HOUR, SendLog, digest
 from wechat_bridge.send.recipient import Recipient
-from wechat_bridge.send.sender import UNCONFIRMED, Sender, ui_refusal
+from wechat_bridge.send.sender import UNCONFIRMED, Sender, check_text, ui_refusal
 
 CONV = 'conversation_' + 'a' * 64
 OTHER = 'conversation_' + 'b' * 64
@@ -100,11 +100,38 @@ def test_sent_direct_and_group_chat_in_order_on_the_checked_process(tmp_path):
     assert sender.send(CONV, 'Team', 'hi')['state'] == 'sent'
 
 
-@pytest.mark.parametrize('text', ['', '   ', 'x' * 2001, 'a\x00b', 'a\rb', 'tab\there', 'del\x7f', 5])
+@pytest.mark.parametrize('text', ['', '   ', 'x' * 2001, 'a\x00b', 'a\rb', 'tab\there', 'del\x7f', 5,
+    'c1\x9b', 'nel\x85',                                                     # C1 controls
+    'a\u202eb', 'a\u202ab', 'a\u2066b', 'a\u2069b', 'a\u200eb', 'a\u200fb', 'a\u061cb',     # bidi controls
+    'a\U000e0001b', 'a\U000e0041b', 'a\U000e007fb',                         # tag characters
+    'a\U000e0100b', 'a\U000e01efb',                                         # variation selectors supplement
+    'a\ue000b', 'a\U000f0000b',                                             # private use (Co)
+    'a\ufdd0b', 'a\uffffb', 'a\U000e0080b',                                 # noncharacters and unassigned (Cn)
+    'a\ud800b', 'a\udfffb',                                                 # lone surrogates
+    'a\u200bb', 'a\u200cb', 'a\u2060b', 'a\u2061b', 'a\u2062b', 'a\u2063b', 'a\u2064b',   # zero-width
+    'a\ufeffb', 'a\u180eb', 'a\u00adb',                                     # BOM, Mongolian separator, soft hyphen
+    'a\u200db', '\u200d\U0001f600', '\U0001f600\u200d', '\u4f60\u200d\u597d',     # ZWJ outside an emoji pair
+    'a\ufe00b', 'a\ufe0db', 'a\ufe0f', 'a\ufe0e', '\ufe0fa', '\u4f60\ufe0f', '1\ufe0f',     # variation selectors off an emoji
+    'a\u2028b', 'a\u2029b',                                                 # line and paragraph separators (Zl, Zp)
+    'a\u3164b', 'a\u115fb', 'a\u1160b', 'a\uffa0b',                         # Hangul fillers (default ignorable)
+    'a\ufff9b', 'a\ufffab', 'a\ufffbb',                                     # interlinear annotation (Cf)
+    'a\U0001d173b', 'a\U0001d17ab', 'a\u034fb', 'a\u17b4b',                 # other default ignorables
+    'a\U000e0020b', 'a\U000e0fffb',                                        # tag and ignorable plane-14 tail
+])
 def test_invalid_text_is_refused_before_any_ui_step(tmp_path, text):
     sender, driver, *_ = build(tmp_path)
     assert code(lambda: sender.send(CONV, 'Alice', text)) == 'invalid_text'
     assert driver.calls == []
+
+
+@pytest.mark.parametrize('text', [
+    '\u4f60\u597d\uff0c\u4e16\u754c', 'hello\nworld', '\u2764\ufe0f', '\u263a\ufe0e',
+    '\U0001f468\u200d\U0001f469\u200d\U0001f467', '\U0001f469\U0001f3fd\u200d\U0001f4bb',
+    '\U0001f3f3\ufe0f\u200d\U0001f308', 'caf\u0065\u0301', '\u00a9\ufe0f', '1\ufe0f\u20e3', '#\ufe0f\u20e3',
+    '\u4f60\u597d\n\u2764\ufe0f\n', 'a b\u3000c',
+])
+def test_emoji_joiners_variation_selectors_and_cjk_are_accepted(text):
+    assert check_text(text) == text
 
 
 @pytest.mark.parametrize('kwargs, given, expected', [
@@ -114,6 +141,13 @@ def test_invalid_text_is_refused_before_any_ui_step(tmp_path, text):
     ({'count': 0}, 'Alice', 'refused_recipient_ambiguous'),
     ({}, 'alice', 'refused_recipient_mismatch'),
     ({}, 'Alice ', 'refused_recipient_mismatch'),
+    ({}, 'Alice\u200b', 'refused_recipient_name_unsafe'),
+    ({}, 'Alice\u202e', 'refused_recipient_name_unsafe'),
+    ({'name': 'Alice\u200b'}, 'Alice\u200b', 'refused_recipient_name_unsafe'),
+    ({'name': '\u202eecilA'}, '\u202eecilA', 'refused_recipient_name_unsafe'),
+    ({'name': 'Alice\u200b', 'count': 2}, 'Alice', 'refused_recipient_name_unsafe'),
+    ({}, '\uff21\uff4c\uff49\uff43\uff45', 'refused_recipient_mismatch'),
+    ({}, 'Alice\ufe0f', 'refused_recipient_mismatch'),
     ({'allowed': {OTHER}}, 'Alice', 'refused_recipient_not_allowed'),
 ])
 def test_recipient_binding_refusals_touch_nothing(tmp_path, kwargs, given, expected):
@@ -163,6 +197,13 @@ def test_wrong_chat_and_draft_are_refused_without_writing(tmp_path, driver, expe
     assert code(lambda: sender.send(CONV, 'Alice', 'hi')) == expected
     assert not any(c.startswith('set:') or c == 'click' for c in driver.calls)
     assert [e['event'] for e in events(log)] == ['refused'] and log.blocks() == {}
+
+
+@pytest.mark.parametrize('title', ['Alice\u200b', 'Alice ', 'alice', '\uff21\uff4c\uff49\uff43\uff45', 'Ali\u0063\u0327e'])
+def test_a_look_alike_window_title_is_the_wrong_chat(tmp_path, title):
+    sender, driver, *_ = build(tmp_path, driver=Fake(open_title=title))
+    assert code(lambda: sender.send(CONV, 'Alice', 'hi')) == 'refused_wrong_chat'
+    assert not any(c.startswith('set:') for c in driver.calls)
 
 
 def test_composer_that_does_not_take_the_text_is_cleared_and_refused(tmp_path):
