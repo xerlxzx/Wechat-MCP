@@ -5,9 +5,10 @@ private state directory. Every ordinary read afterwards uses the saved keys.
 
 Supported environment: macOS on Apple silicon (arm64), WeChat 4.1.15 builds
 270102 and 270135 (`SUPPORTED_RELEASES` in
-`src/wechat_bridge/adapters/wechat_4_1.py`). WeChat 4.2.0 build 270348 is
+`src/wechat_bridge/source/release.py`). WeChat 4.2.0 build 270348 is
 accepted provisionally, and only with keys saved under 4.1.15 before the
-update. Setup capture is not validated on 4.2.0.
+update. Setup capture is not validated on 4.2.0, so `setup prepare` and
+`setup run` refuse it with `setup_build_unvalidated`.
 The number of required databases is four fixed databases plus one per message
 shard, so it differs between accounts (see [compatibility.md](compatibility.md)).
 
@@ -32,13 +33,14 @@ shard, so it differs between accounts (see [compatibility.md](compatibility.md))
 | `setup_required` (no `keys.json`) | Run setup, on WeChat 4.1.15 only. Setup is not validated on 4.2.0. |
 | `key_coverage_incomplete` or `verify-keys` exits 2 | Run `verify-keys` once more. If a required database still has no verified key (WeChat created a new message shard, for example), run setup on 4.1.15. On 4.2.0, do not run setup: the bridge keeps the last complete archive until a project update validates setup there. |
 | `unsupported_build` | Do not run setup. The installed build is not supported yet. Setup cannot fix this. |
+| WeChat 4.2.0 build 270348, or any build other than 4.1.15 build 270102 or 270135 | Do not run setup. Setup refuses it with `setup_build_unvalidated`, also when `setup_required` or `key_coverage_incomplete` appears. |
 
 ## Prerequisites
 
 | Requirement | Check |
 | --- | --- |
 | Apple silicon Mac, macOS, not running as root | `uname -m` prints `arm64` |
-| WeChat 4.1.15 or 4.2.0 at `/Applications/WeChat.app`, signed in on this Mac | `uv run wechat-bridge doctor` shows `wechat_version` and `wechat_build` |
+| WeChat 4.1.15 build 270102 or 270135 at `/Applications/WeChat.app`, signed in on this Mac | `uv run wechat-bridge doctor` shows `wechat_version` and `wechat_build` |
 | Apple Command Line Tools (provide `/usr/bin/lldb` and a `/usr/bin/python3` that imports `lldb`) | `xcode-select -p` prints a path; install with `xcode-select --install` |
 | SQLCipher native library (Homebrew `sqlcipher`, or built with `scripts/build_sqlcipher.py`) | `doctor` shows `"sqlcipher_available": true` |
 | Project environment | `uv sync --locked` (installs Python 3.14 if missing; `requires-python` is `>=3.14,<3.15`) |
@@ -60,7 +62,9 @@ Run every command from the repository root.
    Continue only when `sqlcipher_available` is `true`, `wechat_version` is
    `4.1.15` and `wechat_build` is `270102` or `270135`. On `4.2.0` build
    `270348`, do not run setup: that build works only with keys saved before
-   the update.
+   the update. `setup prepare` and `setup run` refuse every build except
+   4.1.15 builds 270102 and 270135 with `setup_build_unvalidated`, before
+   they copy or launch anything.
 
 2. Discover the account and create the configuration.
 
@@ -225,6 +229,8 @@ capture starts. Once `setup run` has started copying, a failure appears as a
 | --- | --- | --- |
 | `invalid_private_state` | any command | `config.json` is missing or unreadable. Run `discover` (step 2). |
 | `setup_prerequisites_missing` | `setup prepare` | The Mac is not arm64 or is running as root. Stop and report. |
+| `setup_build_unvalidated` | `setup prepare`, `setup run` | The installed WeChat is not 4.1.15 build 270102 or 270135. Setup capture is not validated on this build, so nothing was copied or launched. Existing keys stay. Do not retry and do not downgrade. Stop and report. |
+| `source_version_unavailable` | `setup prepare`, `setup run` | Setup could not read the build from `/Applications/WeChat.app/Contents/Info.plist`. Check that WeChat is installed there, then run `doctor`. If it repeats, stop and report. |
 | `setup_command_failed` | `setup prepare` (error), `setup run` (status) | An Apple tool failed: `/usr/bin/lldb`, `/usr/bin/python3` with `lldb`, `codesign` or `ditto`. Most often the Command Line Tools are missing. Run `xcode-select --install`, then retry from step 4. |
 | `invalid_setup_plan` | `setup run`, `recover` | The plan id is malformed, missing, or for another app path. Use the exact `plan_id` that `prepare` printed, or run `prepare` again. |
 | `setup_plan_stale` | `setup run` | The plan expired (one hour), WeChat updated, or the databases changed. Run `prepare` again (step 4). |
@@ -237,7 +243,16 @@ capture starts. Once `setup run` has started copying, a failure appears as a
 | `status: partial_coverage` | `setup run` | Some required databases lack a verified key. Existing keys stay. Run `verify-keys`, then `setup prepare` and `setup run` once more. If it repeats, stop and report. |
 | `status: capture_timeout` | `setup run` | 150 s passed with no keys. Ask the person to confirm any login prompt in the WeChat window. Prepare and run again. |
 | `status: capture_process_ended` | `setup run` | The copy exited or crashed before it yielded keys. Prepare and run again once. If it repeats, stop and report. |
-| `status: capture_failed` | `setup run` | Capture failed. Existing keys stay. Stop and report. Do not retry in a loop. |
+| `status: debug_launch_failed` | `setup run` | LLDB could not start the signed copy. Existing keys stay. Prepare and run again once. If it repeats, stop and report. |
+| `status: capture_launch_target_invalid` | `setup run` | LLDB could not load the copy's executable. Existing keys stay. Prepare and run again once. If it repeats, stop and report. |
+| `status: capture_breakpoint_failed` | `setup run` | LLDB could not set the key breakpoint in the copy. Existing keys stay. Stop and report. Do not retry. |
+| `status: capture_arch_unsupported` | `setup run` | The copy did not run as arm64. Capture supports arm64 only. Stop and report. Do not retry. |
+| `status: capture_owned_identity_unavailable` | `setup run` | The helper could not confirm that the launched process is the copy. Existing keys stay. Prepare and run again once. If it repeats, stop and report. |
+| `status: capture_resume_failed` | `setup run` | LLDB could not resume the copy after a breakpoint. Existing keys stay. Prepare and run again once. If it repeats, stop and report. |
+| `status: capture_source_symlink` | `setup run` | A path under `db_storage` is a symbolic link. Capture refuses it. Stop and report. Do not retry. |
+| `status: capture_no_encrypted_pages` | `setup run` | `db_storage` holds no encrypted database to check keys against. Run `discover` and check the account. Stop and report. |
+| `status: capture_output_exists` | `setup run` | The plan directory already holds a capture file. Run `setup recover` for that plan, then `prepare` again. |
+| `status: capture_failed` | `setup run` | Capture failed for an unknown reason. Existing keys stay. Stop and report. Do not retry in a loop. |
 | `status: source_changed` | `setup run` | The databases changed during capture (WeChat wrote data). Prepare and run again. |
 | `recovery_status: manual_restore_required` | `setup run`, `recover` | The temporary client could not be proved owned or did not exit. Ask the person to quit the temporary WeChat window normally, then run `setup recover`. |
 | `recovery_status: original_signature_changed` | `setup run`, `recover` | The installed app changed during setup. The installed client is not launched automatically. Ask the person to open WeChat themselves. Stop and report; do not retry setup. |

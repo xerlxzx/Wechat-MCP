@@ -36,6 +36,7 @@ returns the same fields plus the saved key count.
 | `source_version_unavailable` | The bridge could not read `/Applications/WeChat.app/Contents/Info.plist`. | Check that WeChat is installed in `/Applications`, then run `doctor`. |
 | `unsupported_schema` | The database layout differs from the tested build. | Run `inspect-schema` and report the code. Do not run setup. |
 | `setup_prerequisites_missing` | The Mac is not arm64, or the command runs as root. | Run `setup prepare` as your normal user on an Apple silicon Mac. |
+| `setup_build_unvalidated` | `setup prepare` or `setup run` found a WeChat build other than 4.1.15 build 270102 or 270135. Setup capture is not validated on it (4.2.0 build 270348 included). Nothing was copied or launched. | Do not retry and do not downgrade. Existing keys stay. Stop and report. |
 | `setup_command_failed` | An Apple tool (`lldb`, `codesign`, `ditto` or the system `python3`) failed. | Run `xcode-select --install`, then start again from `setup prepare`. |
 | `client_exit_required` | A WeChat process is running. | Quit WeChat yourself (Cmd+Q), confirm with `pgrep -x WeChat`, then rerun `setup run`. Do not kill the process. |
 | `setup_plan_stale`, `invalid_setup_plan` | The plan expired after one hour, WeChat or its databases changed, or the plan id is wrong. | Run `setup prepare` again and use the new `plan_id`. |
@@ -43,7 +44,7 @@ returns the same fields plus the saved key count.
 | `setup_recovery_required` | An earlier plan never finished recovery. | Run `setup recover --plan-id <that plan>`. The plan id is in `<state-dir>/setup/active.json`. |
 | `setup_copy_exists`, `invalid_setup_copy` | The plan directory already holds a copy of the app. | Run `setup recover` for that plan, then `setup prepare`. |
 | `process_inspection_unknown` | The process check failed. | Retry once. If it repeats, stop and report. |
-| `status: capture_timeout`, `capture_process_ended`, `capture_failed`, `source_changed`, `partial_coverage` | `setup run` ended without full coverage. | See the status table in [setup.md](setup.md#failure-codes-and-actions). Retry no more than once, and never in a loop. |
+| `status: capture_timeout`, `capture_process_ended`, `debug_launch_failed`, any other `capture_*` code, `source_changed`, `partial_coverage` | `setup run` ended without full coverage. | See the status table in [setup.md](setup.md#failure-codes-and-actions). Retry no more than once, and never in a loop. |
 | `recovery_status: manual_restore_required` | The temporary WeChat copy was not proved gone. | Quit the extra WeChat window yourself, then run `setup recover --plan-id <id>`. |
 
 ## Discovery and source errors

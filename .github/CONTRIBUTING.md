@@ -111,16 +111,23 @@ format needs a new adapter module, which is a design change to discuss first.
    build 270135 entry in [docs/compatibility.md](../docs/compatibility.md) for the
    level of evidence expected.
 2. **Schema identical:** add the build and its version to
-   `SUPPORTED_RELEASES`, bump `ADAPTER_VERSION`, update the module docstring,
-   and add or extend a test that covers selecting the adapter for the new
-   build.
+   `SUPPORTED_RELEASES` in `src/wechat_bridge/source/release.py`, bump
+   `ADAPTER_VERSION`, update the module docstring, and add or extend a test
+   that covers selecting the adapter for the new build.
 3. **Schema differs:** add the new required mappings and hand-authored synthetic
    schemas under `tests/support/`; do not copy a real schema dump that embeds
    your data. Unknown interpreted columns report `partial`; missing mandatory
    mappings must reject.
-4. **State what was and was not re-checked** (media formats, message types,
+4. **Setup is a separate decision.** `SETUP_VALIDATED_BUILDS` in
+   `src/wechat_bridge/setup/prepare.py` lists the builds where `setup prepare`
+   and `setup run` may capture keys. Do not add a build there only because its
+   schema matches. Add it only after a real LLDB capture on that build saved
+   keys that `verify-keys` accepts. Until then, setup refuses it with
+   `setup_build_unvalidated`. Update the gate tests and `docs/setup.md` in the
+   same change.
+5. **State what was and was not re-checked** (media formats, message types,
    key-capture setup) in `docs/compatibility.md`, as the 270135 entry does.
-5. Do not paste live output, hashes of private files, identifiers or paths into
+6. Do not paste live output, hashes of private files, identifiers or paths into
    the PR. Redacted aggregates (counts, "identical"/"differs") are fine.
 
 Maintainers may confirm results on their own account before merging. Evidence

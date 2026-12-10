@@ -382,11 +382,13 @@ WeChat.
 | Error `setup_command_failed` from `setup prepare` | A system tool failed, most often because the Apple developer tools (which provide the `lldb` debugger) are missing. Run `xcode-select --install`, then `setup prepare` again |
 | Error `client_exit_required` | WeChat is still running. Quit it (check the menu bar and Dock), then rerun `setup run` |
 | Error `setup_plan_stale` or `invalid_setup_plan` | The plan expired or the ID has a typo. Run `setup prepare` again and use the new `plan_id` |
-| `setup run` prints a `status` of `capture_timeout`, `capture_process_ended` or `capture_failed` | The capture window did not finish. Run `setup prepare` again and watch for a sign-in prompt in the second WeChat window or on your phone |
+| Error `setup_build_unvalidated` from `setup prepare` or `setup run` | Setup works only on WeChat 4.1.15 builds 270102 and 270135 (`SETUP_VALIDATED_BUILDS`). It copied and launched nothing. Do not retry and do not downgrade. Wait for a project update |
+| `setup run` prints a `status` of `capture_timeout` or `capture_process_ended` | The capture window did not finish. Run `setup prepare` again and watch for a sign-in prompt in the second WeChat window or on your phone |
+| `setup run` prints a `status` of `debug_launch_failed`, `capture_failed` or another `capture_*` code | The capture helper stopped for the reason that the code names. Look up the code in [docs/setup.md](docs/setup.md#failure-codes-and-actions) and follow its action. Do not retry in a loop |
 | `setup run` prints a `status` of `source_changed` | WeChat wrote to its databases during setup. Run `setup prepare` again |
 | `setup run` prints a `status` of `partial_coverage` | Some databases have no verified key. Existing keys stay in place. Run `verify-keys`, then see [docs/setup.md](docs/setup.md) |
 | `recovery_status` is `manual_restore_required` | Quit any extra WeChat window yourself, then run `uv run wechat-bridge setup recover --plan-id PLAN_ID` |
-| Error `setup_required` | The key file is missing. Run step 5 |
+| Error `setup_required` | The key file is missing. Run step 5, on WeChat 4.1.15 builds 270102 or 270135 only. On any other build, setup refuses with `setup_build_unvalidated` |
 | Error `key_coverage_incomplete` | A required database has no verified key. Run `verify-keys`, then step 5 if it still fails |
 | Error `archive_refresh_in_progress` | Another refresh is running. Wait a minute and try again |
 | `archive-refresh` fails with `source_changed` | WeChat wrote data during the import. Run `archive-refresh` again. The earlier archive stays in use |

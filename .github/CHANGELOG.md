@@ -80,6 +80,20 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   and a search with many candidates ranks them in two phases.
 - The MCP server now has ten read-only tools.
 
+### Changed
+
+- `setup run` now reports a specific status for each known LLDB capture
+  failure, such as `capture_breakpoint_failed` or `capture_source_symlink`,
+  in place of `capture_failed`. `capture_failed` remains for unknown causes.
+  See the failure table in `docs/setup.md`.
+- `setup prepare` and `setup run` now refuse every WeChat build except 4.1.15
+  builds 270102 and 270135 with `setup_build_unvalidated`, before they copy or
+  launch anything. This includes 4.2.0 build 270348, which still reads with
+  keys saved before the update.
+- A truncated or malformed `Info.plist`, or one whose root is not a
+  dictionary, now gives `source_version_unavailable` instead of an
+  unhandled exception.
+
 ## [0.1.2] - 2026-10-24
 
 ### Fixed
