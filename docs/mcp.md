@@ -440,6 +440,9 @@ holds a `moments` object with `available`, `error`, `reason` and
 setup refuses). The top-level `next_action` of `verify-keys` ignores
 `sns.db`. A locked `sns.db` gives `source_busy`.
 
+Moments results never carry `key_coverage_incomplete`, because the Moments
+tools read no message shard.
+
 `status` holds `moments_status` (`available`, `not_present`, `key_missing`,
 `busy`, `unsupported_schema` or `unreadable`) and a `moments` object with
 `available`, `error`, `reason` and `next_action`. The `moments` object never

@@ -305,6 +305,24 @@ def test_verify_keys_reports_moments_in_its_own_block_and_never_escalates_for_it
     assert result["next_action"] == "none" and result["moments"]["next_action"] == "wait_for_project_update"
 
 
+def test_moments_results_never_carry_the_shard_flag(tmp_path, monkeypatch):
+    from tests.integration.test_shard_key_gap import drop_key
+    from wechat_bridge.mcp.service import ToolService
+    monkeypatch.setattr("wechat_bridge.cli.doctor", lambda state_dir: {
+        "sqlcipher_available": True, "wechat_version": "4.1.15", "wechat_build": "270102", "configured": True})
+    cfg, _ = live_case(tmp_path, monkeypatch)
+    add_moments(cfg)
+    drop_key(cfg, "message/message_1.db")
+    tools = ToolService(cfg)
+    assert tools.queries.list_contacts()["key_coverage_incomplete"] is True  # a shard is skipped
+    listed = tools.queries.list_moments()
+    notes = tools.queries.list_moment_notifications()
+    post = tools.queries.get_moment(listed["items"][0]["moment_id"])
+    assert listed["items"] and notes["items"] and post["moment"]
+    for result in (listed, notes, post):
+        assert "key_coverage_incomplete" not in result
+
+
 def test_the_sql_tool_still_refuses_the_moments_database(case):
     _, repository = case
     assert code(lambda: repository.sql("SELECT tid FROM SnsTimeLine", database=fixture.SNS)) == "sql_target_not_allowed"
