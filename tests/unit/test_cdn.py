@@ -299,7 +299,7 @@ def answers(*addresses):
 @pytest.mark.parametrize("address", ["127.0.0.1", "10.1.2.3", "172.16.0.9", "192.168.1.1", "169.254.169.254",
                                      "100.64.0.1", "0.0.0.0", "224.0.0.1", "240.0.0.1", "198.18.0.1", "192.0.2.1",
                                      "::1", "fe80::1%en0", "fc00::1", "::ffff:10.0.0.1", "::", "ff02::1",
-                                     "2002:0a00:0001::1", "2001:0000:4136:e378:8000:63bf:3fff:fdd2", "bogus"])
+                                     "2002:0a00:0001::1", "64:ff9b::a00:1", "2001:0000:4136:e378:8000:63bf:3fff:fdd2", "bogus"])
 def test_a_private_or_special_dns_answer_refuses_the_host(config, address):
     enable(config)
     connect = Connect(b"")

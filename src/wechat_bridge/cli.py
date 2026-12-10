@@ -249,7 +249,8 @@ def main(argv: list[str] | None = None) -> int:
                     from .mcp.service import ToolService
                     result = ToolService(cfg).cdn_download(args.attachment_id, output_dir=args.output)
                 except BridgeError as error:
-                    print(json.dumps(error.public_dict() | {"next_action": for_error(error.code), "warning": cdn.WARNING}))
+                    action = error_action(error.code, args.state_dir, args.command)
+                    print(json.dumps(error.public_dict() | {"next_action": action, "warning": cdn.WARNING}))
                     return 2
         elif args.command == "reveal":
             from .ui_automation import reveal
