@@ -143,3 +143,10 @@ def test_terminal_reads_the_answer_from_a_real_pty():
 def test_printable_keeps_newlines_only_when_asked():
     assert terminal.printable('a\nb') == 'a\\u{000a}b'
     assert terminal.printable('a\nb', keep_newlines=True) == 'a\nb'
+
+
+def test_serve_passes_the_send_switch(tmp_path, monkeypatch):
+    started = {}
+    monkeypatch.setattr('wechat_bridge.mcp.server.serve', lambda config, **kwargs: started.update(kwargs))
+    assert cli.main(['--state-dir', str(tmp_path / 'missing'), 'serve', '--enable-send']) == 0
+    assert started['enable_send'] is True
