@@ -382,3 +382,14 @@ def test_archive_status_records_adapter_version(tmp_path, monkeypatch):
     assert refresh_archive(cfg)["status"] == "complete"
     assert archive_status(cfg)["adapter_version"] == ADAPTER_VERSION + "+provisional"
     assert archive_status(cfg)["last_refresh_reason"] is None
+
+
+def test_a_partial_open_leaves_the_recorded_baseline_alone(tmp_path, monkeypatch):
+    from tests.support.schemas import SCHEMAS
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = baseline_case(tmp_path)
+    before = (cfg.state_dir / "adapter-schemas.json").read_bytes()
+    drop_key(cfg, "message/message_1.db")
+    with open_adapter(cfg, build="270102", skip_unreadable_shards=True) as adapter:
+        assert adapter.unreadable_shard_count == 1
+    assert (cfg.state_dir / "adapter-schemas.json").read_bytes() == before

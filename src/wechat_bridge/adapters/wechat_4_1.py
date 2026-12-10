@@ -248,7 +248,9 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
     adapter._dbs = {d.relative_path: d for d in inventory.databases if d.required and d.relative_path not in skipped}
     adapter.unreadable_shard_count = len(skipped)
     adapter.identities = IdentityLookup(inventory.account_id, load_identity_key(config))
-    _record_schemas(config, {"version": 1, "adapter_version": adapter.version, "schemas": [s.private_dict() for s in schemas]})
+    if not skipped:
+        # A partial open is never the baseline for provisional builds.
+        _record_schemas(config, {"version": 1, "adapter_version": adapter.version, "schemas": [s.private_dict() for s in schemas]})
     return adapter
 
 

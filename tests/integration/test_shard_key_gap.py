@@ -76,3 +76,46 @@ def test_no_readable_shard_blocks(service):
     for relative in ("message/message_0.db", "message/message_1.db"):
         drop_key(cfg, relative)
     assert code(lambda: tools.queries.list_contacts()).code == "key_coverage_incomplete"
+
+
+def test_warm_indexes_survive_a_shard_gap_and_its_repair(service):
+    from wechat_bridge.core.errors import BridgeError
+    cfg, tools = service
+    path = cfg.state_dir / "keys.json"
+    saved = read_private_json(path)
+    chat = tools.queries.list_conversations()["items"][0]["conversation_id"]
+
+    def calls():
+        attachments = tools.queries.list_attachments()
+        messages = tools.queries.get_messages(chat, limit=200)
+        found = {"attachments": attachments, "messages": messages,
+                 "search": tools.queries.search_messages("a"),
+                 "sql": tools.queries.sql("SELECT count(*) AS n FROM {msg}", conversation_id=chat)}
+        for item in messages["items"][:3]:
+            found["context"] = tools.queries.get_context(item["message_id"])
+        for item in attachments["items"][:3]:
+            found["attachment"] = tools.attachment(item["attachment_id"])[0]
+        return found
+
+    def ids():
+        return {i["message_id"] for item in tools.queries.list_conversations()["items"]
+                for i in tools.queries.get_messages(item["conversation_id"], limit=200)["items"]}
+
+    full, every = calls(), ids()
+    assert all("key_coverage_incomplete" not in result for result in full.values())
+    drop_key(cfg, "message/message_1.db")
+    gap = calls()
+    assert all(result.get("key_coverage_incomplete") is True for result in gap.values())
+    partial = ids()
+    assert partial < every
+    for message_id in every - partial:
+        try:
+            tools.queries.get_context(message_id)
+        except BridgeError as error:
+            assert error.code == "message_not_found"
+        else:
+            raise AssertionError("a message of the skipped shard was found")
+    write_private_json(path, saved)
+    repaired = calls()
+    assert all("key_coverage_incomplete" not in result for result in repaired.values())
+    assert ids() == every
