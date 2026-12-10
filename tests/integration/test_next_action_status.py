@@ -53,24 +53,14 @@ def test_mcp_package_never_imports_the_archive():
                            for name in names), path.name
 
 
-def test_archive_status_cli_reports_restart_until_a_watcher_holds_the_lock(tmp_path, capsys, monkeypatch):
-    import os
-    from wechat_bridge.archive.watcher import _try_watcher_lock
+def test_archive_status_cli_never_asks_for_a_restart(tmp_path, capsys, monkeypatch):
     from wechat_bridge.cli import main
     monkeypatch.setattr('wechat_bridge.cli.doctor', lambda state_dir: ENVIRONMENT)
     case, _ = archive_case(tmp_path)
-    args = ['--state-dir', str(case.config.state_dir), 'archive-status']
-    assert main(args) == 0
-    assert json.loads(capsys.readouterr().out)['next_action'] == 'restart_server'
+    assert main(['--state-dir', str(case.config.state_dir), 'archive-status']) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert (result['next_action'], result['no_longer_updated']) == ('none', True)
     assert not (case.config.state_dir / '.archive-watcher.lock').exists()
-    fd = _try_watcher_lock(case.config)
-    try:
-        assert main(args) == 0
-        assert json.loads(capsys.readouterr().out)['next_action'] == 'none'
-    finally:
-        os.close(fd)
-    assert main(args) == 0
-    assert json.loads(capsys.readouterr().out)['next_action'] == 'restart_server'
 
 
 def test_failed_archive_refresh_carries_next_action(tmp_path, capsys, monkeypatch):

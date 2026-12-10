@@ -30,7 +30,8 @@ _GROUPS = {
         "sqlcipher_unavailable", "setup_command_failed", "source_version_unavailable", "wxgf_decoder_unavailable"),
     "run_discover": ("invalid_private_state",),
     "select_account": ("account_selection_required", "account_selection_conflict"),
-    # text_index_unavailable: the action for reason unreadable; REASON_ACTIONS holds the other reasons.
+    # text_index_unavailable: the action for reasons key_missing and unreadable; REASON_ACTIONS holds the others.
+    # verify-keys derives a missing key from a saved master secret and asks for setup only when that fails.
     "run_verify_keys": ("key_coverage_incomplete", "key_or_format_mismatch", "text_index_unavailable"),
     # Every code whose next step is another key capture.
     "ask_user_consent_for_setup": (
@@ -129,8 +130,6 @@ ERROR_ACTIONS = {code: action for groups in (_GROUPS, _SEND_GROUPS) for action, 
 REASON_ACTIONS = {
     # WeChat has not created message_fts.db yet; only WeChat itself builds it.
     ("text_index_unavailable", "not_present"): "ask_user",
-    # No saved key opens the index. verify-keys does not count it toward readiness, so only a capture adds it.
-    ("text_index_unavailable", "key_missing"): "ask_user_consent_for_setup",
     ("text_index_unavailable", "unsupported_schema"): "wait_for_project_update",
 }
 

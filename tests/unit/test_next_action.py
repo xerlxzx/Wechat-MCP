@@ -175,19 +175,20 @@ def test_reason_actions_use_the_vocabulary_and_known_reasons():
 
 
 @pytest.mark.parametrize("reason, expected", [
-    ("not_present", "ask_user"), ("key_missing", "ask_user_consent_for_setup"),
+    ("not_present", "ask_user"), ("key_missing", "run_verify_keys"),
     ("unsupported_schema", "wait_for_project_update"), ("unreadable", "run_verify_keys"), (None, "run_verify_keys")])
 def test_text_index_action_depends_on_the_reason(reason, expected):
     assert for_error("text_index_unavailable", reason=reason) == expected
 
 
-def test_a_missing_index_key_on_a_build_that_setup_refuses_says_wait(tmp_path, monkeypatch):
+def test_a_tool_error_on_a_build_that_setup_refuses_never_suggests_setup(tmp_path, monkeypatch):
     from tests.support.proof import installed_build
     from wechat_bridge.mcp.server import _error
-    assert _error("text_index_unavailable", reason="key_missing").structured_content["next_action"] == "ask_user_consent_for_setup"
+    assert _error("setup_required").structured_content["next_action"] == "ask_user_consent_for_setup"
     installed_build(monkeypatch, tmp_path, "280001", "4.3.0")
     from wechat_bridge.adapters import wechat_4_1
     from wechat_bridge.source import release
     monkeypatch.setattr(release, "INFO_PLIST", wechat_4_1.INFO_PLIST)
+    assert _error("setup_required").structured_content == {"error": "setup_required", "next_action": "wait_for_project_update"}
     reply = _error("text_index_unavailable", reason="key_missing").structured_content
-    assert reply == {"error": "text_index_unavailable", "next_action": "wait_for_project_update", "reason": "key_missing"}
+    assert reply == {"error": "text_index_unavailable", "next_action": "run_verify_keys", "reason": "key_missing"}
