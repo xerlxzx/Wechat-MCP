@@ -97,7 +97,7 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`), and `read_only`. `read_only` is `false` while sending or the CDN download is on, and `read_only_exceptions` lists each option that is on (`cdn_download`, `send`); it is `[]` otherwise |
+| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `legacy_archive_present` (an archive file from an earlier version exists), environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`), and `read_only`. `read_only` is `false` while sending or the CDN download is on, and `read_only_exceptions` lists each option that is on (`cdn_download`, `send`); it is `[]` otherwise |
 | `list_conversations` | `query`, `kind` (`direct`\|`group`), `limit`, `cursor` | Conversations |
 | `list_contacts` | `query`, `limit`, `cursor` | Contacts; duplicate names keep distinct IDs |
 | `get_group` | `conversation_id`, `limit`, `cursor` | Group metadata and locally observed membership (not a historical roster) |
@@ -613,6 +613,17 @@ even one step in its budget returns `call_timeout`.
 Message and attachment IDs are found through in-memory indexes. When an ID is
 not in an index, the server rebuilds that index once from the source before
 it returns `message_not_found` or `attachment_not_found`.
+
+When a message shard (`message/message_<n>.db`) has no verified key, the tools
+skip that shard and read the others. Every reply read during that time,
+`sql` and `get_attachment` included, holds `"key_coverage_incomplete": true`.
+The field is absent when every shard is readable. Messages in the skipped
+shard are missing from lists and searches, and their IDs return
+`message_not_found`. `status` gives the number of skipped shards in
+`unreadable_shard_count`, and its `next_action` is `run_verify_keys`. A core
+database (contact, session, message_resource or hardlink) without a verified
+key, or no readable shard, still returns `key_coverage_incomplete` from every
+tool.
 
 ## Next action
 

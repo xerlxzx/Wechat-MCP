@@ -1,0 +1,78 @@
+"""A message shard without a verified key is skipped by the tools, flagged on each result and counted in status."""
+import pytest
+
+from tests.integration.test_live_repository import code, live_case
+from wechat_bridge.core.config import read_private_json, write_private_json
+
+
+def drop_key(cfg, relative):
+    path = cfg.state_dir / "keys.json"
+    manifest = read_private_json(path)
+    manifest["entries"] = [e for e in manifest["entries"] if e["relative_path"] != relative]
+    write_private_json(path, manifest)
+
+
+@pytest.fixture
+def service(tmp_path, monkeypatch):
+    from wechat_bridge.mcp.service import ToolService
+    monkeypatch.setattr("wechat_bridge.cli.doctor", lambda state_dir: {
+        "sqlcipher_available": True, "wechat_version": "4.1.15", "wechat_build": "270102", "configured": True})
+    cfg, _ = live_case(tmp_path, monkeypatch)
+    return cfg, ToolService(cfg)
+
+
+def message_count(service):
+    total = 0
+    for item in service.queries.list_conversations()["items"]:
+        total += len(service.queries.get_messages(item["conversation_id"], limit=200)["items"])
+    return total
+
+
+def test_full_coverage_carries_no_flag(service):
+    _, tools = service
+    assert "key_coverage_incomplete" not in tools.queries.list_contacts()
+    status = tools.status()
+    assert status["unreadable_shard_count"] == 0 and "key_coverage_incomplete" not in status
+    assert status["next_action"] == "none"
+
+
+def test_a_shard_without_a_key_is_skipped_and_flagged(service):
+    cfg, tools = service
+    before = message_count(tools)
+    drop_key(cfg, "message/message_1.db")
+    contacts = tools.queries.list_contacts()
+    assert contacts["key_coverage_incomplete"] is True and contacts["items"]
+    chat = tools.queries.list_conversations()["items"][0]["conversation_id"]
+    assert tools.queries.get_messages(chat)["key_coverage_incomplete"] is True
+    assert tools.missing_attachments()["key_coverage_incomplete"] is True
+    assert message_count(tools) < before  # The verified shard is still read.
+    status = tools.status()
+    assert status["ready_for_local_queries"] is True and status["source_error"] is None
+    assert status["unreadable_shard_count"] == 1 and status["key_coverage_incomplete"] is True
+    assert status["next_action"] == "run_verify_keys"
+
+
+def test_the_attachment_metadata_is_flagged_too(service):
+    cfg, tools = service
+    drop_key(cfg, "message/message_1.db")
+    listed = tools.queries.list_attachments()
+    assert listed["key_coverage_incomplete"] is True and listed["items"]
+    metadata, _ = tools.attachment(listed["items"][0]["attachment_id"])
+    assert metadata["key_coverage_incomplete"] is True
+
+
+@pytest.mark.parametrize("relative", ["session/session.db", "contact/contact.db"])
+def test_a_core_database_without_a_key_still_blocks(service, relative):
+    cfg, tools = service
+    drop_key(cfg, relative)
+    assert code(lambda: tools.queries.list_contacts()).code == "key_coverage_incomplete"
+    status = tools.status()
+    assert status["source_error"] == "key_coverage_incomplete" and status["unreadable_shard_count"] is None
+    assert status["next_action"] == "run_verify_keys"
+
+
+def test_no_readable_shard_blocks(service):
+    cfg, tools = service
+    for relative in ("message/message_0.db", "message/message_1.db"):
+        drop_key(cfg, relative)
+    assert code(lambda: tools.queries.list_contacts()).code == "key_coverage_incomplete"

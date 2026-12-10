@@ -179,7 +179,8 @@ def test_key_coverage_gap_on_unlisted_build_is_refused(tmp_path, monkeypatch):
         wechat_4_1.open_adapter(cfg)
 
 
-def test_new_shard_without_key_on_unlisted_build_is_refused(tmp_path, monkeypatch):
+def test_new_shard_without_key_on_unlisted_build_is_skipped_for_the_tools(tmp_path, monkeypatch):
+    # The other shards stay readable; the skipped one is counted so status can name the gap.
     from tests.support.schemas import SCHEMAS
     from wechat_bridge.adapters.wechat_4_1 import open_adapter
     cfg = baseline_case(tmp_path)
@@ -187,7 +188,17 @@ def test_new_shard_without_key_on_unlisted_build_is_refused(tmp_path, monkeypatc
         writer.run(SCHEMAS["message/message_1.db"])
     installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
     with pytest.raises(BridgeError, match="unsupported_build"):
-        open_adapter(cfg)
+        open_adapter(cfg)  # Callers outside the MCP tools still need every key.
+    with open_adapter(cfg, skip_unreadable_shards=True) as adapter:
+        assert adapter.build == UNKNOWN_BUILD and adapter.unreadable_shard_count == 1
+        assert "message/message_2.db" not in adapter._dbs
+
+
+def drop_key(cfg, relative):
+    path = cfg.state_dir / "keys.json"
+    manifest = read_private_json(path)
+    manifest["entries"] = [e for e in manifest["entries"] if e["relative_path"] != relative]
+    write_private_json(path, manifest)
 
 
 def test_added_table_in_required_database_is_refused(tmp_path, monkeypatch):
@@ -303,11 +314,13 @@ def test_reason_missing_key(tmp_path, monkeypatch):
 
 
 def test_reason_key_coverage_incomplete(tmp_path, monkeypatch):
-    from tests.support.schemas import SCHEMAS
     cfg = baseline_case(tmp_path)
-    with Engine(source(cfg, "message/message_2.db")) as writer:
-        writer.run(SCHEMAS["message/message_1.db"])
+    drop_key(cfg, "session/session.db")
     assert _reason(cfg, monkeypatch, tmp_path) == "key_coverage_incomplete"
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    with pytest.raises(BridgeError, match="unsupported_build") as caught:
+        open_adapter(cfg, skip_unreadable_shards=True)  # A core database still blocks.
+    assert caught.value.reason == "key_coverage_incomplete"
 
 
 @pytest.mark.parametrize("sql", ["ALTER TABLE contact ADD COLUMN alias TEXT", "ALTER TABLE contact ADD COLUMN mystery TEXT"])
