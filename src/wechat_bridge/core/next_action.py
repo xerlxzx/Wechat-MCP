@@ -97,7 +97,7 @@ _SEND_GROUPS = {
         "send_disabled", "send_confirmation_unavailable", "invalid_send_allowlist", "refused_recipient_not_allowed",
         "refused_recipient_unnamed", "refused_recipient_ambiguous", "refused_conversation_blocked",
         "refused_no_accessibility", "refused_wechat_not_running", "refused_wechat_ambiguous", "refused_wrong_account",
-        "refused_wechat_not_frontmost", "refused_target_obscured", "refused_no_window", "refused_chat_pane_unavailable",
+        "refused_wechat_not_frontmost", "refused_target_obscured", "refused_no_window", "refused_chat_list_not_showing",
         "refused_chat_not_in_list", "refused_chat_ambiguous", "refused_row_not_visible", "refused_draft_present"),
     "stop_and_report": (
         "send_cancelled", "throttled", "duplicate_send", "refused_busy", "send_log_unavailable",

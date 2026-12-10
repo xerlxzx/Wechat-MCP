@@ -176,6 +176,7 @@ def test_composer_that_does_not_take_the_text_is_cleared_and_refused(tmp_path):
 @pytest.mark.parametrize('helper_code, public', [
     ('ui_unavailable', 'refused_ui_unavailable'), ('chat_name_ambiguous', 'refused_chat_ambiguous'),
     ('wechat_changed', 'refused_state_changed'), ('helper_untrusted', 'send_helper_untrusted'),
+    ('chat_list_not_showing', 'refused_chat_list_not_showing'),
     ('something_new', 'refused_ui_unavailable')])
 def test_ui_error_while_opening_is_a_fixed_refusal(tmp_path, helper_code, public):
     driver = Fake()

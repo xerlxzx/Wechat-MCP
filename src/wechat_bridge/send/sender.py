@@ -22,7 +22,7 @@ UI_REFUSALS = {
     "wechat_not_frontmost": "refused_wechat_not_frontmost",
     "target_obscured": "refused_target_obscured",
     "no_window": "refused_no_window",
-    "chat_pane_unavailable": "refused_chat_pane_unavailable",
+    "chat_list_not_showing": "refused_chat_list_not_showing",
     "chat_not_in_list": "refused_chat_not_in_list",
     "chat_name_ambiguous": "refused_chat_ambiguous",
     "row_not_visible": "refused_row_not_visible",

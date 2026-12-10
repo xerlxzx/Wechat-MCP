@@ -146,18 +146,9 @@ case "open":
         return m.first
     }
     func row() -> AXUIElement? { matching(rows()) }
-    // Any starting tab: when the chat list is not showing, click the left-bar tab buttons (real clicks, relative to
-    // the window's own frame) until it appears. A chat list with no chat selected counts as showing.
-    if list() == nil, let wf = frameOf(w) {
-        let bar = (children(w).first).map { children($0).filter { (attr($0, kAXRoleAttribute) as? String) == "AXButton" && ident($0).isEmpty } } ?? []
-        let tabs = bar.compactMap { b in frameOf(b).map { (b, $0) } }.filter { $0.1.minX - wf.minX < 80 && $0.1.minX >= wf.minX }.sorted { $0.1.minY < $1.1.minY }
-        for (btn, _) in tabs {
-            mouseClick(btn)
-            usleep(UInt32((NSEvent.doubleClickInterval + 0.25) * 1_000_000))   // never two clicks inside the double-click interval
-            if list() != nil { break }
-        }
-    }
-    guard list() != nil else { fail("chat_pane_unavailable") }
+    // The chat list must already show. The helper never presses a tab or other control it cannot identify, so
+    // it does not switch tabs to find the list: the user opens the Chats tab.
+    guard list() != nil else { fail("chat_list_not_showing") }
     if chatIs(chatState(w)), matches(rows()).count <= 1 { out(["ok": true]) }
     func scroll(_ lines: Int32) {
         guard let l = list(), let f = frameOf(l) else { return }

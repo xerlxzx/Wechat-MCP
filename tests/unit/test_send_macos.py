@@ -156,4 +156,14 @@ def test_helper_source_takes_names_from_stdin_and_refuses_duplicate_rows():
     source = SOURCE.read_text(encoding='utf-8')
     assert 'CommandLine.arguments.count == 2' in source and 'CommandLine.arguments[2]' not in source
     assert 'chat_name_ambiguous' in source and 'wechat_changed' in source and 'wechat_ambiguous' in source
+
+
+def test_helper_never_presses_a_control_it_cannot_identify():
+    """Every click target is found by an AX identifier or by the Send title; no tab-bar walk, no empty-identifier button."""
+    import re
+    source = SOURCE.read_text(encoding='utf-8')
+    assert 'ident($0).isEmpty' not in source and 'for (btn,' not in source
+    assert 'fail("chat_list_not_showing")' in source
+    clicks = re.findall(r'\bmouseClick\((?!_ )(\w+)', source)
+    assert sorted(set(clicks)) == ['b', 'rw']   # rw: the session_item_ row; b: the one 发送 button
     assert 'URLSession' not in source and 'NSPasteboard' not in source and 'keyboardEvent' not in source
