@@ -19,8 +19,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   last successful open, so an auto-update with an unchanged schema no longer
   stops refreshes. Any other unlisted build is refused with
   `unsupported_build`, and so are missing keys and schema mismatches on that
-  path; transient failures keep their own code. A provisional adapter version ends with
-  `+provisional`.
+  path; transient failures keep their own code. A provisional adapter version
+  ends with `+provisional`.
 
 ## [0.1.2] - 2026-10-24
 
@@ -97,5 +97,6 @@ Known limitations).
 - The bridge supports the tested WeChat line and fails closed on other builds
   with `unsupported_build`.
 
-[Unreleased]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/xerlxzx/Wechat-MCP/releases/tag/v0.1.1

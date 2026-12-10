@@ -58,9 +58,9 @@ records a build as accepted:
 On this path, missing keys, incomplete key coverage and any schema mismatch
 are reported as `unsupported_build`, so an unlisted build never leads to setup.
 Transient failures such as `source_changed` keep their own code and retry as
-usual. An accepted build reports its real
-version and build, and its adapter version ends with `+provisional`, for
-example in `inspect-schema` output and proof reports.
+usual. An accepted build reports its real version and build, and its adapter
+version ends with `+provisional`, for example in `inspect-schema` output and
+proof reports.
 
 Residual risk: an identical schema does not prove identical content. A build
 can change text encoding, `packed_info`, message types or media formats without
