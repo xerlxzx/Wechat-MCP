@@ -27,6 +27,13 @@ guarantee. The maintainer aims to respond within a reasonable time, plans a
 fix or mitigation after triage, and credits reporters in the changelog unless
 they ask otherwise.
 
+> [!CAUTION]
+> DANGER: the experimental CDN download (`enable-cdn-download`) was never
+> tested on a real WeChat account and may not work. It is off by default.
+> When it is on, the bridge sends requests to Tencent servers. That may break
+> the WeChat terms of use and put the account at risk. See
+> [docs/mcp.md](../docs/mcp.md#experimental-cdn-download).
+
 ## Supported versions
 
 Pre-1.0: the latest commit on `main` receives fixes.
@@ -39,6 +46,8 @@ In scope:
   act on the account
 - Leaks of keys, the identity secret, message content, identifiers or private
   paths into logs, errors, diagnostics, tracked files or the wheel
+- A way to turn on the CDN download without the terminal phrase, or a way
+  around its URL, DNS, redirect, size or file-write guards
 - Escapes from the MCP surface: a write, `ATTACH`, extension load or temporary
   object through the `sql` tool, shell, path or network access,
   path traversal or symlink following in media resolution, bypass of size, count
@@ -83,15 +92,21 @@ Trust boundaries and assumptions:
   opaque authenticated cursors. It has no shell, send, network-listener or
   arbitrary-path capability. The `sql` tool runs one read-only statement on the
   source databases, so the client can read any row of them. The client and its
-  model see whatever the client retrieves.
+  model see whatever the client retrieves. The `download_from_cdn` tool is
+  experimental and off by default. No tool can turn it on.
 - **Setup is a privileged, explicit step.** Key capture runs an ad-hoc-signed
   copy of the app under LLDB. The copy keeps the original app's entitlements
   and no others, and setup checks this before it starts the copy. Recovery
   deletes the copy after every capture. Setup never re-signs the installed
   bundle, needs no sudo or SIP change, and passes no key on a command line.
   See [docs/setup.md](../docs/setup.md).
-- **No network egress at runtime.** The one network access is the optional,
-  checksum-verified SQLCipher source download in `scripts/build_sqlcipher.py`.
+- **No network egress at runtime by default.** The optional, checksum-verified
+  SQLCipher source download in `scripts/build_sqlcipher.py` is one network
+  access. The experimental CDN download is the other. It is off until the
+  person types a phrase in a terminal. When on, it sends a GET request only to
+  an `https` host under `cdn.weixin.qq.com`, pins the checked DNS answer,
+  refuses private and local addresses, redirects, proxies and cookies, caps the
+  size and time, and writes a new 0600 file only.
 
 Known limits:
 
@@ -126,6 +141,10 @@ tracks the open hardening items.
   then stops deriving new keys.
 - **State at rest is plaintext.** Keys, the identity secret and the archive
   are readable by any process that runs as your user.
+- **The CDN download is untested and risky.** It was never run against a real
+  account. It may not work, and it may break the WeChat terms of use. The
+  message XML is untrusted, so the URL in it is checked before any request. A
+  file it downloads comes from the network; treat it as untrusted.
 - **Retrieved content carries no per-item trust marker.** A message can contain
   text that tries to steer your assistant. Run clients without write or network
   tools when you can (finding H-5).

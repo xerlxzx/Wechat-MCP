@@ -415,7 +415,8 @@ chats.
 ## Privacy and safety
 
 - Everything runs on your Mac. The program has no cloud connection and opens
-  no network port. Your assistant talks to it through a local pipe.
+  no network port. Your assistant talks to it through a local pipe. The one
+  exception is the experimental CDN download below. It is off by default.
 - The bridge itself does not write to WeChat. Day to day it opens WeChat's
   databases read-only. It has no way to send, edit or delete a message, and no
   command that runs shell or database queries for the assistant. The one-time
@@ -431,6 +432,14 @@ chats.
   exclude it from backups (see the known limitation below).
 - Your chats hold messages from other people, with their words and details.
   Use the tool on your own history.
+
+> [!CAUTION]
+> DANGER: the experimental CDN download (`enable-cdn-download`) was never
+> tested on a real WeChat account and may not work. It is off by default.
+> When you turn it on, the bridge sends requests from your Mac to Tencent
+> servers. That may break the WeChat terms of use, and Tencent may limit, log
+> out or ban the account. Leave it off unless you accept that risk. See
+> [docs/mcp.md](docs/mcp.md#experimental-cdn-download).
 
 ### Copies that Claude Code keeps
 
@@ -630,6 +639,9 @@ The state directory defaults to `~/Library/Application Support/WechatBridge`
 | `serve [--no-watch]` | Run the MCP server over stdio |
 | `ui-automation on\|off\|status\|probe [--mode background\|focus]` | Turn the optional WeChat-opening helper on or off (off by default); `background` never takes focus; on WeChat 4.2 `background` does not work, so try `ui-automation on --mode focus` (untested on 4.2); `probe` is a read-only diagnostic |
 | `reveal MESSAGE_ID` | Open the conversation of a message in WeChat; needs the helper on and Accessibility permission |
+| `enable-cdn-download` | DANGER: turn on the experimental CDN download. Never tested on a real account. Works only in a terminal, after it shows the risks and you type the exact phrase |
+| `disable-cdn-download` | Turn the CDN download off. Needs no confirmation |
+| `cdn-download ATTACHMENT_ID [--output FOLDER]` | DANGER: download one missing original from the Tencent CDN as a new 0600 file (needs the option on; untested) |
 | `prove --selection PATH` | Source-acceptance proof against a private selection (maintainer tool) |
 
 Output is JSON. Exit codes: `0` ok, `2` blocked, not ready or any
@@ -639,7 +651,9 @@ Output is JSON. Exit codes: `0` ok, `2` blocked, not ready or any
 
 `status`, `list_conversations`, `list_contacts`, `get_group`,
 `search_messages`, `get_messages`, `get_context`, `list_attachments`,
-`list_missing_attachments`, `get_attachment`, `sql`. Arguments, limits, paging and
+`list_missing_attachments`, `get_attachment`, `sql`, and the experimental
+`download_from_cdn` (DANGER: untested, off by default, see the caution in
+[Privacy and safety](#privacy-and-safety)). Arguments, limits, paging and
 error codes are in [docs/mcp.md](docs/mcp.md). A generic client definition:
 
 ```json
@@ -658,8 +672,8 @@ error codes are in [docs/mcp.md](docs/mcp.md). A generic client definition:
 Python `>=3.14,<3.15`, uv, and native SQLCipher 4. Homebrew `sqlcipher` is used
 when present; otherwise `scripts/build_sqlcipher.py` builds a checksum-verified
 4.19.0 into `~/.local/share/wechat-bridge/sqlcipher-4.19.0`. That script
-downloads the source once from GitHub and is the sole network access in the
-project.
+downloads the source once from GitHub. The only other network access is the
+experimental CDN download, which is off by default.
 
 ### Repository layout
 

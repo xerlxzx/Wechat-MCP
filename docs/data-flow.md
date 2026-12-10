@@ -142,7 +142,8 @@ Steps 6 and 7 run at query time and never touch the source databases. The
 ### 7. MCP response
 
 - **Owner:** `mcp/service.py` (bytes and status, independent of protocol) and
-  `mcp/server.py` (typed read-only tools over stdio).
+  `mcp/server.py` (typed read-only tools over stdio, plus the experimental
+  `download_from_cdn`, off by default).
 - **Does:** validates arguments, calls the repository, resolves attachments on
   demand, and encodes one compact JSON reply. Stdout carries protocol only.
 - **Attachments:** `attachments/resolver` opens the media file with a
@@ -162,7 +163,7 @@ Steps 6 and 7 run at query time and never touch the source databases. The
 | WeChat media | Read through no-follow descriptors; never modified | `attachments/resolver.py` |
 | Private state | Owner-only, symlink-rejecting, atomic writes | `core/config.py` |
 | Query time | No decrypt, no import, no source read, except the `sql` tool | `search/` reads the archive only; `sql` opens its own reader for each call |
-| MCP surface | Read-only tools; `sql` runs one read-only statement; no shell, send or arbitrary path | `mcp/server.py` tool set |
+| MCP surface | Read-only tools; `sql` runs one read-only statement; no shell, send or arbitrary path. The experimental `download_from_cdn` writes a new file and reaches the network only after the person turned it on in a terminal | `mcp/server.py` tool set, `attachments/cdn.py` |
 
 Setup is the one exception to "never touches WeChat". It launches a signed
 copy of the app under LLDB, once. See [setup.md](setup.md).

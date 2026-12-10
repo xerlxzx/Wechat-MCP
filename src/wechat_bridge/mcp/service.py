@@ -11,6 +11,7 @@ from ..core.validate import require_int_range
 from ..source.keys import load_manifest
 from ..attachments.wxgf import available_decoders
 from ..ui_automation import ui_automation_status
+from ..attachments import cdn
 
 DEFAULT_CONTENT_BYTES = 1048576
 MAX_CONTENT_BYTES = 8388608
@@ -81,7 +82,8 @@ class ToolService:
                                     'default_content_bytes': DEFAULT_CONTENT_BYTES,
                                     'maximum_content_bytes': MAX_CONTENT_BYTES},
                          'image_decoding': self._image_decoding(),
-                         'ui_automation': ui_automation_status(self.config)}
+                         'ui_automation': ui_automation_status(self.config),
+                         'cdn_download': cdn.cdn_download_status(self.config)}
 
     @staticmethod
     def _image_decoding() -> dict:
@@ -97,6 +99,15 @@ class ToolService:
                          'open_in_wechat': ui_automation_status(self.config) | {
                                             'command': 'wechat-bridge reveal MESSAGE_ID',
                                             'toggle': 'wechat-bridge ui-automation on|off [--mode background|focus]'}}
+
+    def cdn_download(self, attachment_id: str, *, output_dir=None) -> dict:
+        """EXPERIMENTAL, untested: download one missing original from the CDN as a new private file.
+
+        The MCP tool never passes output_dir, so its files go to the state folder.
+        Raises cdn_download_disabled unless the person turned the option on in a terminal.
+        """
+        from .cdn_source import message_xml
+        return cdn.download(self.config, attachment_id, source=message_xml, output_dir=output_dir)
 
     def attachment(self, attachment_id: str, *, representation: str = 'auto', max_bytes: int = DEFAULT_CONTENT_BYTES, generation: int | None = None, offset: int | None = None) -> tuple:
         """Return (metadata, bytes or None) for one attachment, at most max_bytes.

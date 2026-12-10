@@ -9,6 +9,8 @@ from tests.integration.test_mcp import TOOLS
 from tests.integration.test_mcp_service import service_case
 from tests.unit.test_next_action import ENVIRONMENT
 
+from wechat_bridge.attachments.cdn import WARNING as CDN_WARNING
+
 ZERO = '0' * 64
 BLOCKED = {'error': 'invalid_private_state', 'next_action': 'run_discover'}
 # One valid call per tool other than status.
@@ -44,6 +46,8 @@ def test_degraded_server_keeps_every_tool_and_reports_the_blocking_code(tmp_path
             for name, arguments in CALLS:
                 result = await client.call_tool(name, arguments)
                 assert result.is_error and result.structured_content == BLOCKED, name
+            result = await client.call_tool('download_from_cdn', {'attachment_id': 'attachment_' + ZERO})
+            assert result.is_error and result.structured_content == BLOCKED | {'warning': CDN_WARNING}
             # Setup finishes in the same session: tools work at once; the watcher needs a restart.
             (state / 'config.moved').rename(state / 'config.json')
             status = await client.call_tool('status', {})

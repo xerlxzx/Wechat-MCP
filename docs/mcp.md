@@ -91,14 +91,16 @@ imported yet.
 
 ## Tools
 
-All tools are annotated read-only, non-destructive, idempotent and closed-world.
+All tools except `download_from_cdn` are annotated read-only, non-destructive,
+idempotent and closed-world. `download_from_cdn` is annotated not read-only,
+not idempotent and open-world, because it writes a file and reaches the network.
 Unknown arguments return `invalid_arguments`, as do SDK argument-validation
 failures (the caller's rejected value is not echoed). Opaque IDs have the form
 `<kind>_<64 hex>`.
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `status` | none | `next_action`, readiness, coverage/freshness, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), and whether the UI automation helper is on (`ui_automation.enabled`) |
+| `status` | none | `next_action`, readiness, coverage/freshness, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), and whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`) |
 | `list_conversations` | `query`, `kind` (`direct`\|`group`), `limit`, `cursor` | Conversations |
 | `list_contacts` | `query`, `limit`, `cursor` | Contacts; duplicate names keep distinct IDs |
 | `get_group` | `conversation_id`, `limit`, `cursor` | Group metadata and locally observed membership (not a historical roster) |
@@ -109,6 +111,7 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 | `list_missing_attachments` | `conversation_id`, `kind` (`image`\|`file`), `limit`, `cursor` | Original files and images that are not on this Mac, newest first. Each item holds the attachment, its message (time, type, a 240-character excerpt), the conversation and the sender, so the user can open it in WeChat to download it. The reply also holds `how_to_get` and `open_in_wechat` (helper state and CLI command) |
 | `get_attachment` | `attachment_id`, `representation` (`auto`\|`source`\|`decoded`), `max_bytes`, `generation`, `offset` | Verified bytes plus metadata (hashes, labels, resource URI). Source replies also carry `offset`, `total_size` and `next_offset` |
 | `sql` | `query` (required), one of `database` or `conversation_id`, `raw` (`false`) | Rows of one read-only SQL statement on the source databases, with raw source values. See [SQL](#sql) |
+| `download_from_cdn` | `attachment_id` | DANGER: experimental and untested, off by default. Downloads one missing original from the Tencent CDN into a new private file and returns its name, size and `sha256`. See [Experimental CDN download](#experimental-cdn-download) |
 
 Filter values: message `type` is one of `text`, `image`, `file`, `reply`,
 `unsupported`, `voice`, `video`; attachment `availability` is one of
@@ -167,7 +170,9 @@ file larger than `max_bytes` returns `content_too_large`.
 
 ## Opening a missing file in WeChat
 
-The bridge never downloads anything. `list_missing_attachments` tells the user
+By default the bridge never downloads anything. The one exception is the
+[experimental CDN download](#experimental-cdn-download), which is off by
+default. `list_missing_attachments` tells the user
 where each missing original is (conversation, sender, time and excerpt), and
 WeChat downloads it when the user opens it. The next refresh then finds it.
 
@@ -288,6 +293,73 @@ Each refusal has its own code, and each code has `next_action` `fix_request`:
 A busy or replaced database returns the same codes as other source reads, for
 example `source_busy` or `source_changed`.
 
+## Experimental CDN download
+
+> [!CAUTION]
+> DANGER: this option is experimental and was never tested on a real WeChat
+> account. It may not work at all. When it is on, the bridge sends requests
+> from this Mac to Tencent servers. That may break the WeChat terms of use,
+> and Tencent may limit, log out or ban the account. Tencent can see the IP
+> address, the time and which file was asked for. While it is on, an agent can
+> start downloads without asking each time. Leave it off unless the person
+> accepts these risks.
+
+The option is off by default. Only the person can turn it on, in a terminal:
+
+1. Run `wechat-bridge enable-cdn-download`.
+2. Read the list of risks that it shows.
+3. Type the exact phrase that it shows and press Return.
+
+The command refuses to run when stdin or stdout is not a terminal
+(`cdn_enable_requires_terminal`). Any other answer than the exact phrase leaves
+the option off (`cdn_enable_cancelled`). There is no flag, environment variable
+or MCP tool that turns it on. `wechat-bridge disable-cdn-download` turns it off
+at once and needs no confirmation. The switch is `cdn-download.json` in the
+state folder; a missing or unreadable file means off.
+
+`download_from_cdn` (MCP) and `wechat-bridge cdn-download ATTACHMENT_ID
+[--output FOLDER]` (CLI) download one image or file:
+
+1. The bridge reads the message XML of the attachment from the local source.
+2. It takes the download URL and the AES key from the XML. For an image it uses
+   `cdnbigimgurl`, then `cdnmidimgurl`, never the thumbnail. For a file it uses
+   `appattach/cdnattachurl`. It uses a field only when the field holds an
+   absolute URL. It never builds a URL from a file id, so a message that holds
+   only an id returns `cdn_fields_missing`. The URL and key format come from a
+   different Tencent interface (the iLink bot API), so desktop messages may not
+   match it.
+3. It checks the URL: `https` only, a host that is `cdn.weixin.qq.com` or ends
+   in `.cdn.weixin.qq.com`, no IP address, no user name or password, and no
+   port other than 443. The check runs on the parsed URL, and the request uses
+   a URL rebuilt from the parsed parts.
+4. It resolves the host once. One private, loopback, link-local, multicast,
+   reserved or other non-global answer refuses the host. The connection goes to
+   the checked address only, and TLS checks the certificate against the host
+   name. No proxy, cookie, credential or redirect is used.
+5. It reads at most 64 MiB, or the size from the XML plus 16 bytes. Connect
+   has a 10 second limit and each read a 30 second limit. One 120 second
+   total limit covers the whole request: DNS, connect, the TLS handshake, the
+   response headers and the body. Each socket timeout is cut to the time that
+   is left.
+6. It decrypts with AES-128-ECB and PKCS7 padding, then checks the size and
+   MD5 from the XML when they are present. A mismatch writes nothing.
+7. It writes the file as a new 0600 file named `<attachment_id>.<extension>`.
+   The MCP tool writes to the private `cdn-downloads` folder in the state
+   folder. The CLI writes there too, or to an existing folder named with
+   `--output`. It never overwrites a file and refuses a symlinked folder or
+   file. An earlier download of the same attachment stops the call before any
+   request (`cdn_output_exists`).
+
+The result holds `status`, `attachment_id`, `message_id`, `kind`, `folder`
+(`state_cdn_downloads` or `output`), `file_name`, `size`, `sha256`,
+`verification_basis` (`md5_and_size`, `md5`, `size` or `padding_only`),
+`tested` (always `false`) and `warning`. Every result and every error of this
+tool carries `warning`. No result holds the URL, the host, the key or a path.
+`status` reports the switch as `cdn_download` (`enabled`, `tested`, `warning`).
+
+Downloaded files come from the network. Treat them as untrusted, and delete
+them when you are done with them.
+
 ## Paging
 
 Cursors are opaque, authenticated, and bound to the method, filters, limit and
@@ -363,6 +435,13 @@ Codes a tool call can return:
 | `archive_query_failed` | The archive query failed or hit the 2 second deadline |
 | `content_too_large` | A reply or attachment exceeds a bound in [Limits](#limits) |
 | `sql_*` | A `sql` refusal; see [SQL](#sql) |
+| `cdn_download_disabled` | `download_from_cdn` ran while the CDN option is off (the default) |
+| `cdn_fields_missing` | The message XML has no absolute download URL or no usable AES key |
+| `cdn_url_refused` | The URL or a DNS answer failed a check in [Experimental CDN download](#experimental-cdn-download) |
+| `cdn_request_failed` | DNS, the connection, TLS, a status other than 200, a redirect or a time limit failed |
+| `cdn_too_large` | The declared or received size passed the cap |
+| `cdn_decrypt_failed` | The decrypt failed, or the size or MD5 does not match the XML |
+| `cdn_output_exists`, `cdn_output_refused`, `cdn_write_failed` | A file for this attachment exists, the folder is a symlink or missing, or the write failed |
 | `internal_error` | Any other failure |
 
 When an attachment exists but its bytes are not deliverable, `get_attachment`

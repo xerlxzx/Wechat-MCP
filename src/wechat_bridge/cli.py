@@ -151,6 +151,11 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--manifest", type=Path)
     reveal = subs.add_parser("reveal", help="open the conversation of a message in WeChat (helper must be on)")
     reveal.add_argument("message_id")
+    subs.add_parser("enable-cdn-download", help="DANGER: turn on the untested CDN download (terminal, typed phrase)")
+    subs.add_parser("disable-cdn-download", help="turn off the CDN download; needs no confirmation")
+    cdn = subs.add_parser("cdn-download", help="DANGER: download one missing original from the CDN (untested)")
+    cdn.add_argument("attachment_id")
+    cdn.add_argument("--output", type=Path, help="existing folder for the new file (default: the state folder)")
     automation = subs.add_parser("ui-automation", help="turn the optional WeChat-opening helper on or off, or probe it")
     automation.add_argument("state", choices=("on", "off", "status", "probe"))
     automation.add_argument("--mode", choices=("background", "focus"), default="background")
@@ -279,6 +284,21 @@ def main(argv: list[str] | None = None) -> int:
                 result = {"ui_automation": ui_automation_status(cfg)}
             else:
                 result = set_ui_automation(cfg, args.state == "on", args.mode)
+        elif args.command in ("enable-cdn-download", "disable-cdn-download", "cdn-download"):
+            from .attachments import cdn
+            cfg = load_config(args.state_dir)
+            if args.command == "enable-cdn-download":
+                result = cdn.enable_cdn_download(cfg)
+            elif args.command == "disable-cdn-download":
+                result = cdn.disable_cdn_download(cfg)
+            else:
+                try:
+                    from .mcp.service import ToolService
+                    result = ToolService(cfg).cdn_download(args.attachment_id, output_dir=args.output)
+                except BridgeError as error:
+                    action = error_action(error.code, args.state_dir, args.command)
+                    print(json.dumps(error.public_dict() | {"next_action": action, "warning": cdn.WARNING}))
+                    return 2
         elif args.command == "reveal":
             from .ui_automation import reveal
             result = reveal(load_config(args.state_dir), args.message_id)

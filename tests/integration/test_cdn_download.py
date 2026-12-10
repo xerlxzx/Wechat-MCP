@@ -1,0 +1,150 @@
+"""The CDN option end to end on a synthetic account: source XML seam, service, CLI and MCP tool.
+
+No test reaches the network: DNS and connects fail closed, and the request itself is a fake.
+"""
+import asyncio
+import hashlib
+import json
+import socket
+import stat
+
+import pytest
+from mcp import Client
+
+from tests.support.encrypted import Engine
+from tests.support.proof import proof_case
+from tests.support.schemas import TABLE
+from tests.unit.test_cdn import KEY, URL, encrypt
+from wechat_bridge.attachments import cdn
+from wechat_bridge.core.errors import BridgeError
+
+JPEG = b"\xff\xd8\xff\xe0synthetic cdn image"
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("a real network call was attempted")
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+
+
+def cdn_case(tmp_path, monkeypatch, *, enabled=True):
+    from wechat_bridge.archive.importer import refresh_archive
+    from wechat_bridge.core.config import write_private_json
+    from wechat_bridge.mcp.service import ToolService
+    from tests.integration.test_importer import factory
+    case = proof_case(tmp_path)
+    xml = (f'<msg><img aeskey="{KEY.hex()}" cdnbigimgurl="{URL}" hdlength="{len(JPEG)}" '
+           f'md5="{hashlib.md5(JPEG).hexdigest()}" /></msg>')
+    with Engine(case.config.account_root / "db_storage/message/message_0.db") as writer:
+        writer.run(f"UPDATE {TABLE} SET message_content='{xml}' WHERE local_id=3")
+    refresh_archive(case.config, adapter_factory=factory)
+    if enabled:
+        write_private_json(case.config.state_dir / cdn.STATE_FILE, {"version": 1, "enabled": True})
+    requests = []
+
+    def fake_fetch(url, *, max_bytes):
+        requests.append((url, max_bytes))
+        return encrypt(JPEG)
+    monkeypatch.setattr(cdn, "fetch", fake_fetch)
+    service = ToolService(case.config)
+    ids = {item["kind"]: item["attachment_id"] for item in service.queries.list_attachments()["items"]}
+    return case, service, ids, requests
+
+
+def test_source_seam_reads_the_message_xml_of_one_attachment(tmp_path, monkeypatch):
+    from wechat_bridge.mcp.cdn_source import message_xml
+    case, _, ids, _ = cdn_case(tmp_path, monkeypatch)
+    ref, data = message_xml(case.config, ids["image"])
+    assert ref.kind == "image" and b"cdnbigimgurl" in data
+    ref, data = message_xml(case.config, ids["file"])
+    assert ref.kind == "file" and b"<appmsg>" in data
+    with pytest.raises(BridgeError) as caught:
+        message_xml(case.config, "attachment_" + "0" * 64)
+    assert caught.value.code == "attachment_not_found"
+
+
+def test_service_downloads_into_the_private_state_folder(tmp_path, monkeypatch):
+    case, service, ids, requests = cdn_case(tmp_path, monkeypatch)
+    result = service.cdn_download(ids["image"])
+    assert requests == [(URL, len(JPEG) + 16)]
+    path = case.config.state_dir / cdn.DOWNLOAD_DIR / result["file_name"]
+    assert path.read_bytes() == JPEG and stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert result["verification_basis"] == "md5_and_size" and result["warning"] == cdn.WARNING
+    with pytest.raises(BridgeError) as caught:
+        service.cdn_download(ids["file"])
+    assert caught.value.code == "cdn_fields_missing"  # the synthetic file message has no appattach
+    assert service.status()["cdn_download"] == {"enabled": True, "tested": False, "warning": cdn.WARNING}
+
+
+def test_cli_download_writes_to_the_chosen_folder(tmp_path, monkeypatch, capsys):
+    from wechat_bridge.cli import main
+    case, _, ids, _ = cdn_case(tmp_path, monkeypatch)
+    output = tmp_path / "chosen"
+    output.mkdir()
+    assert main(["--state-dir", str(case.config.state_dir), "cdn-download", ids["image"], "--output", str(output)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["folder"] == "output" and (output / result["file_name"]).read_bytes() == JPEG
+    assert str(output) not in json.dumps(result)
+
+
+def test_mcp_tool_is_off_by_default_and_cannot_turn_itself_on(tmp_path, monkeypatch):
+    from wechat_bridge.mcp.server import create_server
+    case, _, ids, requests = cdn_case(tmp_path, monkeypatch, enabled=False)
+
+    async def scenario():
+        async with Client(create_server(case.config, watch=False)) as client:
+            status = await client.call_tool("status", {})
+            assert status.structured_content["cdn_download"]["enabled"] is False
+            assert status.structured_content["cdn_download"]["warning"] == cdn.WARNING
+            result = await client.call_tool("download_from_cdn", {"attachment_id": ids["image"]})
+            assert result.is_error and result.structured_content == {
+                "error": "cdn_download_disabled", "next_action": "ask_user", "warning": cdn.WARNING}
+            for arguments in ({"attachment_id": ids["image"], "enable": True}, {"attachment_id": "bogus"}):
+                bad = await client.call_tool("download_from_cdn", arguments)
+                assert bad.is_error and bad.structured_content == {
+                    "error": "invalid_arguments", "next_action": "fix_request", "warning": cdn.WARNING}
+    asyncio.run(scenario())
+    assert requests == [] and not cdn.cdn_download_enabled(case.config)
+    assert not (case.config.state_dir / cdn.STATE_FILE).exists()
+
+
+def test_mcp_tool_downloads_when_the_person_turned_it_on(tmp_path, monkeypatch):
+    from wechat_bridge.mcp.server import create_server
+    case, _, ids, requests = cdn_case(tmp_path, monkeypatch)
+
+    async def scenario():
+        async with Client(create_server(case.config, watch=False)) as client:
+            result = await client.call_tool("download_from_cdn", {"attachment_id": ids["image"]})
+            assert not result.is_error
+            assert result.structured_content["status"] == "downloaded"
+            assert result.structured_content["warning"] == cdn.WARNING
+            again = await client.call_tool("download_from_cdn", {"attachment_id": ids["image"]})
+            assert again.structured_content == {"error": "cdn_output_exists", "next_action": "ask_user",
+                                                "warning": cdn.WARNING}
+            text = result.content[0].text
+            assert URL not in text and KEY.hex() not in text and str(case.config.state_dir) not in text
+    asyncio.run(scenario())
+    assert len(requests) == 1  # the second call stopped before the network
+
+
+def test_service_download_runs_through_the_real_fetch(tmp_path, monkeypatch):
+    """The real source seam and the real fetch; only DNS, connect and TLS are faked at the socket layer."""
+    import ssl
+    from tests.unit.test_cdn import HOST, PUBLIC, Connect, Context, answers, http
+    real_fetch = cdn.fetch
+    case, service, ids, requests = cdn_case(tmp_path, monkeypatch)
+    monkeypatch.setattr(cdn, "fetch", real_fetch)  # the real fetch; only the socket layer below is fake
+    connect, context = Connect(http(encrypt(JPEG)), step=7), Context()
+    monkeypatch.setattr(socket, "getaddrinfo", answers(PUBLIC))
+    monkeypatch.setattr(socket, "create_connection", connect)
+    monkeypatch.setattr(socket.socket, "connect", lambda *a, **k: (_ for _ in ()).throw(AssertionError("real connect")))
+    monkeypatch.setattr(ssl, "create_default_context", lambda: context)
+    result = service.cdn_download(ids["image"])
+    path = case.config.state_dir / cdn.DOWNLOAD_DIR / result["file_name"]
+    assert path.read_bytes() == JPEG and stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert result["verification_basis"] == "md5_and_size" and requests == []
+    assert connect.calls == [((PUBLIC, 443), cdn.CONNECT_TIMEOUT)] and context.names == [HOST]
+    assert connect.sockets[0].closed
