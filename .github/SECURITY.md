@@ -61,9 +61,10 @@ Out of scope:
 
 ## Threat model summary
 
-Assets: the per-database keys (`keys.json`), the identity secret
-(`identity.json`), the archive (`archive.sqlite3`), decoded media caches and
-setup and proof evidence, all in the private state directory.
+Assets: the per-database keys (`keys.json`), the master secret
+(`master_secrets.json`), the identity secret (`identity.json`), the archive
+(`archive.sqlite3`), decoded media caches and setup and proof evidence, all in
+the private state directory.
 
 Trust boundaries and assumptions:
 
@@ -101,16 +102,23 @@ tracks the open hardening items.
 
 ## Known limitations
 
-- **Setup leaves a disabled app copy, and older setups may leave key copies.**
-  Key capture writes `setup/<plan>/captured.json` and
-  `setup/<plan>/candidates.json` under the private state directory. Setup now
-  deletes both after the keys are verified and recovery completes, and reports
-  `key_copies_removed`. Setups from older versions may still have them; delete
-  them by hand. The `WeChat.disabled` app copy stays as a recovery artifact. A
-  backup tool such as Time Machine copies the state directory, so exclude it
-  from backups. Ordinary reads use `keys.json` in the directory root. This is
-  finding H-1 in the [security review](../docs/security-review.md), partially
-  resolved.
+- **Older setups may leave key copies and a disabled app copy.** Key capture
+  writes `setup/<plan>/captured.json` and `setup/<plan>/candidates.json` under
+  the private state directory. Recovery deletes them each time it runs,
+  whatever the capture status, and reports `key_copies_removed`. Once WeChat
+  is restored, it also deletes the `WeChat.disabled` app copy and reports
+  `app_copy_removed`. Setups from older versions may still have these files;
+  run `setup recover` for the plan or delete them by hand. A backup tool such
+  as Time Machine copies the state directory, so exclude it from backups.
+  Ordinary reads use `keys.json` in the directory root. This is finding H-1 in
+  the [security review](../docs/security-review.md), partially resolved.
+- **The master secret outlives database rebuilds.** Setup always saves the
+  passphrase that WeChat uses for its databases in `master_secrets.json`
+  (0600). Unlike a key in `keys.json`, it also opens databases that WeChat
+  rebuilds or creates later, until WeChat changes the passphrase. Backups of
+  the state directory carry it too. Only the CLI reads it; `serve` never does.
+  Delete the file to remove it. `keys.json` stays valid, and `verify-keys`
+  then stops deriving new keys.
 - **State at rest is plaintext.** Keys, the identity secret and the archive
   are readable by any process that runs as your user.
 - **Retrieved content carries no per-item trust marker.** A message can contain
@@ -124,8 +132,8 @@ tracks the open hardening items.
   or attach it to bug reports. Default location:
   `~/Library/Application Support/WechatBridge`.
 - Exclude the state directory from Time Machine and other backups.
-- Treat the archive and `keys.json` like the chat history itself. Use FileVault
-  and a screen lock.
+- Treat the archive, `keys.json` and `master_secrets.json` like the chat
+  history itself. Use FileVault and a screen lock.
 - Register the MCP server with clients and models you trust with your
   messages, and review what a client does with retrieved content.
 - Review diagnostic output before you share it. Diagnostics are redacted

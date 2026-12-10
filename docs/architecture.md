@@ -89,6 +89,7 @@ Private state lives outside the repository, by default in
 | --- | --- |
 | `config.json`, `inventory.json` | Selected account root and native library path; discovered DB identities |
 | `keys.json` | Verified per-database keys. Never print, copy or commit. |
+| `master_secrets.json` | `{"version": 1, "secrets": {<account_id>: <hex>}}`, the passphrase that derives each database key. Only the CLI (`verify-keys`, `setup run`) reads it, never `serve`. Delete it to stop key derivation; `keys.json` stays valid. Never print, copy or commit. |
 | `identity.json` | Identity secret. Deleting it changes every stable ID. |
 | `image-material.json` | Optional explicit image-key candidates; when absent, material is derived from known app-data locations |
 | `ui-automation.json` | Optional `{"version": 1, "enabled": true\|false, "mode": "background"\|"focus"}` switch for the `reveal` helper; absent or unreadable means off, and a missing mode means `background` |

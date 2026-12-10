@@ -55,6 +55,11 @@ its ID and awaits key reverification. See
 **Key manifest.** `keys.json`, the verified per-database keys. See
 [setup.md](setup.md).
 
+**Master secret.** The passphrase that WeChat uses to derive each database key
+from that database's salt. Setup saves it in `master_secrets.json`, and
+`verify-keys` uses it to derive keys for new or rebuilt databases. See
+[setup.md](setup.md#master-secret).
+
 **LLDB capture.** The one-time step that runs a signed copy of WeChat under
 Apple's debugger to obtain database keys. See [setup.md](setup.md).
 
@@ -107,8 +112,8 @@ bridge never merges pages itself. See
 [architecture.md](architecture.md#key-contracts).
 
 **WeChat.disabled.** The temporary app copy that setup disables after capture,
-kept under `setup/<plan-id>/` as a recovery artifact. See
-[uninstall.md](uninstall.md).
+under `setup/<plan-id>/`. Recovery deletes it once WeChat is restored. See
+[setup.md](setup.md#key-copies-and-cleanup).
 
 **WXGF.** WeChat's newer proprietary image container: a short header in front
 of one HEVC picture (two with an alpha layer). With a WXGF decoder installed

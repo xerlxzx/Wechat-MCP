@@ -446,18 +446,23 @@ from backups as well.
 
 Setup writes extra copies of the raw database keys to
 `setup/<plan>/captured.json` and `setup/<plan>/candidates.json` in the private
-folder. Once setup has verified the keys and recovery has restored WeChat,
-setup removes both files and reports `"key_copies_removed": true`. If
-coverage is partial or recovery is incomplete, the files stay until
-`setup recover` finishes for a verified plan. If removal fails, setup still
-succeeds and reports `false`. Setups run by older versions may still have these
-files. Delete them by hand after the plan reports `verified` and `recovered`.
+folder. Recovery deletes them each time it runs, whatever the capture status,
+and reports `"key_copies_removed": true`. If removal fails, setup still
+reports its status and `key_copies_removed` is `false`. Setups run by older
+versions may still have these files. Run `setup recover` for that plan, or
+delete them by hand.
 
-Setup also leaves a disabled copy of the WeChat app (`WeChat.disabled`) in that
-folder. Setup does not remove it, because it is a recovery artifact. After
-recovery, you can delete it yourself. Ordinary reads use the `keys.json` file
-in the folder root. Leave the rest of `setup/` in place until `setup recover`
-has finished for that plan.
+Setup also makes a disabled copy of the WeChat app (`WeChat.disabled`) in that
+folder. Recovery deletes it once WeChat is restored and reports
+`"app_copy_removed": true`. Ordinary reads use the `keys.json` file in the
+folder root. Leave the rest of `setup/` in place until `setup recover` has
+finished for that plan.
+
+Setup also saves the master secret in `master_secrets.json` in the folder
+root. It is the passphrase that WeChat uses for its databases, so it also opens
+databases that WeChat rebuilds or creates later. Protect it like `keys.json`.
+Delete the file to stop `verify-keys` from deriving new keys. `keys.json`
+stays valid.
 
 A backup tool such as Time Machine copies the private folder with the archive
 and the keys. Exclude the whole `~/Library/Application Support/WechatBridge`
@@ -607,7 +612,7 @@ The state directory defaults to `~/Library/Application Support/WechatBridge`
 | `discover` | Select the local account and inventory database headers; reads no messages |
 | `inspect-schema` | Validate the tested build's required column mappings |
 | `setup prepare` / `setup run --plan-id ID` / `setup recover --plan-id ID` | One-time key capture and its recovery |
-| `verify-keys [--manifest PATH]` | Re-authenticate saved keys against each database |
+| `verify-keys [--manifest PATH]` | Re-authenticate saved keys against each database; derive keys for new or rebuilt databases from the saved master secret |
 | `archive-refresh` | Full reconciliation into a new archive generation |
 | `archive-status` | Coverage and freshness |
 | `archive-watch [--debounce-seconds N] [--reconcile-seconds N]` | Watch DB/WAL changes and reconcile on a timer |

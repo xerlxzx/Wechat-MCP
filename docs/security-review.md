@@ -179,20 +179,23 @@ or backup access; file modes (0600/0700, symlink and owner checks in
 **Impact:** Full disclosure of message history and the ability to decrypt the
 source databases offline.
 
-**Status:** Partially resolved. `setup run` and `setup recover` now delete
-`captured.json` and `candidates.json` once keys are verified and recovery
-completes, and report `key_copies_removed`. The `WeChat.disabled` app copy
-remains as a recovery artifact, and older setups may still hold the key copies.
+**Status:** Partially resolved. Each recovery result of `setup run` and
+`setup recover` now deletes `captured.json`, `captured.new` and
+`candidates.json`, whatever the capture status, and reports
+`key_copies_removed`. A recovered plan also deletes the `WeChat.disabled` app
+copy and reports `app_copy_removed`. Older setups may still hold these files
+until `setup recover` runs for the plan. `master_secrets.json` is a new asset
+of the same kind: it opens future databases too.
 `README.md` and `SECURITY.md` document the backup exposure and tell users to
 exclude the state directory from backups. Tracked in
 [issue #1](https://github.com/xerlxzx/Wechat-MCP/issues/1).
 
-**Affected surfaces:** `keys.json`, `identity.json`, `archive.sqlite3` (+WAL),
+**Affected surfaces:** `keys.json`, `master_secrets.json`, `identity.json`, `archive.sqlite3` (+WAL),
 `proofs/*.json`, `setup/<plan>/{captured,candidates}.json`, `decoded/`.
 
-**Mitigation:** (a) delete `captured.json` and `candidates.json` once the plan is
-verified and recovered, keeping only `keys.json` (done; the disabled app copy
-remains); (b) set the
+**Mitigation:** (a) delete the key copies on every recovery result and the
+disabled app copy once the plan is recovered, keeping only `keys.json` and
+`master_secrets.json` (done); (b) set the
 backup-exclusion attribute on the state directory when it is created (`NSURL`
 `isExcludedFromBackup`, equivalent `xattr com.apple.metadata:com_apple_backup_excludeItem`);
 (c) document that FileVault is required (done in `README.md` and

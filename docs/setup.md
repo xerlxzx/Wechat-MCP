@@ -31,7 +31,8 @@ shard, so it differs between accounts (see [compatibility.md](compatibility.md))
 3. If the person cannot or will not quit WeChat, stop and report. Setup has no
    other path.
 4. Do not run setup again while `verify-keys` passes (exit 0, `"ready": true`).
-5. Never print, copy or commit `keys.json`, `identity.json` or capture logs.
+5. Never print, copy or commit `keys.json`, `master_secrets.json`,
+   `identity.json` or capture logs.
 6. Never delete or overwrite `keys.json` to retry setup.
 7. Follow `next_action` in the output. `ask_user_consent_for_setup` means
    rule 1 applies: ask first. No `next_action` runs setup by itself. The words
@@ -157,10 +158,10 @@ Run every command from the repository root.
    uv run wechat-bridge setup run --plan-id <plan_id>
    ```
 
-   It takes up to about three minutes. A WeChat window opens; if it asks for
+   It takes up to about four minutes. A WeChat window opens; if it asks for
    confirmation, tell the person to confirm on their phone or press Enter
-   Weixin. It prints `{"status": ..., "recovery_status": ..., "key_copies_removed": ...}` and exits 0 only
-   for `verified` with `recovered`.
+   Weixin. It prints `{"status": ..., "recovery_status": ..., "key_copies_removed": ..., "app_copy_removed": ...}`
+   and exits 0 only for `verified` with `recovered`.
 
 8. Verify the result.
 
@@ -194,9 +195,12 @@ Run every command from the repository root.
    database, then verifies each candidate with the native read-only SQLCipher
    reader. It publishes only verified keys and merges them into any existing
    `keys.json`.
-5. Closes the copy it started, disables the temporary bundle, verifies the
+5. Stores the master secret when the helper found one (see
+   [Master secret](#master-secret)).
+6. Closes the copy it started, disables the temporary bundle, verifies the
    installed signature, and reopens the original app if `restore_original` was
-   `true`.
+   `true`. Then it deletes the key copies and the disabled bundle (see
+   [Key copies and cleanup](#key-copies-and-cleanup)).
 
 Setup never re-signs the installed bundle, changes SIP, uses sudo, stores an
 administrator password, sends messages or drives the UI. Candidate keys, the
@@ -216,32 +220,83 @@ The plan's concrete commands are:
 The helper prints only capture counts and status, and no key appears in command
 arguments.
 
+The helper's last `capture_finished` event also reports these fields, for
+diagnosis only:
+
+- `matched_salt_calls_256000` and `matched_salt_calls_2`: matched PBKDF calls
+  by round count.
+- `passphrase_candidates`: one entry for each distinct 256000-round input,
+  with its call count and `databases_verified`, the number of databases it
+  opens. `fp` names an entry. It is 16 hex characters of an HMAC under a
+  random key that lives only for that run, so it cannot be reversed or
+  compared across runs. A passphrase that several databases share shows as
+  one entry with `databases_verified` above 1.
+- `passphrase_candidates_error`: `true` when that report failed.
+- `master_secrets_handed_over`: how many inputs the helper gave to setup.
+
+No secret or key appears in the log.
+
+### Master secret
+
+WeChat derives each database key from one passphrase and the database's own
+salt (PBKDF2-SHA512, 256000 rounds). When one input opens at least two
+databases, the helper adds it to `captured.json` (mode 0600, like the raw
+keys). The helper skips this step when the `setup run` that started it has
+ended. Setup takes the input out of that file before anything else, checks
+that it opens at least two real databases, and saves it in
+`master_secrets.json` beside `keys.json`. The file has mode 0600, is written
+atomically and holds one secret for each account. A secret that opens only one
+database is dropped. Setup always saves a confirmed secret.
+
+No command prints, logs, exports or returns the secret. Only the CLI reads it.
+The MCP server never reads it.
+
+`verify-keys` uses the secret when a database has no working key: a new shard,
+a new database, or a database that WeChat rebuilt with a new salt. It derives
+the key from the secret and that database's salt, and saves the key only if
+it opens the database. It never removes a key from `keys.json`. After WeChat
+rebuilds a database, run `verify-keys` once so `serve` can read it again. If
+WeChat changes the passphrase, derivation fails, the database stays
+unverified, and a new capture is needed. A capture made by an older version
+saved only the derived keys, so it saved no secret.
+
+The secret also opens databases that WeChat creates later. Protect
+`master_secrets.json` like `keys.json`, and keep the state directory out of
+backups. To stop key derivation, delete `master_secrets.json`. `keys.json`
+and every saved key stay as they are. If `verify-keys` reports
+`invalid_master_secrets`, the file failed validation: delete it, then run
+`verify-keys` again. The next setup run saves a new secret.
+
 ### Key copies and cleanup
 
 Capture writes `<plan-directory>/captured.json` (raw keys) and, after
-verification, `<plan-directory>/candidates.json`. Ordinary reads use only
-`keys.json` in the state root, so these two files are redundant once the keys
-are verified.
+verification, `<plan-directory>/candidates.json`. A helper that stops while it
+writes can leave `<plan-directory>/captured.new`. Ordinary reads use only
+`keys.json` in the state root. Every verified key is already there, and an
+unverified candidate opens nothing.
 
-`setup run` and `setup recover` delete both files when the plan has reached
-both of these states:
+Recovery runs at the end of every `setup run` and on each `setup recover`.
+First it takes any master secret out of `captured.json`, also when the journal
+cannot be read. A `setup run` that was killed can leave a secret behind, and
+the next `setup recover` removes it. Then each recovery result deletes the
+three key copies, whatever the capture status. When recovery reaches
+`recovered`, it also deletes the `WeChat.disabled` bundle. That bundle is an
+ad-hoc-signed WeChat that a debugger can launch, so it does not stay.
 
-- Full required coverage verified (`status: verified`).
-- Recovery completed (`recovery_status: recovered`).
+Both commands print `key_copies_removed` and `app_copy_removed`.
+`key_copies_removed` is `true` only if all three key copies are gone
+afterward. `app_copy_removed` is `true` only if recovery reached `recovered`
+and `WeChat.disabled` is gone. Either is `false` when a path is a symlink, is
+the wrong file type or belongs to another user, or when deletion failed. A
+deletion failure does not fail or roll back setup. A repeat `setup recover` is
+safe and tries again.
 
-Both commands print `key_copies_removed`. It is `true` only if both files are
-gone afterward. It is `false` when coverage is partial, keys are unverified,
-recovery is incomplete (for example `manual_restore_required`), the plan is
-stale, a file is a symlink or not a regular file you own, or deletion failed.
-A deletion failure does not fail or roll back setup. `setup recover` retries the
-deletion for a verified plan, and a repeat run is safe.
-
-Setup removes nothing else. `keys.json`, `identity.json`, the archive, the
-`WeChat.disabled` app copy and the other plan files stay in place. Exclude the
-state directory from backups. Setups that older versions ran may still have
-the two files; delete them by hand after the plan reports `verified` and
-`recovered`. The [security review](security-review.md) tracks this as finding
-H-1.
+Setup removes nothing else. `keys.json`, `master_secrets.json`,
+`identity.json`, the archive and the other plan files stay in place. Exclude
+the state directory from backups. Setups that older versions ran may still
+have key copies or a `WeChat.disabled` bundle. Run `setup recover` for that
+plan to delete them. The [security review](security-review.md) tracks this as
+finding H-1.
 
 ## Failure codes and actions
 
