@@ -178,7 +178,9 @@ class ToolService:
         Raises cdn_download_disabled unless the person turned the option on in a terminal.
         """
         from .cdn_source import message_xml
-        return cdn.download(self.config, attachment_id, source=message_xml, output_dir=output_dir)
+        # Read through this service's live repository, once: no call budget and no retry, like a send.
+        return cdn.download(self.config, attachment_id, output_dir=output_dir,
+                            source=lambda config, aid: message_xml(config, aid, repository=self.repository))
 
     def attachment(self, attachment_id: str, *, representation: str = 'auto', max_bytes: int = DEFAULT_CONTENT_BYTES, generation: int | None = None, offset: int | None = None) -> tuple:
         """Return (metadata, bytes or None) for one attachment, at most max_bytes.
