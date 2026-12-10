@@ -328,12 +328,12 @@ permission, like `reveal`. The steps:
    the chat in the recent-chat list. This marks the chat read in WeChat.
 4. It finds the one chat window whose header is the chat name, and the one
    message list in it.
-5. It looks for the one message row that shows the file name. A label counts
-   when one of its lines is the file name exactly. Lines are split at line
-   breaks, tabs and the Unicode line and paragraph separators (`U+2028`,
-   `U+2029`), never at spaces. Case counts. Two rows with the file name, or a
-   line that starts with the file name and goes on, stop the helper with
-   `ui_element_ambiguous`.
+5. It looks for the one message row that shows the file name. It uses the
+   same rule as the `offspace` row match: a label counts when it is the file
+   name, or the file name followed by a line break or tab. A space or any
+   other character after the name does not count. Case counts. Two rows with
+   the file name, or a label that starts with the file name and goes on in
+   another way, stop the helper with `ui_element_ambiguous`.
 6. It stops with `download_in_progress` when that row shows a progress
    indicator or a cancel or pause control.
 7. It looks in that row for the one download control: a button with the
