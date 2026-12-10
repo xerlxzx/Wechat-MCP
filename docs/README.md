@@ -23,7 +23,7 @@ Want to contribute? Read [.github/CONTRIBUTING.md](../.github/CONTRIBUTING.md).
 | [architecture.md](architecture.md) | Packages, dependency direction, runtime state, key contracts and limits |
 | [mcp.md](mcp.md) | MCP tools, arguments, limits, attachment delivery, paging, errors, client registration |
 | [setup.md](setup.md) | One-time key capture procedure, outcomes and recovery |
-| [compatibility.md](compatibility.md) | Tested environment, format support, latest live observations, known gaps |
+| [compatibility.md](compatibility.md) | Version rules, build evidence, tested environment, format support, latest live observations, known gaps |
 | [troubleshooting.md](troubleshooting.md) | Error codes and symptoms, what each means, the safe next step |
 | [data-flow.md](data-flow.md) | One message from encrypted source to MCP response: owners, bounds, read-only boundaries |
 | [glossary.md](glossary.md) | Terms used across the docs, each linked to its owning document |

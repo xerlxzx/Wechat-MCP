@@ -661,3 +661,8 @@ scripts/        build_sqlcipher.py
 benchmarks/     query-latency benchmark
 ```
 
+## Acknowledgements
+
+Thanks to [@ethanyzhang](https://github.com/ethanyzhang), whose
+[fork](https://github.com/ethanyzhang/Wechat-MCP) reported results on WeChat
+4.2.0 and 4.2.1 builds.

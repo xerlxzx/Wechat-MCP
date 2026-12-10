@@ -91,6 +91,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   ready but no archive watcher runs, for example after the first
   `archive-refresh`.
 - Each CLI subcommand has a one-line description in `--help`.
+- Build evidence table in docs/compatibility.md, including reports from
+  [@ethanyzhang](https://github.com/ethanyzhang)'s
+  [fork](https://github.com/ethanyzhang/Wechat-MCP).
 
 ### Changed
 
@@ -132,7 +135,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   `get_messages`, `get_context` and `search_messages`, and the search index.
   The adapter version is now `-v4`; the next `archive-refresh`, or the next
   refresh by the watcher, rebuilds every row and its search entries. The
-  previous generation keeps the old rows until the refresh after that.
+  previous archive generation keeps the old notice text until the following
+  refresh replaces it.
 
 ## [0.1.2] - 2026-10-24
 

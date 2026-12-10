@@ -21,6 +21,27 @@ and an adapter change.
 - A new install on any build other than 270102 or 270135 must stop. It has no
   saved keys and no recorded schema, and setup refuses the build.
 
+## Build evidence
+
+| WeChat | Build | Status | Evidence |
+| --- | --- | --- | --- |
+| 4.1.15 | 270102 | Supported | Tested on the project's test machine |
+| 4.1.15 | 270135 | Supported | Tested on the project's test machine |
+| 4.2.0 | 270348 | Listed, provisional | Tested on the project's test machine. Original images, files and setup not checked |
+| 4.2.0 | 270390 | Not listed, not tested here | Reported working by [@ethanyzhang](https://github.com/ethanyzhang) in [their fork](https://github.com/ethanyzhang/Wechat-MCP): live reads of all tools |
+| 4.2.1 | 270601 | Not listed, not tested here | Reported by @ethanyzhang: saved keys verified, schema checks pass, conversation, recent-message and search reads work. Setup not run |
+| 4.2.1 | 270604 | Not listed, not tested here | Reported by @ethanyzhang: LLDB setup completed with an entitlement-preserving re-sign (fork commit 39f23c9), keys verified, schema checks pass, search works. Media not checked |
+
+Build 270348 is on the list, so it does not use the provisional rule. Its
+status says that original images, files and setup are not checked on it. A
+build that is not on the list runs only through the rule in
+[Provisional builds](#provisional-builds): the schemas recorded by an earlier
+successful open must exist and match, so a fresh install on an unlisted build
+is refused. Setup is blocked on every build except 4.1.15 builds 270102 and
+270135 (`SETUP_VALIDATED_BUILDS`), so the fork's setup result on 270604 does
+not enable setup here. The fork reports do not make a build supported. They
+are evidence for future tests on this project's test machine.
+
 ## Tested environment
 
 | Component | Version |
