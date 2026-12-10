@@ -31,10 +31,13 @@ def stand_in_wxgf_decoders(monkeypatch, tmp_path_factory):
 def stand_in_installed_release(monkeypatch, tmp_path_factory):
     """The suite never reads the host's WeChat Info.plist: a listed synthetic build stands in.
 
-    A test that needs another build points wechat_4_1.INFO_PLIST at its own plist.
+    The adapter reads wechat_4_1.INFO_PLIST and doctor reads release.INFO_PLIST.
+    A test that needs another build points the one it exercises at its own plist.
     """
     import plistlib
     from wechat_bridge.adapters import wechat_4_1
+    from wechat_bridge.source import release
     path = tmp_path_factory.getbasetemp() / "stand-in-Info.plist"
     path.write_bytes(plistlib.dumps({"CFBundleVersion": "270102", "CFBundleShortVersionString": "4.1.15"}))
     monkeypatch.setattr(wechat_4_1, "INFO_PLIST", path)
+    monkeypatch.setattr(release, "INFO_PLIST", path)

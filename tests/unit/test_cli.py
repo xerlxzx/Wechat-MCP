@@ -104,14 +104,17 @@ def test_server_startup_failure_never_prints_nonprotocol_stdout(tmp_path, capsys
     assert json.loads(output.err) == {'error': 'state_unreadable', 'next_action': 'stop_and_report'}
 
 
-def test_unexpected_exception_prints_redacted_internal_error(tmp_path, capsys, monkeypatch):
+def test_unexpected_exception_prints_redacted_internal_error(tmp_path, source_root, capsys, monkeypatch):
+    from wechat_bridge.core.config import create_config
     from wechat_bridge.cli import main
     private = str(tmp_path / "private-account-folder")
+    # A saved config with a temporary account root, so discover never lists the host's accounts.
+    cfg = create_config(tmp_path / "state", source_root)
 
     def fail(*args, **kwargs):
         raise PermissionError(13, "denied", private)
     monkeypatch.setattr("wechat_bridge.cli.discover", fail)
-    assert main(["--state-dir", str(tmp_path / "state"), "discover"]) == 2
+    assert main(["--state-dir", str(cfg.state_dir), "discover"]) == 2
     captured = capsys.readouterr()
     assert json.loads(captured.out) == {"error": "internal_error", "next_action": "stop_and_report"}
     assert private not in captured.out + captured.err

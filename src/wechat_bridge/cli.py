@@ -5,12 +5,12 @@ import os
 import sys
 from pathlib import Path
 import platform
-import plistlib
 
 from .core.config import DEFAULT_STATE, DEFAULT_LIBRARY, create_config, load_config
 from .core.errors import BridgeError
 from .core.limits import DEFAULT_RECORDS
 from .core.next_action import for_error, for_state
+from .source import release
 from .source.discovery import discover
 
 
@@ -20,12 +20,14 @@ def doctor(state_dir: Path) -> dict:
               "sqlcipher_available": DEFAULT_LIBRARY.is_file(),
               "configured": (state_dir / "config.json").is_file()}
     try:
-        with Path("/Applications/WeChat.app/Contents/Info.plist").open("rb") as stream:
-            info = plistlib.load(stream)
-        result["wechat_version"] = info.get("CFBundleShortVersionString")
-        result["wechat_build"] = info.get("CFBundleVersion")
-    except (OSError, plistlib.InvalidFileException):
+        # Read at call time so the module attribute stays the one place that names the path.
+        build, version = release.read_installed_release(release.INFO_PLIST)
+    except BridgeError:
+        # source_version_unavailable: missing, unreadable or malformed reads as WeChat missing.
         result["wechat_version"] = None
+    else:
+        result["wechat_version"] = version
+        result["wechat_build"] = build
     return result
 
 

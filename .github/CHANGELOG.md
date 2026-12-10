@@ -121,8 +121,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   launch anything. This includes 4.2.0 build 270348, which still reads with
   keys saved before the update.
 - A truncated or malformed `Info.plist`, or one whose root is not a
-  dictionary, now gives `source_version_unavailable` instead of an
-  unhandled exception.
+  dictionary, no longer gives `internal_error`. `archive-refresh` and
+  `setup` now fail with `source_version_unavailable`. `doctor`,
+  `archive-status` and the `status` tool now show `wechat_version` as `null`
+  with `next_action` `install_requirements`, as for a missing WeChat.
 - The MCP server now reports the installed package version. It reported
   `0.1.1` before.
 
