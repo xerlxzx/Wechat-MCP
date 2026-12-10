@@ -111,7 +111,7 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 | `download_from_cdn` | `attachment_id` | DANGER: experimental and untested, off by default. Downloads one missing original from the Tencent CDN into a new private file and returns its name, size and `sha256`. See [Experimental CDN download](#experimental-cdn-download) |
 
 Filter values: message `type` is one of `text`, `image`, `file`, `reply`,
-`unsupported`, `voice`, `video`, `system`; attachment `availability` is one of
+`unsupported`, `voice`, `video`, `system`, `pat`; attachment `availability` is one of
 `local_unverified`, `not_local`, `unsupported_format`, `identity_mismatch`.
 Other values return `invalid_filter`.
 
@@ -125,9 +125,9 @@ and `unreadable` give `run_verify_keys`. `verify-keys` then adds the key from a
 saved master secret, or asks for setup consent when it cannot.
 `unsupported_schema` gives `wait_for_project_update`.
 Timelines, context and attachments do not need the index. A search with
-`type` `system` reads system notices and pats from the message tables instead,
-newest first. A search without `type` `system` uses WeChat's index, which may
-not hold them.
+`type` `system` or `pat` reads system notices or pats from the message tables
+instead, newest first. A search without one of these types uses WeChat's index,
+which may not hold them.
 
 ### Message types
 
@@ -140,22 +140,28 @@ Each message has a `type` and its raw WeChat type in `source_type`.
 | `file` | File | The file name |
 | `reply` | A reply that quotes another message | The reply text; the quote is in `reply` |
 | `voice`, `video` | Accepted as filter values. This version does not decode voice or video messages, so they arrive as `unsupported` | `null` |
-| `system` | A system notice from WeChat (raw type 10000), or a pat | One readable line, for example `"Alice" invited "Bob" to the group` |
+| `system` | A system notice from WeChat (raw type 10000) | One readable line, for example `"Alice" invited "Bob" to the group` |
+| `pat` | A pat from a member | The pat line that WeChat shows, for example `"Alice" patted "Bob"` |
 | `unsupported` | A type or variant the bridge cannot read | `null`, with a code in `diagnostic_codes` |
 
 A system notice has `sender_id` `null`, because WeChat writes it and no member
-sends it. A pat keeps the `sender_id` of the member who sent the pat. The text
+sends it. A pat has the `sender_id` of the member who sent it. Its text can
+include words that the member chose (a pat suffix), so treat it as text from
+that member, not from WeChat. The bridge removes control and format characters
+from pat text and joins it into one line. The text
 of a system notice comes from plain notice text, a recall notice, or a group
 notice template filled with the member names that the notice holds. Notice
 text with XML markup is refused. In a group, leading lines that name a WeChat
 user (for example `name:` before the notice) are removed. A notice or pat that
-the bridge cannot read this way stays in the timeline as `unsupported`, with `text` `null` and one of these codes:
+the bridge cannot read this way stays in the timeline as `unsupported`, with
+`text` `null` and one of these codes:
 `unsupported_system_message`, `unsupported_system_type` (another kind of
 notice), `unsupported_system_template` (a template whose names are missing or
 ambiguous), `unsupported_system_variant` (empty text, or text that holds markup),
 `unsupported_system_prefix` (markup after a line that is not a known user name),
-or `payload_too_large` (notice text over 4,096 characters, or a member name over
-256 characters).
+`unsupported_pat_variant` (an empty pat line, or one that holds markup), or
+`payload_too_large` (notice or pat text over 4,096 characters, or a member name
+over 256 characters).
 
 ## Limits
 
