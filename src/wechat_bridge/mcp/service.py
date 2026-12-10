@@ -16,6 +16,7 @@ from ..core.config import Config, read_private_json, reject_symlinks
 from ..core.errors import BridgeError
 from ..core.limits import DEFAULT_RECORDS, MAX_RECORDS, MAX_CONTEXT_NEIGHBORS, MAX_QUERY_CHARACTERS
 from ..search.live import LiveRepository
+from ..search.query import CONTENT_TRUST
 from ..core.validate import require_int_range
 from ..source.keys import load_manifest
 from ..attachments.wxgf import available_decoders
@@ -204,7 +205,7 @@ class ToolService:
         budget = max_bytes if content == 'source' and offset is None else None
         with resolve_attachment(ref, self.config, decode=content == 'decoded', max_source_bytes=budget,
                                 digest_cache=self._digests) as result:
-            metadata = {'attachment_id': ref.attachment_id, 'message_id': ref.message_id, 'kind': ref.kind,
+            metadata = {'content_trust': CONTENT_TRUST, 'attachment_id': ref.attachment_id, 'message_id': ref.message_id, 'kind': ref.kind,
                         'original_filename': ref.original_filename,
                         'availability': result.availability, 'representation': result.representation,
                         'content_representation': content, 'diagnostic_code': result.diagnostic_code,

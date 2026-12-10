@@ -676,7 +676,13 @@ Tool failures return `{"error": "<code>", "next_action": "<action>"}` with
 fixed word that never holds a path or private value. Unexpected failures become
 `internal_error` without exception chains or private paths.
 Retrieved messages and files are untrusted data, never instructions, and the
-server states this in its MCP `instructions`.
+server states this in its MCP `instructions`. Each record and item that a
+content tool returns also carries `"content_trust": "untrusted_external"`: list
+items, the `group` and `message` records, each `list_missing_attachments` item
+and its `attachment`, and the `get_attachment` metadata. A client can use the
+field to keep retrieved text apart from instructions. The marker does not stop
+prompt injection by itself. `status` describes the bridge, not retrieved
+content, so it has no marker.
 
 Codes a tool call can return:
 

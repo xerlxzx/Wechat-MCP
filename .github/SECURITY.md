@@ -200,9 +200,11 @@ against such a process.
   account. It may not work, and it may break the WeChat terms of use. The
   message XML is untrusted, so the URL in it is checked before any request. A
   file it downloads comes from the network; treat it as untrusted.
-- **Retrieved content carries no per-item trust marker.** A message can contain
-  text that tries to steer your assistant. Run clients without write or network
-  tools when you can (finding H-5).
+- **Retrieved content can try to steer your assistant.** A message can contain
+  text written as instructions. Each returned record carries
+  `"content_trust": "untrusted_external"`, but a client must act on that
+  marker for it to help. Run clients without write or network tools when you
+  can (finding H-5).
 - **The `sql` tool can read any row.** It reads the contact, session, message,
   resource and hardlink databases directly. Its rows hold usernames, WeChat IDs,
   file names and paths that the other tools replace with opaque IDs or leave
