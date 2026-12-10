@@ -389,6 +389,11 @@ stay in place, so you do not need to run setup again. If
 `uv run wechat-bridge archive-status` then shows a `next_action` other than
 `none`, follow it.
 
+After an update to 0.2.0, the previous archive generation keeps the old text
+of group system notices until the next refresh replaces it. To clear it, run
+`uv run wechat-bridge archive-refresh` twice: start the second run after the
+first one completes.
+
 ## Try it
 
 Ask your assistant:
