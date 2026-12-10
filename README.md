@@ -98,12 +98,13 @@ use the matching commands below. Tell me the result of each step in one line.
    `ask_user_consent_for_setup`, go to step 5.
 5. STOP and ask me for explicit confirmation before you do anything else
    here. Tell me this: "Key capture makes a copy of WeChat.app, signs the
-   copy with a local signature, runs that copy under Apple's debugger for up
-   to 150 seconds to read the database keys, then closes the copy and reopens
-   WeChat. WeChat must be quit first, and WeChat may ask me to confirm sign-in
-   on my phone. The installed WeChat is not modified. Setup also saves a
-   master secret in master_secrets.json (mode 0600), and deleting that file
-   rolls back to keys.json only." Wait for my yes. After
+   copy with a local signature, runs that copy under Apple's debugger to read
+   the database keys, then closes the copy and reopens WeChat. It takes up to
+   240 seconds. WeChat must be quit first, and WeChat may ask me to confirm
+   sign-in on my phone. The installed WeChat is not modified. Setup also saves
+   a master secret in master_secrets.json (mode 0600) that opens databases
+   WeChat creates later; deleting that file stops this, and keys.json keeps
+   working." Wait for my yes. After
    my yes: run `uv run wechat-bridge setup prepare`, ask me to quit WeChat
    myself, then run `uv run wechat-bridge setup run --plan-id <plan_id>` and
    `uv run wechat-bridge verify-keys`. Success: `setup run` prints
@@ -278,7 +279,7 @@ then:
    ```
 
 3. A second WeChat window opens within a few seconds. Sign in or confirm on
-   your phone if it asks. Setup finishes within about 150 seconds, closes that
+   your phone if it asks. Setup finishes within about 240 seconds, closes that
    window, and reopens your normal WeChat if it was open earlier.
 
 You should see `{"status": "verified", "recovery_status": "recovered"}`.
