@@ -143,7 +143,8 @@ Steps 6 and 7 run at query time and never touch the source databases. The
 
 - **Owner:** `mcp/service.py` (bytes and status, independent of protocol) and
   `mcp/server.py` (typed read-only tools over stdio, plus the experimental
-  `download_from_cdn`, off by default).
+  `download_from_cdn` and, with `serve --enable-send`, `send_message`; both
+  are off by default).
 - **Does:** validates arguments, calls the repository, resolves attachments on
   demand, and encodes one compact JSON reply. Stdout carries protocol only.
 - **Attachments:** `attachments/resolver` opens the media file with a

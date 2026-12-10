@@ -64,9 +64,9 @@ databases. Setup saves it in `master_secrets.json`, and
 **LLDB capture.** The one-time step that runs a signed copy of WeChat under
 Apple's debugger to obtain database keys. See [setup.md](setup.md).
 
-**MCP.** Model Context Protocol. The bridge serves read-only tools and the
-experimental, off-by-default `download_from_cdn` tool to a client over stdio.
-See [mcp.md](mcp.md).
+**MCP.** Model Context Protocol. The bridge serves typed tools to a client
+over stdio. It is read-only unless sending (`serve --enable-send`) or the
+experimental CDN download (`enable-cdn-download`) is on. See [mcp.md](mcp.md).
 
 **Opaque ID.** An identifier of the form `<kind>_<64 hex>`, derived by keyed
 HMAC-SHA256. It stays stable while the identity secret and the source

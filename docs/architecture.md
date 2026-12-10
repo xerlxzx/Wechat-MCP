@@ -1,9 +1,13 @@
 # Architecture
 
 `wechat-bridge` is a local, read-only, one-directional pipeline from WeChat's
-encrypted local databases to a private archive and a stdio MCP server. The one
-exception is the optional send path in `send/`, which is off by default and
-drives the WeChat app through Accessibility. This page
+encrypted local databases to a private archive and a stdio MCP server. The
+bridge is read-only unless sending (`serve --enable-send`) or the experimental
+CDN download (`enable-cdn-download`) is on. The send path in `send/` drives the
+WeChat app through Accessibility. The CDN download in `attachments/cdn.py`
+reaches Tencent's CDN and writes a new file. Both are off by default. The
+`sql` tool can read any row of the source databases, with raw WeChat IDs,
+paths and media fields. This page
 describes the code as implemented; update it in the same change as any
 structural code change.
 

@@ -4,6 +4,11 @@
 Python SDK (`mcp==2.3.0`). Stdout carries protocol only; diagnostics go to
 stderr. There is no network listener. Source: `src/wechat_bridge/mcp/`.
 
+The bridge is read-only unless sending (`serve --enable-send`) or the
+experimental CDN download (`enable-cdn-download`) is on. The `sql` tool can
+read any row of the source databases, with raw WeChat IDs, paths and media
+fields.
+
 ## Launching
 
 ```sh
@@ -25,7 +30,7 @@ receives a stop signal and is joined for up to 8 seconds. A slow native read
 can outlive the join, and the next import reclaims an unfinished generation.
 
 `serve` starts even when setup is incomplete, for example before `discover`
-has created `config.json`. The client then connects and lists the same ten
+has created `config.json`. The client then connects and lists the same
 tools. `status` returns `isError` with the blocking code, its `next_action`,
 `"ready_for_local_queries": false` and the `environment` from `doctor`. Every
 other tool returns `{"error": "<code>", "next_action": "<action>"}`. The

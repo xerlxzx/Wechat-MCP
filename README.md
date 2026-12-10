@@ -536,8 +536,7 @@ WeChat.
 ## Send messages (optional)
 
 Wechat-MCP can also send text messages through the WeChat app on this Mac.
-This is off by default. While it is off, the bridge stays read-only and never
-loads the send code.
+This is off by default. While it is off, the bridge never loads the send code.
 
 > **DANGER: a message from someone else can tell your assistant to send
 > something.** Your assistant reads messages, Moments posts, contact names and

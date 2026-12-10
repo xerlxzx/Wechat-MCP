@@ -122,7 +122,7 @@ def confirm_unvalidated_build(build: str) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     """Argument parser; every subcommand carries a one-line help text."""
-    parser = argparse.ArgumentParser(prog="wechat-bridge", description="Local bridge to Mac WeChat history; read-only unless sending is turned on.")
+    parser = argparse.ArgumentParser(prog="wechat-bridge", description="Local bridge to Mac WeChat history; read-only unless sending or the CDN download is turned on.")
     parser.add_argument("--state-dir", type=Path, default=Path(os.environ.get("WECHAT_BRIDGE_STATE_DIR", DEFAULT_STATE)),
                         help="private state directory (default: ~/Library/Application Support/WechatBridge)")
     subs = parser.add_subparsers(dest="command", required=True, metavar="command")
