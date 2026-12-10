@@ -1,9 +1,10 @@
-"""Adapter read paths: two-pass message order, cached readers and per-adapter lookup maps."""
+"""Adapter read paths: message key order, cached readers and per-adapter lookup maps."""
 import hashlib
 from collections import Counter
 
 import pytest
 
+from tests.support.accounts import decoded_messages
 from tests.support.encrypted import Engine
 from tests.support.schemas import account_case, CHAT, TABLE
 
@@ -55,58 +56,44 @@ def test_message_order_matches_time_then_local_id_across_pages(tmp_path, batch_s
     rows = message_rows()
     cfg = account_case(tmp_path, changes={"message/message_0.db": insert_sql(rows)})
     with open_adapter(cfg, build="270102") as adapter:
-        chat = next(c for c in adapter.conversations() if c.source_username == CHAT)
-        batches = list(adapter.message_batches(chat.conversation_id, batch_size=batch_size))
-    assert all(len(b) == batch_size for b in batches[:-1]) and 0 < len(batches[-1]) <= batch_size
-    messages = [m for b in batches for m in b]
-    assert [m.source.local_id for m in messages] == expected_order(rows)
-    assert [m.text for m in messages] == ["m" + m.source.local_id for m in messages]
+        schema, table = adapter.message_tables(CHAT)[0]
+        ids = [local_id for _, local_id in adapter.message_keys(schema, table, batch_size=batch_size)]
+        found = adapter.messages_at(schema, table, CHAT, ids)
+    assert [str(i) for i in ids] == expected_order(rows)
+    assert [found[i].text for i in ids] == ["m" + str(i) for i in ids]
 
 
-def test_shard_merge_keeps_per_table_order_with_out_of_order_ids(tmp_path):
+def test_each_shard_keeps_its_table_order_with_out_of_order_ids(tmp_path):
     from wechat_bridge.adapters.wechat_4_1 import open_adapter
     first = [(30, 1700000003), (20, 1700000001), (10, None), (-1, 1700000002), (0, "bad")]
     second = [(5, 1700000002), (4, 1700000001), (3, None), (2, 1700000004)]
     cfg = account_case(tmp_path, changes={"message/message_0.db": insert_sql(first), "message/message_1.db": insert_sql(second)})
     with open_adapter(cfg, build="270102") as adapter:
-        chat = next(c for c in adapter.conversations() if c.source_username == CHAT)
-        messages = [m for b in adapter.message_batches(chat.conversation_id, batch_size=2) for m in b]
-        shard0 = adapter._dbs["message/message_0.db"].database_id
-    assert [m.source.local_id for m in messages if m.source.database_id == shard0] == expected_order(first)
-    assert [m.source.local_id for m in messages if m.source.database_id != shard0] == expected_order(second)
-    keys = [(int(m.utc_timestamp is not None), int(m.source_timestamp) if m.utc_timestamp is not None else 0) for m in messages]
-    assert keys == sorted(keys)
+        (first_schema, table), (second_schema, _) = adapter.message_tables(CHAT)
+        assert first_schema.relative_path == "message/message_0.db"
+        for schema, rows in ((first_schema, first), (second_schema, second)):
+            assert [str(i) for _, i in adapter.message_keys(schema, table, batch_size=2)] == expected_order(rows)
 
 
-def test_rows_deleted_between_passes_are_skipped_without_ending_the_stream(tmp_path):
+def test_rows_deleted_after_the_key_read_are_skipped(tmp_path):
     from wechat_bridge.adapters.wechat_4_1 import open_adapter
     rows = [(i, 1700000000 + i) for i in range(1, 13)]
     cfg = account_case(tmp_path, changes={"message/message_0.db": insert_sql(rows)})
-    adapter = open_adapter(cfg, build="270102")
-    original = adapter._sorted_message_ids
-
-    def delete_after_pass_one(schema, quoted):
-        ids = original(schema, quoted)
+    with open_adapter(cfg, build="270102") as adapter:
+        schema, table = adapter.message_tables(CHAT)[0]
+        ids = [local_id for _, local_id in adapter.message_keys(schema, table, batch_size=3)]
         with Engine(cfg.account_root / "db_storage/message/message_0.db") as writer:
-            # The second slice of three disappears entirely; one row of the fourth slice too.
             writer.run(f"DELETE FROM {TABLE} WHERE local_id IN (4,5,6,11)")
-        return ids
-
-    adapter._sorted_message_ids = delete_after_pass_one
-    try:
-        chat = next(c for c in adapter.conversations() if c.source_username == CHAT)
-        messages = [m for b in adapter.message_batches(chat.conversation_id, batch_size=3) for m in b]
-    finally:
-        adapter.close()
-    assert [m.source.local_id for m in messages] == ["1", "2", "3", "7", "8", "9", "10", "12"]
+        found = adapter.messages_at(schema, table, CHAT, ids)
+    assert sorted(found) == [1, 2, 3, 7, 8, 9, 10, 12]
 
 
 def test_empty_message_table_still_records_an_observation(tmp_path):
     from wechat_bridge.adapters.wechat_4_1 import open_adapter
     cfg = account_case(tmp_path, changes={"message/message_0.db": insert_sql([(1, 1700000000)])})
     with open_adapter(cfg, build="270102") as adapter:
-        chat = next(c for c in adapter.conversations() if c.source_username == CHAT)
-        list(adapter.message_batches(chat.conversation_id))
+        for schema, table in adapter.message_tables(CHAT):
+            list(adapter.message_keys(schema, table))
         assert adapter._dbs["message/message_1.db"].database_id in adapter.observations
 
 
@@ -123,25 +110,6 @@ def counting_open(monkeypatch):
 
     monkeypatch.setattr(wechat_4_1, "open_source", wrapper)
     return opened, readers
-
-
-def test_refresh_opens_each_source_database_a_bounded_number_of_times(tmp_path, monkeypatch):
-    from wechat_bridge.adapters.wechat_4_1 import open_adapter
-    from wechat_bridge.archive.importer import refresh_archive
-    from tests.support.samples import QUOTE
-    cfg = account_case(tmp_path, changes={
-        "message/message_0.db": INSERT + ",".join(f"({i},{100 + i},1,1,{1700000000 + i},'Text {i}',0)" for i in range(1, 300)),
-        "message/message_1.db": f"{INSERT}(1,1,{(57 << 32) | 49},1,1700000500,x'{QUOTE.hex()}',0),(2,2,{(57 << 32) | 49},1,1700000501,x'{QUOTE.hex()}',0)"})
-    with Engine(cfg.account_root / "db_storage/message/message_0.db") as writer:
-        writer.run(f"INSERT INTO {TABLE}(local_id,server_id,local_type,real_sender_id,create_time,message_content,WCDB_CT_message_content) VALUES(400,400,3,1,1700000400,'<msg><img/></msg>',0),(401,401,3,1,1700000401,'<msg><img/></msg>',0)")
-    opened, readers = counting_open(monkeypatch)
-    result = refresh_archive(cfg, adapter_factory=lambda c: open_adapter(c, build="270102"))
-    assert result["status"] == "complete"
-    # One open for the schema check in open_adapter, then one cached reader per database.
-    assert opened and max(opened.values()) <= 2, opened
-    # The attachment and reply paths ran on cached readers.
-    assert opened["message/message_resource.db"] == 2 and opened["message/message_1.db"] == 2, opened
-    assert not [r for r in readers if r.ptr], "the importer closes the adapter"
 
 
 def test_close_is_idempotent_and_a_later_read_reopens(tmp_path, monkeypatch):
@@ -264,7 +232,7 @@ def test_file_hardlinks_use_exact_name_and_size_with_one_scan(tmp_path):
     adapter._rows = counting_rows
     try:
         chat = next(c for c in adapter.conversations() if c.source_username == CHAT)
-        messages = [m for b in adapter.message_batches(chat.conversation_id) for m in b]
+        messages = decoded_messages(adapter, chat.conversation_id)
         refs = {m.source.local_id: adapter.attachment_refs(m) for m in messages}
     finally:
         adapter.close()
@@ -323,7 +291,7 @@ def test_undecodable_hardlink_row_falls_back_to_filtered_queries_once(tmp_path):
     adapter._rows = counting_rows
     try:
         chat = next(c for c in adapter.conversations() if c.source_username == CHAT)
-        messages = [m for b in adapter.message_batches(chat.conversation_id) for m in b]
+        messages = decoded_messages(adapter, chat.conversation_id)
         refs = {m.source.local_id: adapter.attachment_refs(m) for m in messages}
     finally:
         adapter.close()
@@ -333,19 +301,6 @@ def test_undecodable_hardlink_row_falls_back_to_filtered_queries_once(tmp_path):
     # One failed full scan, then one filtered query per file message.
     assert reads[("file_hardlink_info_v4", False)] == 1 and reads[("dir2id", False)] == 0
     assert reads[("file_hardlink_info_v4", True)] == 2 and reads[("dir2id", True)] == 2
-
-
-def test_wide_key_fallback_keeps_the_same_order(tmp_path, monkeypatch):
-    from wechat_bridge.adapters import wechat_4_1
-    # With 2-bit ranks every table of more than 3 rows takes the Python-int key path.
-    monkeypatch.setattr(wechat_4_1, "_RANK_BITS", 2)
-    monkeypatch.setattr(wechat_4_1, "_RANK_MASK", 3)
-    rows = message_rows()[:40]
-    cfg = account_case(tmp_path, changes={"message/message_0.db": insert_sql(rows)})
-    with wechat_4_1.open_adapter(cfg, build="270102") as adapter:
-        chat = next(c for c in adapter.conversations() if c.source_username == CHAT)
-        messages = [m for b in adapter.message_batches(chat.conversation_id, batch_size=7) for m in b]
-    assert [m.source.local_id for m in messages] == expected_order(rows)
 
 
 def test_chunked_int64_sort_merges_in_order(monkeypatch):

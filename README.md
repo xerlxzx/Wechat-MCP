@@ -382,12 +382,30 @@ uv sync --locked
 Then start new agent sessions so they run the new version of the server. The
 server's path stays the same, so the registration still works. The saved keys
 stay in place, so you do not need to run setup again. If the `status` tool
-then shows a `next_action` other than `none`, follow it.
+then shows a `next_action` other than `none`, follow it. `run_archive_remove` is
+optional; see [Upgrading from v0.2.0](#upgrading-from-v020).
 
-From 0.3.0 the tools read WeChat's databases at each call and no longer use
-the archive. An archive from an earlier version stays in the private folder
-and is neither read nor updated by `serve`. Keep it for now; a later release
-removes the archive commands.
+### Upgrading from v0.2.0
+
+From v0.3.0 the tools read WeChat's databases at each call. The archive is
+gone. Message, contact, conversation and attachment IDs stay the same. A
+`next_cursor` from v0.2.0 returns `cursor_expired`: start that listing again
+without a cursor. The commands `archive-refresh`, `archive-status`,
+`archive-watch` and `search-index` now print `command_removed`.
+
+v0.2.0 kept a plaintext copy of your chat history in the private folder
+(`archive.sqlite3`). v0.3.0 never reads it. To delete it, close every agent
+session that still runs the old server, then run this in a terminal and type
+`delete` when it asks:
+
+```sh
+uv run wechat-bridge archive-remove
+```
+
+This removes a full readable copy of your chats from your disk. Keys, IDs and
+settings stay. Time Machine backups and APFS snapshots can still hold older
+copies. The `status` tool shows `legacy_archive_present: true` while the file
+is there.
 
 ## Try it
 
@@ -698,13 +716,11 @@ The state directory defaults to `~/Library/Application Support/WechatBridge`
 | `inspect-schema` | Validate the tested build's required column mappings |
 | `setup prepare` / `setup run --plan-id ID` / `setup recover --plan-id ID` | One-time key capture and its recovery |
 | `verify-keys [--manifest PATH]` | Re-authenticate saved keys against each database; derive keys for new or rebuilt databases from the saved master secret |
-| `archive-refresh` | Legacy: full reconciliation into a new archive generation; no tool reads the archive |
-| `archive-status` | Legacy: archive coverage and freshness |
-| `archive-watch [--debounce-seconds N] [--reconcile-seconds N]` | Legacy: watch DB/WAL changes and reconcile the archive on a timer |
-| `search-index` | Legacy: build the search index for an existing archive |
+| `archive-remove` | Delete the archive copy that v0.2.0 kept, after you type `delete` in the terminal; see [Upgrading from v0.2.0](#upgrading-from-v020) |
+| `archive-refresh`, `archive-status`, `archive-watch`, `search-index` | Removed in v0.3.0; each prints `command_removed` with a hint |
 | `search QUERY [--limit N]` | Print matching message excerpts, read live through WeChat's text index |
 | `sql QUERY (--database PATH \| --conversation-id ID) [--raw]` | Run one read-only SQL statement on the source databases and print the raw rows; see [docs/mcp.md](docs/mcp.md#sql) |
-| `serve [--no-watch] [--enable-send]` | Run the MCP server over stdio; it starts no archive watcher, and `--no-watch` is accepted and changes nothing; `--enable-send` adds `send_message` (off by default) |
+| `serve [--enable-send]` | Run the MCP server over stdio; `--enable-send` adds `send_message` (off by default); the v0.2.0 flag `--no-watch` is accepted and ignored |
 | `send-message --conversation-id ID --enable-send` | Send one text message from stdin through WeChat after you type the chat's display name and `send` in the terminal |
 | `send-unblock --conversation-id ID` | Allow sends to a chat again after an `unconfirmed` send, after you type `unblock` |
 | `ui-automation on\|off\|status\|probe [--mode background\|focus\|offspace] [--offspace]` | Turn the optional WeChat-opening helper on or off (off by default); `background` and `offspace` never take focus; on WeChat 4.2, or with WeChat on another Space, use `--mode offspace`; `probe` is a read-only diagnostic, and `probe --offspace` reads the windows that the `offspace` path uses |
@@ -756,18 +772,17 @@ src/wechat_bridge/
   source/       discovery, key manifest, native SQLCipher bindings, read-only reader
   adapters/     per-build interpretation: schema, messages, replies, identity
   attachments/  resource mapping, file/image resolution, decoding, caches
-  archive/      legacy private archive, generations, importer, reconcile, watcher
-  search/       live queries, shared validation, cursors; legacy FTS index and archive queries
+  search/       live queries, validation, cursors
   mcp/          protocol-independent service and stdio server
   setup/        one-time key capture, recovery (incl. LLDB helper)
   send/         optional send path: checks, log, Swift Accessibility helper
   cli.py        wechat-bridge entry point
+  legacy_archive.py  archive-remove: deletes the v0.2.0 archive files
   proof.py      source-acceptance gate
 tests/          unit/ and integration/, synthetic fixtures in support/
 docs/           architecture, MCP, setup, compatibility, reviews
 .github/        contributing guide, security policy, code of conduct, changelog
 scripts/        build_sqlcipher.py
-benchmarks/     query-latency benchmark
 ```
 
 ## Acknowledgements

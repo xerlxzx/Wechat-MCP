@@ -13,7 +13,7 @@ PACKAGE = Path(wechat_bridge.__file__).parent
 # Helpers whose argument at this position is an error code.
 CODE_ARGUMENTS = {"BridgeError": 0, "reject_symlinks": 1, "require_int_range": 3}
 # Codes built at run time or written outside a BridgeError call.
-BOUNDARY_CODES = {"internal_error", "invalid_arguments", "archive_refresh_failed", "operation_cancelled",
+BOUNDARY_CODES = {"internal_error", "invalid_arguments", "command_removed", "operation_cancelled",
                   "ui_automation_failed", "capture_failed", "attachment_unavailable",
                   "contact_not_found", "conversation_not_found", "message_not_found", "attachment_not_found"}
 # Values of `setup run` and `setup recover` that are not BridgeError codes.
@@ -97,18 +97,22 @@ def test_setup_on_a_build_that_setup_refuses_becomes_wait_for_project_update(cod
     assert for_error(code, setup_allowed=None) == "ask_user_consent_for_setup"
 
 
-def test_state_priority_is_requirements_config_keys_archive_watcher():
+def test_state_priority_is_requirements_config_keys_source():
     assert for_state(requirements_met=False, configured=False, key_error="setup_required") == "install_requirements"
     assert for_state(configured=False, key_error="setup_required") == "run_discover"
-    assert for_state(key_error="setup_required", archive_ready=False, setup_allowed=True) == "ask_user_consent_for_setup"
+    assert for_state(key_error="setup_required", source_error="source_unreadable", setup_allowed=True) == "ask_user_consent_for_setup"
     assert for_state(key_error="setup_required", setup_allowed=False) == "wait_for_project_update"
-    assert for_state(refresh_error="unsupported_build", archive_ready=True) == "wait_for_project_update"
-    assert for_state(source_error="source_unreadable", archive_ready=True) == "ask_user"
-    assert for_state(archive_ready=False, watcher_running=False) == "run_archive_refresh"
-    assert for_state(archive_ready=True, watcher_running=False, stale=True) == "restart_server"
-    assert for_state(archive_ready=True, watcher_running=None, stale=True) == "run_archive_refresh"
-    assert for_state(archive_ready=True, watcher_running=True, stale=True) == "none"
-    assert for_state(archive_ready=True, watcher_running=True) == "none"
+    assert for_state(source_error="unsupported_build") == "wait_for_project_update"
+    assert for_state(source_error="source_unreadable") == "ask_user"
+    assert for_state() == "none"
+
+
+def test_archive_codes_and_actions_of_v0_2_0_are_gone():
+    assert not {"run_archive_refresh", "restart_server"} & ACTIONS
+    assert not {c for c in ERROR_ACTIONS if "archive" in c and c != "archive_in_use"}
+    assert "invalid_generation" not in ERROR_ACTIONS
+    assert (for_error("command_removed"), for_error("confirmation_required"), for_error("archive_in_use")) == (
+        "fix_request", "ask_user", "ask_user")
 
 
 ENVIRONMENT = {"python_version": "3.14.0", "architecture": "arm64", "sqlcipher_available": True,
@@ -143,7 +147,7 @@ def test_cli_errors_carry_next_action_and_discover_never_loops(tmp_path, capsys,
     from wechat_bridge.cli import main
     from wechat_bridge.core.errors import BridgeError
     state = ["--state-dir", str(tmp_path / "state")]
-    assert main(state + ["archive-status"]) == 2
+    assert main(state + ["inspect-schema"]) == 2
     assert json.loads(capsys.readouterr().out) == {"error": "invalid_private_state", "next_action": "run_discover"}
 
     def broken(*args, **kwargs):

@@ -89,17 +89,6 @@ def golden_case(tmp_path, monkeypatch):
     return cfg
 
 
-def archive_ids(cfg):
-    """Every opaque ID the v0.2.0 archive path holds for the account, in the frozen JSON shape."""
-    from wechat_bridge.archive.store import Archive
-    rows = {}
-    with Archive(cfg).connection() as db:
-        for kind in ("contacts", "conversations", "messages", "attachments", "membership"):
-            rows[kind] = [json.loads(r["data"]) for r in db.execute(
-                f"SELECT data FROM {kind} WHERE generation=(SELECT active_generation FROM archive_state)")]
-    return shape(rows["contacts"], rows["conversations"], rows["messages"], rows["attachments"], rows["membership"])
-
-
 def shape(contacts, conversations, messages, attachments, members):
     """IDs only: lists sorted, each message with its conversation, sender and reply target."""
     return {

@@ -12,9 +12,10 @@ The only adapter covers 4.1.15 builds 270102 and 270135 and 4.2.0 build
 270348. It turns rows into messages, replies, contacts, groups and attachment
 references. See [architecture.md](architecture.md#packages).
 
-**Archive.** The private SQLite file `archive.sqlite3` in the state directory.
-It holds generations and the search index, and is separate from WeChat's
-databases. See [architecture.md](architecture.md#runtime-state).
+**Archive.** The private SQLite file `archive.sqlite3` that v0.2.0 and earlier
+wrote to the state directory: a plaintext copy of the history plus its search
+index. v0.3.0 never reads it. `archive-remove` deletes it. See
+[architecture.md](architecture.md#runtime-state).
 
 **Attachment ref.** A record that ties a message to a file or image resource,
 with a kind, a representation (original or thumbnail) and an availability. The
@@ -27,21 +28,13 @@ bytes come from WeChat's media folders on request. See
 **Build.** WeChat's `CFBundleVersion` number, such as 270102. The adapter
 accepts only listed builds. See [compatibility.md](compatibility.md).
 
-**Coverage.** What the archive holds relative to the source: mapped message
+**Coverage.** What the bridge can read relative to the source: mapped message
 tables, missing tables, database count, and flags such as
 `complete_phone_history: false`. See [compatibility.md](compatibility.md).
 
-**Cursor.** An opaque, authenticated paging token bound to a method, filters,
-limit and pinned generation. See [mcp.md](mcp.md#paging).
-
-**Freshness / stale.** `archive-status` reports `stale: true` when no
-generation is active, the source files changed since publication, or the last
-refresh failed. See [troubleshooting.md](troubleshooting.md).
-
-**Generation.** One complete, immutable import of the source into the archive.
-A refresh publishes a new generation atomically or leaves the previous one
-active. The store keeps the current and previous complete generations. See
-[architecture.md](architecture.md#key-contracts).
+**Cursor.** An opaque, authenticated paging token bound to a method, filters
+and limit. A cursor from v0.2.0 returns `cursor_expired`. See
+[mcp.md](mcp.md#paging).
 
 **Identity secret.** The 32-byte key in `identity.json` that derives every
 opaque ID. Deleting it changes all IDs and invalidates cursors. See
@@ -79,9 +72,6 @@ copy, the databases and the recovery state. See [setup.md](setup.md#procedure).
 samples against the source. The public report omits content and identifiers.
 See [architecture.md](architecture.md#key-contracts).
 
-**Reconcile.** A full, bounded scan of the source into a new generation. See
-[architecture.md](architecture.md#key-contracts).
-
 **Representation.** `original`, `thumbnail`, `source` or `decoded`. The server
 keeps the label with the bytes and never substitutes one for another. See
 [mcp.md](mcp.md#attachment-delivery).
@@ -95,17 +85,13 @@ shows. It needs a full-resolution original image and independently confirmed
 samples, and it is blocked. Results are best effort until it passes. See
 `prove` in [architecture.md](architecture.md#key-contracts).
 
-**State directory.** The private folder for keys, identity, archive, setup plans
-and locks. The default is `~/Library/Application Support/WechatBridge`. See
+**State directory.** The private folder for keys, identity, setup plans and
+locks, and the v0.2.0 archive if it is still there. The default is `~/Library/Application Support/WechatBridge`. See
 [architecture.md](architecture.md#runtime-state).
 
 **Verified keys.** Saved keys that authenticated a schema read of their
 database. Ordinary reads use only these. Verification does not check every
 page. See [architecture.md](architecture.md#key-contracts).
-
-**Watcher.** The legacy archive watcher that `archive-watch` runs. It polls
-database and WAL metadata and reconciles the archive. `serve` no longer starts
-it. See [mcp.md](mcp.md#launching).
 
 **WAL / SHM.** SQLite's write-ahead log (`-wal`) and shared-memory index
 (`-shm`) beside a database. SQLite appends recent writes to the WAL before it

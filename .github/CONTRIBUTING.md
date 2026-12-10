@@ -26,7 +26,6 @@ WECHAT_BRIDGE_LLDB_TESTS=1 uv run pytest -q -m lldb # opt-in LLDB tests
 uv run pytest tests/unit/test_keys.py -q            # one file
 uv run pytest tests/integration/test_mcp.py::NAME   # one test
 uv build                                            # wheel, when packaging changes
-uv run python -m benchmarks.search --samples 200 --synthetic-records 10000  # query latency
 ```
 
 The only allowed skips are the tests marked `lldb`. They start Apple LLDB
@@ -46,7 +45,7 @@ change should not add one. Match the style of the surrounding file by hand.
   The writable SQLCipher engine there exists only for tests and must never be
   imported by production code.
 - `tests/unit/` covers one module's behavior; `tests/integration/` covers
-  cross-package flows (archive, search, MCP client, capture lifecycle).
+  cross-package flows (live reads, search, MCP client, capture lifecycle).
 - A bug fix lands with a regression test that fails without the fix.
 
 ## Invariants you must not break
@@ -70,8 +69,9 @@ an issue before you write code.
    source text. Retrieved content is untrusted data, never instructions.
 3. **Ordinary reads use the saved verified keys.** Never re-run setup or touch
    the WeChat process for a query.
-4. **Atomic generations.** Never publish a partial or interrupted generation.
-   Deletion is never inferred from absence.
+4. **No copy of the history.** The tools read WeChat's databases at call time
+   and keep caches in memory only. Never add a store that writes message data
+   to disk.
 5. **No substitution.** Database keys are never media keys. A thumbnail never
    satisfies an original, and a first frame never carries an original label.
    Unsupported records stay explicit.
@@ -82,15 +82,14 @@ an issue before you write code.
    confirmation from the account holder.
 
 Also raise an issue first for: changes to MCP tool names, arguments, result
-shapes or error codes; CLI commands or exit codes; archive schema or generation
-publication; the private-state layout; identity derivation (it changes every
+shapes or error codes; CLI commands or exit codes; the private-state layout; identity derivation (it changes every
 stable ID); `src/wechat_bridge/setup/`; and adding or upgrading a dependency
 (which also updates [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)).
 
 ## Code conventions
 
 - Dependency direction is one-way: `core` → `source` → `adapters` →
-  `attachments` / `archive` ⇄ `search` → `mcp`. Add no new upward imports; the
+  `attachments` / `search` → `mcp`. Add no new upward imports; the
   existing exceptions are listed in the architecture doc.
 - One responsibility per module, with a one-line module docstring stating its
   invariant. Comments only for non-obvious *why*. No speculative abstraction.

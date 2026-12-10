@@ -24,12 +24,11 @@ uv run wechat-bridge verify-keys     # which databases have a working key
 
 The MCP `status` tool reports whether the tools can read WeChat now, the
 `source_error` and its `reason` when they cannot, the text index status and
-the saved key count. It prints counts and no message text. `archive-status`
-reports only the old archive, which no tool reads.
+the saved key count. It prints counts and no message text.
 
 ## Next action
 
-`doctor`, `archive-status`, `verify-keys`, the `setup` commands, the `status`
+`doctor`, `verify-keys`, the `setup` commands, the `status`
 tool and every error carry `next_action`: one word that names the next step.
 An agent can act on it without parsing the tables below. The words are:
 
@@ -42,8 +41,7 @@ An agent can act on it without parsing the tables below. The words are:
 | `run_verify_keys` | Run `uv run wechat-bridge verify-keys` and read `issues`. |
 | `ask_user_consent_for_setup` | Key capture is needed. Ask the person first, as [setup.md](setup.md) says. |
 | `run_setup_recover` | Run `uv run wechat-bridge setup recover --plan-id <plan>`. |
-| `run_archive_refresh` | Run `uv run wechat-bridge archive-refresh`. Only the archive commands return it. |
-| `restart_server` | No current command returns it. It stays in the list for older clients. |
+| `run_archive_remove` | Optional. The v0.2.0 archive file is still present. The person can delete it; see [The old archive](#the-old-archive). |
 | `retry_later` | Wait, then retry once. |
 | `fix_request` | Change the tool arguments. |
 | `ask_user` | Only the person can act (permission, sign-in, WeChat window). |
@@ -53,10 +51,6 @@ An agent can act on it without parsing the tables below. The words are:
 The table that maps each code to one word is in
 `src/wechat_bridge/core/next_action.py`. [mcp.md](mcp.md#next-action) explains
 each word.
-
-`archive-status` reports `"no_longer_updated": true`. Nothing updates the
-archive now, and its `next_action` is `none` once the requirements and keys
-are in place.
 
 ## Setup and key errors
 
@@ -93,28 +87,26 @@ are in place.
 | `account_selection_required` | More than one account directory exists. | Stop. This needs an explicit private configuration; see [architecture.md](architecture.md#runtime-state). |
 | `source_not_found` | No WeChat account directory exists on this Mac. | Sign in to WeChat once, then run `discover`. |
 | `required_source_missing` (in `issues`) | WeChat has not created a required database for this account. | Stop and report. Opening WeChat and loading your chats may create the files, after which `discover` can run again. |
-| `source_inventory_limit` | More than 4096 entries sit under `db_storage`. The walk stops at that limit. | Stop and report. The limit is in `source/discovery.py` and `archive/reconcile.py`. |
+| `source_inventory_limit` | More than 4096 entries sit under `db_storage`. The walk stops at that limit. | Stop and report. The limit is in `source/discovery.py`. |
 | `source_symlink` | A symlink sits inside the WeChat data folder. The bridge refuses to follow it. | Find and remove the symlink only if you created it. Otherwise report it. |
 | `source_unreadable`, `source_header_invalid` | A database or the data folder cannot be read, or a file has a truncated header. | Check that macOS has granted your terminal access to WeChat's app data, then retry. |
 | `source_busy`, `source_changed` | WeChat held a lock longer than 2 seconds, or replaced a database during the call. The server already retried twice. `source_busy` also comes when another call of the server held the source for the whole budget of this call. | Retry once. If it repeats, report the code. |
 | `call_timeout`, `query_timeout`, `result_too_large` | The call ran past its 10 second budget, one statement ran past 5 seconds, or a result passed 8 MiB. On a large account, the first `get_context`, `get_attachment` or `list_attachments` call can also return `call_timeout` while the server builds its ID index. The work done so far is kept. | Retry once with a narrower filter or a smaller `limit`. After a `call_timeout` from `get_context`, `get_attachment` or `list_attachments`, repeat the same call: each repeat continues the index build. |
 
-## Archive and refresh errors
+## The old archive
 
-Only the archive commands return these codes. No tool reads the archive.
+v0.2.0 kept a plaintext copy of the chat history in the state folder
+(`archive.sqlite3`). v0.3.0 never reads it. Only `archive-remove` deletes it,
+and only after a person types `delete` in a terminal. See
+[Upgrading from v0.2.0](../README.md#upgrading-from-v020).
 
 | You see | What it means | Safe next step |
 | --- | --- | --- |
-| `archive_refresh_in_progress` | Another refresh (the `serve` watcher or a manual run) holds `.archive-import.lock`. | Wait a minute and run `archive-status`. |
-| `archive-refresh` prints `"status": "failed"` with `unsupported_build` and a `reason`, or `archive-status` shows `last_refresh_reason` | An unlisted WeChat build was refused. The reason is one fixed word. | Look up the reason in [compatibility.md](compatibility.md#provisional-builds) and follow its action. Do not run setup. The previous generation stays in use. |
-| `archive-refresh` prints `"status": "failed"` with `source_changed` | WeChat wrote data while the import ran. No partial generation is published. | Run `archive-refresh` again. The previous generation stays in use. |
-| `source_shard_missing` | A message database seen before is gone. The bridge does not infer deletion from absence. | Stop and report. Do not delete `archive.sqlite3` or `inventory.json`. |
-| `message_table_mapping_incomplete` | The source holds a message table that no conversation maps to. Publication stays blocked. | Stop and report. The prior generation remains active. |
-| `archive_account_mismatch` | The archive was built for a different account than the one discovered now. | Stop and report. The watcher waits an hour before it retries this code. |
-| `archive_refresh_failed`, `operation_cancelled` | A refresh failed for an unlisted reason or you interrupted it. | Run `archive-refresh` again. A new run reclaims an abandoned generation. |
-| `archive_not_ready` | No complete generation exists yet. | Run `archive-refresh`, then restart `serve` so its watcher starts. |
-| `search_not_ready` | The archive exists but the search index is not built. | Run `uv run wechat-bridge search-index`. |
-| `archive_query_failed` | The archive query failed or passed its 2 second deadline. | Retry with a narrower filter or a smaller `limit`. |
+| `command_removed` | You ran `archive-refresh`, `archive-status`, `archive-watch` or `search-index`. v0.3.0 reads WeChat's databases at each call and needs none of them. | Read `hint`. Use the `status` tool or `doctor` instead. |
+| `confirmation_required` | `archive-remove` ran without a terminal, for example from an agent. | Ask the person to run `uv run wechat-bridge archive-remove` in a terminal. |
+| `archive_in_use` | A v0.2.0 server still holds an archive lock and could write the archive again. | Close every agent session that runs the old server, then run `archive-remove` again. |
+| `archive-remove` prints `"status": "partly_removed"` | A file could not be deleted. `not_removed` names it. | Check the owner and permissions of that file in the state folder, then run `archive-remove` again. |
+| `operation_cancelled` | You pressed Control-C. | Run the command again. |
 
 ## MCP tool errors
 
@@ -123,7 +115,7 @@ people ask about most:
 
 | You see | What it means | Safe next step |
 | --- | --- | --- |
-| `cursor_expired` | The cursor came from v0.2.0, which read an archive. | Repeat the first request without a cursor. |
+| `cursor_expired` | The cursor came from v0.2.0, which read an archive. IDs did not change. | Repeat the first request without a cursor. |
 | `text_index_unavailable` | Search cannot read WeChat's text index. `reason` is `not_present` (WeChat has not created `message_fts.db`), `key_missing` (no saved key for it), `unsupported_schema` or `unreadable`. | Follow `next_action`. `not_present` gives `ask_user`, `key_missing` and `unreadable` give `run_verify_keys`, and `unsupported_schema` gives `wait_for_project_update`. `verify-keys` asks for setup consent when it cannot add the key itself. Timelines, context and attachments still work. |
 | `timeline_tie_limit` | More than 20,000 messages in one conversation share the same time. The bridge does not page such a group. | Stop and report the code. |
 | `invalid_cursor` | The cursor was altered, or you changed a filter or `limit` between pages. | Start again without a cursor and keep the filters fixed while paging. |
@@ -185,7 +177,7 @@ WeChat.
 | --- | --- | --- |
 | A new message is absent | The tools read WeChat's databases at each call. WeChat may not have written the message to disk yet. | Wait a few seconds and call again. |
 | A page has fewer items than `limit` and `scan_incomplete` is `true` | The scan stopped near the end of the call budget. | Call again with `next_cursor`. Items are not lost or repeated. |
-| `archive-status` shows `"no_longer_updated": true` | `serve` no longer updates the archive, and no tool reads it. | Nothing. Run `archive-refresh` by hand only if you still use the archive. |
+| `status` shows `legacy_archive_present: true` | The v0.2.0 archive file is still in the state folder. No tool reads it. | Optional: run `uv run wechat-bridge archive-remove` in a terminal and type `delete`. |
 | Search returns no results | Matching is a literal substring, after Unicode normalization and case folding. It is not fuzzy or semantic. The query is at most 256 characters. | Try a shorter word. Check the filters (`conversation_id`, `start`, `end`, `type`). Check `coverage` and `text_index_status` in the `status` tool. |
 | A message you saw on your phone is absent | Messages that never synced to this Mac do not exist locally. `complete_phone_history` is always `false`. | Nothing to fix. The bridge reports what the Mac holds. |
 | An image arrives as a labeled thumbnail or source bytes | The original is WXGF with no decoder installed, WXGF with an alpha layer or more than one picture, another animated or HEVC image, or not downloaded to this Mac. The bridge never swaps a thumbnail in for an original. | Read `availability` and `diagnostic_code` on the attachment. See [compatibility.md](compatibility.md). |
@@ -193,8 +185,9 @@ WeChat.
 
 ## What not to do
 
-- Do not delete `keys.json`, `identity.json` or `archive.sqlite3` to "reset".
-  Deleting `identity.json` changes every stable ID and invalidates every cursor.
+- Do not delete `keys.json` or `identity.json` to "reset". Deleting
+  `identity.json` changes every stable ID and invalidates every cursor. To
+  delete the v0.2.0 archive, use `archive-remove`.
 - Do not quit WeChat by process name, use `sudo`, or re-sign the installed app.
 - Do not paste keys, `config.json`, or message content into an issue. See
   [SECURITY.md](../.github/SECURITY.md).

@@ -208,9 +208,10 @@ def test_oversized_same_time_group_is_timeline_tie_limit(tmp_path, monkeypatch):
 
 def test_old_archive_cursor_is_cursor_expired_and_foreign_token_is_invalid(tmp_path, monkeypatch):
     from wechat_bridge.adapters.identity import load_identity_key
-    from wechat_bridge.search.cursor import binding, encode_cursor
+    from tests.support.cursors import v1_cursor
+    from wechat_bridge.search.cursor import binding
     cfg, repository = live_case(tmp_path, monkeypatch)
-    old = encode_cursor(load_identity_key(cfg), 3, binding("contacts", {"query": ""}, 1), ["contact_" + "0" * 64])
+    old = v1_cursor(load_identity_key(cfg), 3, binding("contacts", {"query": ""}, 1), ["contact_" + "0" * 64])
     assert code(lambda: repository.list_contacts(limit=1, cursor=old)).code == "cursor_expired"
     token = repository.list_contacts(limit=1)["next_cursor"]
     assert code(lambda: repository.list_contacts(limit=2, cursor=token)).code == "invalid_cursor"

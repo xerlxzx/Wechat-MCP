@@ -52,7 +52,6 @@ are evidence for future tests on this project's test machine.
 | WeChat | 4.1.15 builds 270102 and 270135; 4.2.0 build 270348 |
 | Python | 3.14.6 |
 | Native SQLCipher / SQLite | 4.19.0 community / 3.53.4 (checksum-verified source build) |
-| Archive SQLite | 3.53.3 (Python's bundled engine) |
 | MCP SDK | `mcp==2.3.0` (pinned) |
 | Image runtime | Pillow 13.0.0, cryptography 50.0.2 (locked) |
 
@@ -114,9 +113,9 @@ version ends with `+provisional`, for example in `inspect-schema` output and
 proof reports.
 
 A provisional refusal keeps the code `unsupported_build` and adds a redacted
-`reason`. The reason appears in the error output of every tool, `search`,
-`inspect-schema` and `archive-refresh`, as `source_error_reason` in the
-`status` tool, and as `last_refresh_reason` in `archive-status`. It is one fixed word and never holds a path, name or count:
+`reason`. The reason appears in the error output of every tool, `search` and
+`inspect-schema`, and as `source_error_reason` in the `status` tool. It is one
+fixed word and never holds a path, name or count:
 
 | `reason` | What it means | What to do |
 | --- | --- | --- |
@@ -130,11 +129,7 @@ A provisional refusal keeps the code `unsupported_build` and adds a redacted
 | `new_table` | A required database has a table that the recorded schema does not have. | Wait for a project update. |
 
 The `status` tool shows the `adapter_version` of the adapter that reads the
-source, so a provisional build shows `+provisional`. Each complete archive
-refresh also records its `adapter_version` in the generation metadata, and
-`archive-status` shows it, so a generation built by a provisional adapter
-carries `+provisional`. Generations that an earlier release published show
-`null`.
+source, so a provisional build shows `+provisional`.
 
 Residual risk: an identical schema does not prove identical content. A build
 can change text encoding, `packed_info`, message types or media formats without
@@ -238,11 +233,8 @@ Measured against a live archive of roughly ten thousand messages:
 - Warm query p95 stayed under 100 ms.
 - Larger archives and sustained synchronization lag are unmeasured.
 
-Reproduce the query-latency numbers with the synthetic benchmark:
-
-```sh
-uv run python -m benchmarks.search --samples 200 --synthetic-records 10000
-```
+These numbers describe the v0.2.0 archive. v0.3.0 removed the archive and its
+benchmark; the tools now read WeChat's databases at each call.
 
 ## Known gaps
 
@@ -253,5 +245,4 @@ uv run python -m benchmarks.search --samples 200 --synthetic-records 10000
 - Some iPhone history is missing from Mac WeChat. The bridge mirrors the local
   Mac history and has no iPhone backup importer.
 - Key verification covers a schema read, not a full-page integrity scan.
-- Archive size and synchronization lag beyond the measurements above are
-  unmeasured.
+- Call latency of the live reads on a large account is unmeasured.

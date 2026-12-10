@@ -309,7 +309,7 @@ tries again.
 
 Recovery also deletes the app copy (`WeChat-trial.app` or `WeChat.disabled`).
 Setup removes nothing else. `keys.json`, `master_secrets.json`,
-`identity.json`, the archive and the other plan files stay in place. Exclude
+`identity.json` and the other plan files stay in place. Exclude
 the state directory from backups. Setups that older versions ran may still
 have key copies. Run `setup recover` for that plan to delete them. The
 [security review](security-review.md) tracks this as finding H-1.
@@ -340,7 +340,7 @@ automatically. Both forms exit 2.
 | `status: setup_copy_failed` | `setup run` | `ditto` could not copy the app, most often because the disk is full. Recovery deleted any partial copy. Free disk space, then prepare and run again. |
 | `status: setup_sign_failed` | `setup run` | `codesign` could not sign or verify the copy. Recovery deleted the copy, and the installed app is unchanged. Stop and report. Do not retry. |
 | `status: setup_entitlements_mismatch` | `setup run` | The copy's entitlements changed when it was signed, or `codesign` could not read them. Capture did not start. Recovery deleted the copy. Stop and report. Do not retry. |
-| `unsupported_build` | Every tool, `search`, `inspect-schema`, `archive-refresh` | See [When to run setup](#when-to-run-setup). Do not retry setup. |
+| `unsupported_build` | Every tool, `search`, `inspect-schema` | See [When to run setup](#when-to-run-setup). Do not retry setup. |
 | `status: partial_coverage` | `setup run` | Some required databases lack a verified key. Existing keys stay. Run `verify-keys`, then `setup prepare` and `setup run` once more. If it repeats, stop and report. |
 | `status: capture_timeout` | `setup run` | 150 s passed with no keys. Ask the person to confirm any login prompt in the WeChat window. Prepare and run again. |
 | `status: capture_process_ended` | `setup run` | The copy exited or crashed before it yielded keys. Prepare and run again once. If it repeats, stop and report. |

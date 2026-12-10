@@ -22,10 +22,12 @@ Every tool reads WeChat's own databases at the time of the call. The server
 opens them read-only with the saved keys and writes nothing per call. A new
 message is visible on the next call. No import step comes first.
 
-The archive commands (`archive-refresh`, `archive-status`, `search-index`)
-still work in this release, but no tool reads the archive. `serve` starts no
-archive watcher and leaves an archive from an earlier version untouched.
-`serve --no-watch` is still accepted and changes nothing.
+v0.3.0 removed the archive that v0.2.0 kept. `serve` never reads or writes an
+archive file from an earlier version; `status` reports it as
+`legacy_archive_present`, and `wechat-bridge archive-remove` deletes it (see
+[Upgrading from v0.2.0](../README.md#upgrading-from-v020)). The v0.2.0 flag
+`serve --no-watch` is still accepted and changes nothing, so an old client
+registration keeps working.
 
 `serve` starts even when setup is incomplete, for example before `discover`
 has created `config.json`. The client then connects and lists the same
@@ -75,9 +77,7 @@ To update the project, check out a new tag and run `uv sync --locked` (see
 does not change. Start new sessions so the clients start the new code.
 
 Each registered client starts its own `serve` process. Each process keeps its
-own in-memory caches. A manual `archive-refresh` takes `.archive-import.lock`
-in the state directory. A second refresh that finds the lock held returns
-`archive_refresh_in_progress` instead of waiting.
+own in-memory caches.
 
 The `.venv` entry point is an editable install, so it runs whatever branch the
 repository has checked out. Switching branches changes the code that the next
@@ -97,16 +97,16 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `legacy_archive_present` (an archive file from an earlier version exists), environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`), and `read_only`. `read_only` is `false` while sending or the CDN download is on, and `read_only_exceptions` lists each option that is on (`cdn_download`, `send`); it is `[]` otherwise |
+| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `legacy_archive_present` (an archive file from v0.2.0 exists; `wechat-bridge archive-remove` deletes it), environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`), and `read_only`. `read_only` is `false` while sending or the CDN download is on, and `read_only_exceptions` lists each option that is on (`cdn_download`, `send`); it is `[]` otherwise |
 | `list_conversations` | `query`, `kind` (`direct`\|`group`), `limit`, `cursor` | Conversations |
 | `list_contacts` | `query`, `limit`, `cursor` | Contacts; duplicate names keep distinct IDs |
 | `get_group` | `conversation_id`, `limit`, `cursor` | Group metadata and locally observed membership (not a historical roster) |
 | `search_messages` | `query` (required), `conversation_id`, `sender_id`, `start`, `end`, `type`, `limit`, `cursor` | Literal Unicode/Chinese substring matches with excerpts, ranked by match position, then text length, then newest first; times need a timezone |
 | `get_messages` | `conversation_id`, `sender_id`, `start`, `end`, `type`, `limit`, `cursor` | Chronological timeline, including unsupported messages and unknown senders |
-| `get_context` | `message_id`, `before` (10), `after` (10), `generation` (ignored) | A message plus at most 100 combined neighbors |
+| `get_context` | `message_id`, `before` (10), `after` (10) | A message plus at most 100 combined neighbors |
 | `list_attachments` | `message_id`, `kind` (`image`\|`file`), `representation` (`original`\|`thumbnail`), `availability`, `limit`, `cursor` | Attachment metadata; `local_unverified` means bytes not yet checked |
 | `list_missing_attachments` | `conversation_id`, `kind` (`image`\|`file`), `limit`, `cursor` | Original files and images that are not on this Mac, newest first. Each item holds the attachment, its message (time, type, a 240-character excerpt), the conversation and the sender, so the user can open it in WeChat to download it. The reply also holds `how_to_get` and `open_in_wechat` (helper state and CLI command) |
-| `get_attachment` | `attachment_id`, `representation` (`auto`\|`source`\|`decoded`), `max_bytes`, `generation` (ignored), `offset` | Verified bytes plus metadata (hashes, labels, resource URI). Source replies also carry `offset`, `total_size` and `next_offset` |
+| `get_attachment` | `attachment_id`, `representation` (`auto`\|`source`\|`decoded`), `max_bytes`, `offset` | Verified bytes plus metadata (hashes, labels, resource URI). Source replies also carry `offset`, `total_size` and `next_offset` |
 | `sql` | `query` (required), one of `database` or `conversation_id`, `raw` (`false`) | Rows of one read-only SQL statement on the source databases, with raw source values. See [SQL](#sql) |
 | `download_from_cdn` | `attachment_id` | DANGER: experimental and untested, off by default. Downloads one missing original from the Tencent CDN into a new private file and returns its name, size and `sha256`. See [Experimental CDN download](#experimental-cdn-download) |
 
@@ -168,7 +168,7 @@ in parts with `offset`; see [Large files](#large-files).
   then `PATH`; set `WECHAT_BRIDGE_FFMPEG` to an absolute path to override.
 - Resource URIs have the form
   `wechat-attachment://content/{attachment_id}/{representation}`. The v0.2.0
-  form with a generation segment still resolves, and the segment is ignored.
+  form with a generation segment no longer resolves.
 
 ## Large files
 
@@ -305,7 +305,7 @@ such as `U+000A`. It prints no text.
 
 `sql` runs one SQL statement that you write on the decrypted source
 databases. Use it for a question that the other tools do not answer. It reads
-the source databases at call time, not the archive.
+the source databases at call time.
 
 Give exactly one target:
 
@@ -652,8 +652,8 @@ tool.
 
 ## Next action
 
-`status`, every tool error, and the CLI commands `doctor`, `archive-status`,
-a failed `archive-refresh` and every CLI error carry a `next_action` field. It
+`status`, every tool error, the CLI command `doctor` and every CLI error carry
+a `next_action` field. It
 is one word from a fixed list and never holds a path or private value. The
 list and the table that maps each error code to one action are in
 `src/wechat_bridge/core/next_action.py`. A code that is not in the table gets
@@ -669,8 +669,7 @@ list and the table that maps each error code to one action are in
 | `run_verify_keys` | Run `wechat-bridge verify-keys` and read `issues`. |
 | `ask_user_consent_for_setup` | Key capture is needed. Explain it as [setup.md](setup.md) says and wait for the person's yes. No action runs key capture by itself. |
 | `run_setup_recover` | Run `wechat-bridge setup recover --plan-id <plan>` for the unrecovered plan. |
-| `run_archive_refresh` | Run `wechat-bridge archive-refresh`. Only the archive commands return it; the tools do not need an archive. |
-| `restart_server` | No current command returns it. It stays in the list for older clients. |
+| `run_archive_remove` | Optional. Only `status` returns it, when nothing else is needed and an archive file from v0.2.0 is still present. Tell the person: they can run `wechat-bridge archive-remove` in a terminal and type `delete` to remove that plaintext copy. The command refuses without a terminal. |
 | `retry_later` | Something is busy. Wait, then retry once. Do not start a second copy of a command that is still running. |
 | `fix_request` | Change the arguments of this call; see [Tools](#tools) and [Paging](#paging). |
 | `ask_user` | Only the person can act: grant a macOS permission, sign in to WeChat, or open a chat by hand. |
@@ -679,10 +678,7 @@ list and the table that maps each error code to one action are in
 
 `doctor` sees only the environment. When nothing is missing it returns
 `run_verify_keys`. On a WeChat build that setup refuses, any action that would
-lead to key capture becomes `wait_for_project_update`. `archive-status`
-reports `"no_longer_updated": true`, because nothing updates the archive now.
-Its `next_action` covers only the requirements and the saved keys, so it is
-`none` when those are in place.
+lead to key capture becomes `wait_for_project_update`.
 
 `verify-keys`, `setup prepare`, `setup run` and `setup recover` also print
 `next_action` in their JSON output, with the same words:
@@ -715,7 +711,7 @@ Codes a tool call can return:
 
 | Code | Cause |
 | --- | --- |
-| `invalid_arguments` | Unknown argument, or the SDK rejected an argument's type or range |
+| `invalid_arguments` | Unknown argument (`generation`, removed in v0.3.0, is one), or the SDK rejected an argument's type or range |
 | `invalid_filter` | `kind`, `type`, `representation` or `availability` outside the listed values |
 | `invalid_query`, `invalid_time_range`, `invalid_limit`, `invalid_context_limit`, `invalid_content_limit`, `invalid_id` | A value failed validation |
 | `invalid_representation`, `unsupported_representation` | `get_attachment` representation is unknown, or `decoded` was requested for a non-image |
