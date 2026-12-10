@@ -46,15 +46,31 @@ def _instructions(enable_send):
 
 
 def _send_fields(config, enable_send):
-    """The status `send` field and read_only flag; the send package loads only when sending is on."""
+    """The status `send` field; the send package loads only when sending is on."""
     if not enable_send:
-        return {'read_only': True, 'send': {'enabled': False}}
+        return {'send': {'enabled': False}}
     from ..send.tool import send_status
     try:
         send = send_status(config) if config is not None else {'enabled': True}
     except Exception:
         send = {'enabled': True}
-    return {'read_only': False, 'send': send}
+    return {'send': send}
+
+
+def _read_only_fields(data, enable_send):
+    """read_only is false while sending or the CDN download is on; read_only_exceptions names each option that is on."""
+    exceptions = []
+    if isinstance(data.get('cdn_download'), dict) and data['cdn_download'].get('enabled') is True:
+        exceptions.append('cdn_download')
+    if enable_send:
+        exceptions.append('send')
+    return {'read_only': not exceptions, 'read_only_exceptions': exceptions}
+
+
+def _status_fields(data, config, enable_send):
+    """Add the send field and the read_only flag to a status result."""
+    data = data | _send_fields(config, enable_send)
+    return data | _read_only_fields(data, enable_send)
 
 
 def _json(value):
@@ -215,13 +231,13 @@ def create_server(config, *, watch=True, state_dir=None, enable_send=False, send
             ready = service.get()
         except BridgeError as error:
             try:
-                data = blocked_status(state_dir, error.code) | _send_fields(None, enable_send)
+                data = _status_fields(blocked_status(state_dir, error.code), None, enable_send)
             except Exception:
                 return _error(error.code)
             return CallToolResult(content=[TextContent(type='text', text=_json(data))], structured_content=data, is_error=True)
         except Exception:
             return _error('internal_error')
-        return _invoke(lambda: ready.status() | _send_fields(ready.config, enable_send))
+        return _invoke(lambda: _status_fields(ready.status(), ready.config, enable_send))
 
     @tool
     def list_conversations(query: NameQuery = '', kind: str | None = None, limit: RecordLimit = DEFAULT_RECORDS, cursor: str | None = None) -> CallToolResult:

@@ -110,7 +110,7 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `status` | none | `next_action`, readiness, coverage/freshness, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), and the send state (`send`; `read_only` is `false` while sending is on) |
+| `status` | none | `next_action`, readiness, coverage/freshness, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`), and `read_only`. `read_only` is `false` while sending or the CDN download is on, and `read_only_exceptions` lists each option that is on (`cdn_download`, `send`); it is `[]` otherwise |
 | `list_conversations` | `query`, `kind` (`direct`\|`group`), `limit`, `cursor` | Conversations |
 | `list_contacts` | `query`, `limit`, `cursor` | Contacts; duplicate names keep distinct IDs |
 | `get_group` | `conversation_id`, `limit`, `cursor` | Group metadata and locally observed membership (not a historical roster) |

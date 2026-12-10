@@ -24,7 +24,7 @@ async def exercise(client):
     assert not cdn.annotations.read_only_hint and cdn.annotations.open_world_hint
     assert cdn.description.startswith('DANGER: EXPERIMENTAL and UNTESTED.')
     status = await client.call_tool('status', {})
-    assert status.structured_content['read_only']
+    assert status.structured_content['read_only'] is True and status.structured_content['read_only_exceptions'] == []
     assert status.structured_content['ready_for_local_queries']
     contacts = await client.call_tool('list_contacts', {'query': 'Same name'})
     assert len(contacts.structured_content['items']) == 2
