@@ -41,8 +41,8 @@ def call(tmp_path, calls, monkeypatch=None):
 ])
 def test_out_of_bound_or_ill_typed_arguments_are_invalid_arguments_without_echo(tmp_path, name, arguments):
     (is_error, structured, text), = call(tmp_path, [(name, arguments)])
-    assert is_error and structured == {'error': 'invalid_arguments'}
-    assert text == '{"error":"invalid_arguments"}'
+    assert is_error and structured == {'error': 'invalid_arguments', 'next_action': 'fix_request'}
+    assert text == '{"error":"invalid_arguments","next_action":"fix_request"}'
 
 
 def test_missing_records_and_bad_cursors_use_stable_error_codes(tmp_path):
@@ -68,7 +68,7 @@ def test_unexpected_exception_maps_to_internal_error_without_leaking_message(tmp
         raise RuntimeError('SECRET-PRIVATE-PATH /Users/someone/x')
     monkeypatch.setattr(service.QueryRepository, 'list_contacts', explode)
     (is_error, structured, text), = call(tmp_path, [('list_contacts', {})])
-    assert is_error and structured == {'error': 'internal_error'}
+    assert is_error and structured == {'error': 'internal_error', 'next_action': 'stop_and_report'}
     assert 'SECRET' not in text and '/Users' not in text
 
 
@@ -81,4 +81,4 @@ def test_decoded_representation_of_a_file_is_refused_explicitly(tmp_path):
         async with Client(create_server(case.config, watch=False)) as client:
             return await client.call_tool('get_attachment', {'attachment_id': file_id, 'representation': 'decoded'})
     result = asyncio.run(scenario())
-    assert result.is_error and result.structured_content == {'error': 'unsupported_representation'}
+    assert result.is_error and result.structured_content == {'error': 'unsupported_representation', 'next_action': 'fix_request'}

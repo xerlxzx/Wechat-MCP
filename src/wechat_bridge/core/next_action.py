@@ -1,0 +1,128 @@
+"""One machine-readable next step per result: a fixed word, never a path or private value.
+
+Every error code maps to exactly one action in ERROR_ACTIONS. An unknown code
+gets DEFAULT_ACTION, which runs nothing. No action runs key capture: any step
+that needs setup is ask_user_consent_for_setup, so the person decides first.
+"""
+
+# The whole vocabulary. docs/mcp.md and docs/troubleshooting.md describe each word.
+ACTIONS = frozenset({
+    "none",                        # Nothing to do.
+    "install_requirements",        # Install a missing tool (sqlcipher, Apple developer tools, WeChat, a decoder).
+    "run_discover",                # Run `wechat-bridge discover`; it creates config.json and reads no messages.
+    "select_account",              # More than one WeChat account: the person picks one (docs/architecture.md).
+    "run_verify_keys",             # Run `wechat-bridge verify-keys` and read `issues`.
+    "ask_user_consent_for_setup",  # Key capture is needed: explain it and wait for the person's yes.
+    "run_setup_recover",           # Run `wechat-bridge setup recover --plan-id <plan>` for the unrecovered plan.
+    "run_archive_refresh",         # Run `wechat-bridge archive-refresh`.
+    "restart_server",              # Start a new agent session so `serve` restarts and starts its archive watcher.
+    "retry_later",                 # A busy or transient state: wait, then retry once.
+    "fix_request",                 # Change the arguments of this call (see docs/mcp.md).
+    "ask_user",                    # Only the person can act (permission, sign-in, open WeChat).
+    "wait_for_project_update",     # This WeChat build is not supported for this step; do not run setup.
+    "stop_and_report",             # Stop and report the code; no safe automatic step exists.
+})
+
+DEFAULT_ACTION = "stop_and_report"
+
+_GROUPS = {
+    "install_requirements": (
+        "sqlcipher_unavailable", "setup_command_failed", "source_version_unavailable", "wxgf_decoder_unavailable"),
+    "run_discover": ("invalid_private_state",),
+    "select_account": ("account_selection_required", "account_selection_conflict"),
+    "run_verify_keys": ("key_coverage_incomplete", "key_or_format_mismatch"),
+    # Every code whose next step is another key capture.
+    "ask_user_consent_for_setup": (
+        "setup_required", "setup_plan_stale", "invalid_setup_plan", "client_exit_required",
+        "partial_coverage", "cancelled", "capture_timeout", "capture_process_ended", "debug_launch_failed",
+        "capture_launch_target_invalid", "capture_owned_identity_unavailable", "capture_resume_failed",
+        "invalid_capture_output", "setup_io_failed", "journal_write_failed"),
+    "run_setup_recover": (
+        "setup_recovery_required", "setup_copy_exists", "invalid_setup_copy", "capture_output_exists",
+        "manual_restore_required"),
+    "run_archive_refresh": (
+        "archive_not_ready", "search_not_ready", "source_changed", "archive_refresh_failed"),
+    "retry_later": (
+        "operation_cancelled", "archive_refresh_in_progress", "setup_busy", "source_busy", "query_timeout", "result_too_large",
+        "process_inspection_unknown", "archive_query_failed", "image_decode_timeout", "ui_automation_timeout",
+        "ui_automation_unavailable", "ui_automation_failed"),
+    "fix_request": (
+        "invalid_arguments", "invalid_filter", "invalid_query", "invalid_time_range", "invalid_timestamp",
+        "invalid_limit", "invalid_context_limit", "invalid_content_limit", "invalid_id", "invalid_parameters",
+        "invalid_representation", "unsupported_representation", "invalid_cursor", "cursor_expired",
+        "invalid_generation", "invalid_offset", "content_too_large", "result_limit", "invalid_watch_interval",
+        "invalid_proof_selection", "synthetic_selection_not_allowed", "unsupported_attachment_kind",
+        "conversation_not_found", "contact_not_found", "message_not_found", "attachment_not_found",
+        "group_not_found"),
+    "ask_user": (
+        "source_not_found", "source_unreadable", "ui_automation_disabled", "ui_automation_permission_missing",
+        "wechat_window_unavailable", "ui_automation_unverified", "conversation_name_unavailable"),
+    "wait_for_project_update": (
+        "unsupported_build", "setup_build_unvalidated", "unsupported_schema", "unsupported_cipher_version",
+        "unsupported_archive_schema"),
+    "stop_and_report": (
+        # Setup failures that must not be retried.
+        "setup_prerequisites_missing", "capture_failed", "capture_breakpoint_failed", "capture_arch_unsupported",
+        "capture_source_symlink", "capture_no_encrypted_pages", "original_signature_changed",
+        # Private state, source integrity and archive invariants.
+        "invalid_key_manifest", "private_permissions", "unsafe_state_path", "state_unreadable",
+        "state_too_large", "state_write_failed", "state_inside_repository", "unsafe_archive_path",
+        "source_symlink", "media_material_symlink",
+        "source_inventory_limit", "source_header_invalid", "source_identity_invalid", "source_shard_missing",
+        "source_corrupt", "source_query_failed", "operation_denied", "source_table_not_allowed",
+        "selected_source_missing_or_replaced", "selected_sample_missing", "selected_identity_conflicting",
+        "message_table_mapping_incomplete", "archive_account_mismatch", "archive_write_failed",
+        "coverage_manifest_mismatch", "invalid_cipher_configuration", "invalid_identity_components",
+        "invalid_identity_key", "invalid_identity_kind", "invalid_source_reference", "invalid_record_kind",
+        "invalid_batch", "invalid_payload", "invalid_wire_input", "invalid_text_content", "invalid_text_encoding",
+        "adapter_not_bound", "reader_closed", "transaction_closed", "nested_transaction",
+        "multiple_or_empty_statements", "schema_limit", "integer_overflow", "group_identity_conflicting",
+        "conversation_has_no_local_message_table", "conversation_mapping_missing", "membership_unsupported",
+        # Message and attachment content the bridge cannot interpret.
+        "appmsg_type_mismatch", "unsupported_app_message", "unsupported_message_type", "unsupported_image_message",
+        "unsupported_compression", "malformed_compression", "malformed_protobuf", "protobuf_field_limit",
+        "malformed_xml", "xml_declaration_denied", "xml_structure_limit", "payload_too_large",
+        "attachment_identity_mismatch", "attachment_metadata_variant_unsupported", "attachment_path_invalid",
+        "attachment_unavailable", "malformed_image", "malformed_image_header", "unsupported_image_format",
+        "image_dimensions_limit", "decoded_image_too_large", "image_key_ambiguous", "image_key_mismatch",
+        "image_key_unavailable", "image_material_limit", "image_material_unreadable", "invalid_image_material",
+        "wxgf_decode_failed", "internal_error"),
+}
+
+ERROR_ACTIONS = {code: action for action, codes in _GROUPS.items() for code in codes}
+
+
+def for_error(code: str, *, setup_allowed: bool | None = None) -> str:
+    """The action for one error code; DEFAULT_ACTION for an unknown code.
+
+    setup_allowed=False (the installed WeChat build is not validated for setup)
+    turns ask_user_consent_for_setup into wait_for_project_update.
+    """
+    action = ERROR_ACTIONS.get(code, DEFAULT_ACTION)
+    if action == "ask_user_consent_for_setup" and setup_allowed is False:
+        return "wait_for_project_update"
+    return action
+
+
+def for_state(*, requirements_met: bool = True, configured: bool = True, key_error: str | None = None,
+              setup_allowed: bool | None = None, archive_ready: bool | None = None,
+              refresh_error: str | None = None, source_error: str | None = None, stale: bool = False,
+              watcher_running: bool | None = None) -> str:
+    """The first blocking step, in pipeline order: requirements, config, keys, archive, watcher.
+
+    None means unknown and never blocks. Shared by doctor, archive-status and the status tool.
+    """
+    if not requirements_met:
+        return "install_requirements"
+    if not configured:
+        return "run_discover"
+    for code in (key_error, refresh_error, source_error):
+        if code:
+            return for_error(code, setup_allowed=setup_allowed)
+    if archive_ready is False:
+        return "run_archive_refresh"
+    if archive_ready and watcher_running is False:
+        return "restart_server"
+    if stale and watcher_running is not True:
+        return "run_archive_refresh"
+    return "none"

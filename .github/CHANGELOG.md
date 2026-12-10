@@ -28,6 +28,68 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   in `archive-status` and the `status` tool.
 - `archive-status` and the `status` tool show the `adapter_version` that built
   the active generation. Older generations show `null`.
+- WXGF images (WeChat's HEVC-based image format) now decode to JPEG when a
+  WXGF decoder is installed: the optional `heif` extra (`pillow-heif==1.9.0`,
+  in process) or an `ffmpeg` binary. `decoder_version` is
+  `wxgf-hevc-jpeg95-v1`. WXGF with an alpha layer or more than one picture
+  stays `unsupported_image_format`. In a private test, all local still WXGF
+  images decoded with each decoder.
+- A WXGF image in a `.dat` file whose AES key has more than one XOR byte
+  candidate is refused with `image_key_ambiguous` instead of guessed, because
+  a wrong XOR byte can still decode to a damaged picture.
+- MCP tool `list_missing_attachments` (`conversation_id`, `kind`, `limit`,
+  `cursor`): original files and images that are not on this Mac, newest
+  first, with conversation, sender, time and excerpt, plus `how_to_get` and
+  `open_in_wechat`.
+- `get_attachment` argument `offset`: reads a source file in parts. Source
+  replies now carry `offset`, `total_size` and `next_offset`.
+- `status` fields `image_decoding.wxgf_decoders` and `ui_automation.enabled`.
+  `image_decoding.supported` lists `WXGF` when a decoder is installed;
+  `image_decoding.unsupported` now names `WXGF_alpha` and `WXGF_animated`
+  instead of `WXGF` and `HEVC`.
+- CLI commands `reveal <message_id>` and `ui-automation on|off|status`: an
+  optional, experimental macOS Accessibility helper, off by default, that opens a
+  conversation in WeChat. Known limit: the default `background` path does not
+  work with WeChat 4.2, which does not expose its search field to
+  Accessibility (`search_field_not_found`); the `focus` path is untested on
+  4.2; a background path for 4.2 is planned. It types only the conversation name into WeChat's
+  verified search field, presses Return, and sends no other input. When a
+  check fails it stops with `ui_automation_unverified` and a fixed `reason`
+  (`not_frontmost`, `search_field_not_found`, `search_field_not_verified`,
+  `search_value_not_set`, `search_field_ambiguous`, `search_field_not_empty`,
+  `result_ambiguous` or `no_ax_action`). The default `background` path (`ui-automation on --mode
+  background|focus`) sends no keystrokes and never brings WeChat forward: it
+  sets the search field and opens the match through Accessibility actions,
+  and stops with `wechat_window_unavailable` (reason
+  `window_not_on_current_space`) when no WeChat window is on the current
+  Space. `reveal` output names the `path` and `action`; `status` shows
+  `ui_automation.mode`. `ui-automation probe` is a read-only diagnostic that
+  prints only counts of Accessibility roles and action names for WeChat
+  window 1.
+- Optional extra `heif` (`uv sync --locked --extra heif`). The pillow-heif
+  binary wheels are GPLv2 because they bundle x265; the MIT core does not
+  need them. See `THIRD_PARTY_NOTICES.md`.
+- Error codes: `invalid_offset`, `wxgf_decoder_unavailable`,
+  `wxgf_decode_failed`, `image_key_ambiguous`, `ui_automation_disabled`,
+  `ui_automation_permission_missing`, `wechat_window_unavailable`,
+  `ui_automation_unverified`, `ui_automation_timeout`,
+  `ui_automation_unavailable`, `ui_automation_failed`,
+  `conversation_name_unavailable`.
+- A `next_action` field in `doctor`, `archive-status`, `verify-keys`,
+  `setup prepare`, `setup run`, `setup recover`, a failed
+  `archive-refresh`, every CLI error, the `status` tool and every MCP tool
+  error. It is one word from a fixed list, such as `run_discover`,
+  `ask_user_consent_for_setup`, `run_archive_refresh` or `restart_server`.
+  Each error code maps to one word in `core/next_action.py`, and unknown codes
+  get `stop_and_report`. No word runs key capture. See `docs/mcp.md`.
+- `serve` now starts when setup is incomplete, so the client connects instead
+  of showing only a failed connection. `status` returns the blocking code and
+  its `next_action`, and every other tool returns the same code. The tools
+  work once setup finishes, without a restart.
+- `status` and `archive-status` return `restart_server` when the archive is
+  ready but no archive watcher runs, for example after the first
+  `archive-refresh`.
+- Each CLI subcommand has a one-line description in `--help`.
 
 ### Changed
 
@@ -43,6 +105,36 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   the write lock, so read tools keep working while a refresh publishes. A
   search reads a row-ID range instead of the generation and kind index tokens,
   and a search with many candidates ranks them in two phases.
+- The MCP server now has ten read-only tools.
+
+### Changed
+
+- `setup run` now reports a specific status for each known LLDB capture
+  failure, such as `capture_breakpoint_failed` or `capture_source_symlink`,
+  in place of `capture_failed`. `capture_failed` remains for unknown causes.
+  See the failure table in `docs/setup.md`.
+- `setup prepare` and `setup run` now refuse every WeChat build except 4.1.15
+  builds 270102 and 270135 with `setup_build_unvalidated`, before they copy or
+  launch anything. This includes 4.2.0 build 270348, which still reads with
+  keys saved before the update.
+- A truncated or malformed `Info.plist`, or one whose root is not a
+  dictionary, now gives `source_version_unavailable` instead of an
+  unhandled exception.
+- The MCP server now reports the installed package version. It reported
+  `0.1.1` before.
+
+### Fixed
+
+- **Group system notices no longer leak source usernames or raw markup.** In
+  a group, a system notice (`source_type` `10000`) that starts with a
+  `name:` line naming the room, a member or another source username now drops
+  that line. A notice whose body is markup, such as a template notice, is now
+  kept as an `unsupported` record with `unsupported_message_type` and no text,
+  as direct-chat markup notices already were. Before, both reached `text` in
+  `get_messages`, `get_context` and `search_messages`, and the search index.
+  The adapter version is now `-v4`; the next `archive-refresh`, or the next
+  refresh by the watcher, rebuilds every row and its search entries. The
+  previous generation keeps the old rows until the refresh after that.
 
 ## [0.1.2] - 2026-10-24
 

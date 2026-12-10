@@ -79,3 +79,48 @@ def test_malformed_packed_info_keeps_message_with_diagnostic():
     assert message.text == "发票 🐈"
     assert message.parse_status == "partial"
     assert "malformed_protobuf" in message.diagnostic_codes
+
+
+TEMPLATE = b'<sysmsg type="sysmsgtemplate"><template>$a$ joined</template><username>wxid_synthetic0</username></sysmsg>'
+
+
+@pytest.mark.parametrize("payload", [b"room@chatroom:\n" + TEMPLATE, b"Group rules:\n" + TEMPLATE, b"  " + TEMPLATE])
+def test_group_notice_markup_is_unsupported_never_text(payload):
+    from dataclasses import asdict
+    from wechat_bridge.adapters.messages import decode_message
+    message = decode_message(row(payload, local_type=10000), source(), identities())
+    assert message.text is None
+    assert message.type == "unsupported"
+    assert message.parse_status == "unsupported"
+    assert "unsupported_message_type" in message.diagnostic_codes
+    assert "wxid_" not in str(asdict(message))
+    assert "sysmsg" not in str(asdict(message))
+
+
+@pytest.mark.parametrize("prefix", [b"wxid_x", b"other@chatroom", b"member@openim", b"room@chatroom"])
+def test_group_notice_drops_a_username_prefix(prefix):
+    from wechat_bridge.adapters.messages import decode_message
+    message = decode_message(row(prefix + b":\nsome notice", local_type=10000), source(), identities())
+    assert message.type == "system"
+    assert message.text == "some notice"
+    assert "sender_prefix_conflict" in message.diagnostic_codes
+
+
+def test_group_notice_drops_a_shard_username_prefix_and_the_sender_prefix():
+    from wechat_bridge.adapters.messages import decode_message
+    shard = row(b"custom-id:\nsome notice", local_type=10000, bridge_shard_usernames=frozenset({"custom-id"}))
+    assert decode_message(shard, source(), identities()).text == "some notice"
+    sender = decode_message(row(b"alice:\nsome notice", local_type=10000), source(), identities())
+    assert (sender.text, sender.diagnostic_codes) == ("some notice", ())
+
+
+def test_plain_notices_stay_system_text():
+    from wechat_bridge.adapters.messages import decode_message
+    group = decode_message(row(b"You joined the group", local_type=10000), source(), identities())
+    assert (group.type, group.text, group.parse_status) == ("system", "You joined the group", "ok")
+    rules = decode_message(row(b"Group rules:\nNo spam", local_type=10000), source(), identities())
+    assert (rules.type, rules.text) == ("system", "Group rules:\nNo spam")
+    assert "sender_prefix_conflict" in rules.diagnostic_codes
+    for payload in (b"You joined the chat", b"wxid_x:\nsome notice", b"Rules:\nNo spam"):
+        direct = decode_message(row(payload, local_type=10000), source(), identities(False))
+        assert (direct.type, direct.text, direct.parse_status) == ("system", payload.decode(), "ok")

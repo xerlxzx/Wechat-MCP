@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.padding import PKCS7
 from ..core.config import Config, read_private_json, reject_symlinks
 from ..core.errors import BridgeError
 from ..core.validate import require_int_range
+from . import wxgf
 
 DECODER_VERSION = "static-image-v1"
 MAX_IMAGE_BYTES = 52428800
@@ -105,7 +106,13 @@ def _validate(raw: bytes, *, max_bytes=MAX_IMAGE_BYTES) -> DecodedImage:
     # A wrong key decrypts to noise; full decode is what accepts a candidate key.
     if len(raw) > max_bytes:
         raise BridgeError("content_too_large")
-    if raw.startswith((b"wxgf", b"GIF8")):
+    if raw.startswith(b"wxgf"):
+        # WXGF is re-encoded as JPEG from its single HEVC picture; decoder_version says so.
+        data, width, height = wxgf.decode(raw, max_pixels=MAX_PIXELS, max_raster_bytes=max_bytes)
+        if len(data) > max_bytes:
+            raise BridgeError("decoded_image_too_large")
+        return DecodedImage(data, "JPEG", width, height, wxgf.DECODER_VERSION)
+    if raw.startswith(b"GIF8"):
         raise BridgeError("unsupported_image_format")
     try:
         with warnings.catch_warnings():
@@ -174,8 +181,10 @@ def _decrypt_dat(data, key, xor, parts):
 def decode_image(source, *, material: ImageKeyMaterial | None, max_bytes: int = MAX_IMAGE_BYTES) -> DecodedImage:
     """Return a validated JPEG, PNG or WEBP from plain, XOR or V1/V2 .dat bytes.
 
-    Animated and WXGF inputs raise unsupported_image_format. Key search stops after 5 s
-    (image_decode_timeout). Also raises content_too_large, image_key_unavailable or image_key_mismatch.
+    Single-picture WXGF is decoded to JPEG when a WXGF decoder is available (see wxgf.decode
+    for its codes); animated and alpha inputs raise unsupported_image_format. Key search stops
+    after 5 s (image_decode_timeout). Also raises content_too_large, image_key_unavailable,
+    image_key_mismatch or, for WXGF with two XOR bytes for one key, image_key_ambiguous.
     """
     require_int_range(max_bytes, 1, MAX_IMAGE_BYTES, "invalid_content_limit")
     data = source.read(max_bytes + 1)
@@ -195,16 +204,24 @@ def decode_image(source, *, material: ImageKeyMaterial | None, max_bytes: int = 
         if not candidates:
             raise BridgeError("image_key_unavailable")
         deadline = time.monotonic() + 5
+        xors = {}
+        for key, xor in candidates:
+            xors.setdefault(key, set()).add(xor)
         for key, xor in candidates:
             if time.monotonic() > deadline:
                 raise BridgeError("image_decode_timeout")
             try:
                 raw = _decrypt_dat(data, key, xor, parts)
+                # The AES head proves the key, but only the XOR byte decodes the tail, and a
+                # damaged WXGF tail can still decode to a wrong picture: never guess between two.
+                if raw.startswith(b"wxgf") and len(xors[key]) > 1:
+                    raise BridgeError("image_key_ambiguous")
                 return _validate(raw, max_bytes=max_bytes)
             except ValueError:
                 continue
             except BridgeError as error:
-                if error.code in ("unsupported_image_format", "content_too_large", "image_dimensions_limit", "decoded_image_too_large"):
+                # A wxgf signature after decryption proves the key; its decode errors are final.
+                if raw.startswith(b"wxgf") or error.code in ("unsupported_image_format", "content_too_large", "image_dimensions_limit", "decoded_image_too_large"):
                     raise
         raise BridgeError("image_key_mismatch")
     if data:

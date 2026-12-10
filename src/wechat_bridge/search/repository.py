@@ -248,6 +248,12 @@ class QueryRepository:
             raise BridgeError('invalid_filter')
         return self._list('conversations', query=query, limit=limit, cursor=cursor, filters={'kind': kind})
 
+    def get_conversation(self, conversation_id: str) -> dict:
+        """One conversation record without source usernames; raises conversation_not_found."""
+        valid_id(conversation_id, 'conversation')
+        with self._snapshot() as (db, row, _):
+            return public_record(self._record(db, row['generation'], 'conversations', conversation_id))
+
     def get_group(self, conversation_id: str, *, limit: int = DEFAULT_RECORDS, cursor: str | None = None) -> dict:
         """Group record plus locally observed membership page; raises group_not_found or conversation_not_found."""
         valid_id(conversation_id, 'conversation'); valid_limit(limit)
@@ -371,6 +377,64 @@ class QueryRepository:
             raise BridgeError('invalid_filter')
         return self._list('attachments', limit=limit, cursor=cursor,
                           filters={'message_id': message_id, 'kind': kind, 'representation': representation, 'availability': availability})
+
+    def list_missing_attachments(self, conversation_id: str | None = None, *, kind: str | None = None, limit: int = DEFAULT_RECORDS, cursor: str | None = None) -> dict:
+        """Original files and images that never reached this Mac, newest first, each with where to find it in WeChat.
+
+        Each item carries the attachment, its message (time, type, a 240-character
+        excerpt), the conversation and the sender. Raises invalid_filter,
+        conversation_not_found, invalid_limit or invalid_cursor.
+        """
+        valid_limit(limit)
+        if conversation_id is not None:
+            valid_id(conversation_id, 'conversation')
+        if kind not in (None, 'image', 'file'):
+            raise BridgeError('invalid_filter')
+        bound = binding('missing_attachments', {'conversation_id': conversation_id, 'kind': kind}, limit)
+        with self._snapshot(token=cursor, bound=bound) as (db, row, last):
+            generation = row['generation']
+            if conversation_id is not None:
+                self._record(db, generation, 'conversations', conversation_id)
+            where = ['r.generation=?', "r.representation='original'", AVAILABILITY_SQL + "='not_local'"]
+            params = [generation]
+            if conversation_id is not None:
+                where += ['m.conversation_id=?']; params += [conversation_id]
+            if kind is not None:
+                where += ['r.kind=?']; params += [kind]
+            if last:
+                where += ['(m.time_sort<? OR (m.time_sort=? AND r.record_id>?))']; params += [last[0], last[0], last[1]]
+            hits = db.execute('SELECT r.record_id AS record_id,m.time_sort AS time_sort FROM attachments r '
+                              'JOIN messages m ON m.generation=r.generation AND m.record_id=r.message_id WHERE '
+                              + ' AND '.join(where) + ' ORDER BY m.time_sort DESC,r.record_id ASC LIMIT ?', (*params, limit + 1)).fetchall()
+            selected, token = self._paginate(hits, limit, generation, bound, lambda last: [last['time_sort'], last['record_id']])
+            items, names, total = [], {}, 0
+
+            def lookup(kind_, record_id):
+                if record_id is None:
+                    return None
+                if (kind_, record_id) not in names:
+                    try:
+                        names[(kind_, record_id)] = self._record(db, generation, kind_, record_id)
+                    except BridgeError:
+                        names[(kind_, record_id)] = None
+                return names[(kind_, record_id)]
+
+            for attachment in self._items(db, generation, 'attachments', selected):
+                message = self._record(db, generation, 'messages', attachment['message_id'])
+                conversation = lookup('conversations', message['conversation_id']) or {}
+                sender = lookup('contacts', message.get('sender_id'))
+                text = message.get('text') or ''
+                item = {'attachment': attachment,
+                        'message': {'message_id': message['message_id'], 'utc_timestamp': message.get('utc_timestamp'),
+                                    'type': message.get('type'), 'excerpt': text[:240], 'excerpt_is_partial': len(text) > 240},
+                        'conversation': {'conversation_id': message['conversation_id'], 'kind': conversation.get('kind'),
+                                         'display_name': conversation.get('display_name')},
+                        'sender': None if sender is None else {'contact_id': sender['contact_id'], 'display_name': sender.get('display_name')}}
+                total += len(json.dumps(item, ensure_ascii=False).encode())
+                if total > MAX_QUERY_BYTES:
+                    raise BridgeError('content_too_large')
+                items.append(item)
+            return self._result(row, items, next_cursor=token)
 
     def attachment_ref(self, attachment_id: str, *, generation: int | None = None) -> tuple:
         """Return (AttachmentRef, generation) for one archived attachment; raises attachment_not_found."""

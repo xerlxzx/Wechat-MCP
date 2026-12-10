@@ -76,7 +76,7 @@ Trust boundaries and assumptions:
   tested build's schema, and fail closed. An unlisted build runs only when its
   interpreted schema matches a recorded one. The bridge never executes or
   interprets message text as instructions.
-- **The MCP client is semi-trusted.** The server exposes nine typed read-only
+- **The MCP client is semi-trusted.** The server exposes ten typed read-only
   tools over stdio, with annotated read-only semantics, bounded replies and
   opaque authenticated cursors. It has no SQL, shell, send, network-listener or
   arbitrary-path capability. The client and its model see whatever the client

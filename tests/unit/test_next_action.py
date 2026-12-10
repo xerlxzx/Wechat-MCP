@@ -1,0 +1,165 @@
+"""next_action: one fixed word per result, a mapping for every reachable code, and no setup command."""
+import ast
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+import wechat_bridge
+from wechat_bridge.core.next_action import ACTIONS, DEFAULT_ACTION, ERROR_ACTIONS, for_error, for_state
+
+PACKAGE = Path(wechat_bridge.__file__).parent
+# Helpers whose argument at this position is an error code.
+CODE_ARGUMENTS = {"BridgeError": 0, "reject_symlinks": 1, "require_int_range": 3}
+# Codes built at run time or written outside a BridgeError call.
+BOUNDARY_CODES = {"internal_error", "invalid_arguments", "archive_refresh_failed", "operation_cancelled",
+                  "ui_automation_failed", "capture_failed", "attachment_unavailable",
+                  "contact_not_found", "conversation_not_found", "message_not_found", "attachment_not_found"}
+# Values of `setup run` and `setup recover` that are not BridgeError codes.
+SETUP_STATUSES = {"partial_coverage", "cancelled", "setup_io_failed", "journal_write_failed",
+                  "manual_restore_required", "original_signature_changed"}
+
+
+def _strings(node):
+    """String constants in an expression, skipping subscript keys such as metadata['diagnostic_code']."""
+    if isinstance(node, ast.Subscript):
+        return set()
+    if isinstance(node, ast.Constant):
+        return {node.value} if isinstance(node.value, str) else set()
+    return set().union(*(_strings(child) for child in ast.iter_child_nodes(node)))
+
+
+def source_codes():
+    """Every error code literal passed to a code-taking helper anywhere in the package."""
+    codes = set()
+    for path in PACKAGE.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+            position = CODE_ARGUMENTS.get(name)
+            if position is not None and len(node.args) > position:
+                codes |= {c for c in _strings(node.args[position]) if re.fullmatch(r"[a-z][a-z_]+", c)}
+    return codes
+
+
+def reader_codes():
+    """The SQLite result-code names that source/reader.py raises from _check."""
+    tree = ast.parse((PACKAGE / "source/reader.py").read_text(encoding="utf-8"))
+    check = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_check")
+    return {c for d in ast.walk(check) if isinstance(d, ast.Dict) for v in d.values for c in _strings(v)} | {"source_query_failed"}
+
+
+def dynamic_codes():
+    from wechat_bridge.setup.lldb_capture import EXIT_CODES
+    from wechat_bridge.setup.system import CAPTURE_EXIT_STATUS
+    from wechat_bridge.ui_automation import OUTCOMES
+    # OUTCOMES maps a script result to (code, reason); only the code needs an action.
+    outcome_codes = {value[0] if isinstance(value, tuple) else value for value in OUTCOMES.values()}
+    return set(EXIT_CODES) | set(CAPTURE_EXIT_STATUS.values()) | outcome_codes
+
+
+def test_every_reachable_code_has_an_explicit_action():
+    codes = source_codes() | reader_codes() | dynamic_codes() | BOUNDARY_CODES | SETUP_STATUSES
+    assert len(codes) > 150  # The scan found the codes; an empty scan would pass vacuously.
+    assert sorted(codes - set(ERROR_ACTIONS)) == []
+
+
+def test_vocabulary_is_fixed_words_and_every_mapping_uses_it():
+    assert DEFAULT_ACTION in ACTIONS and "none" in ACTIONS
+    assert set(ERROR_ACTIONS.values()) <= ACTIONS
+    assert all(re.fullmatch(r"[a-z_]+", action) for action in ACTIONS)
+
+
+def test_unknown_code_gets_the_safe_default_that_runs_nothing():
+    assert for_error("a_code_nobody_defined") == DEFAULT_ACTION == "stop_and_report"
+
+
+def test_no_action_runs_key_capture():
+    # The only setup words: ask for consent, or recover an earlier plan. None runs `setup run`.
+    assert {a for a in ACTIONS if "setup" in a or "capture" in a} == {"ask_user_consent_for_setup", "run_setup_recover"}
+
+
+def test_every_capture_code_needs_consent_recovery_or_a_stop():
+    from wechat_bridge.setup.system import CAPTURE_EXIT_STATUS
+    capture = set(CAPTURE_EXIT_STATUS.values()) | {"capture_failed"} | SETUP_STATUSES
+    assert {ERROR_ACTIONS[c] for c in capture} <= {"ask_user_consent_for_setup", "run_setup_recover", "stop_and_report"}
+    for code in ("setup_required", "capture_timeout", "capture_process_ended", "debug_launch_failed",
+                 "partial_coverage", "client_exit_required", "setup_plan_stale", "invalid_setup_plan"):
+        assert for_error(code) == "ask_user_consent_for_setup", code
+
+
+@pytest.mark.parametrize("code", ["setup_required", "capture_timeout", "partial_coverage"])
+def test_setup_on_a_build_that_setup_refuses_becomes_wait_for_project_update(code):
+    assert for_error(code, setup_allowed=False) == "wait_for_project_update"
+    assert for_error(code, setup_allowed=None) == "ask_user_consent_for_setup"
+
+
+def test_state_priority_is_requirements_config_keys_archive_watcher():
+    assert for_state(requirements_met=False, configured=False, key_error="setup_required") == "install_requirements"
+    assert for_state(configured=False, key_error="setup_required") == "run_discover"
+    assert for_state(key_error="setup_required", archive_ready=False, setup_allowed=True) == "ask_user_consent_for_setup"
+    assert for_state(key_error="setup_required", setup_allowed=False) == "wait_for_project_update"
+    assert for_state(refresh_error="unsupported_build", archive_ready=True) == "wait_for_project_update"
+    assert for_state(source_error="source_unreadable", archive_ready=True) == "ask_user"
+    assert for_state(archive_ready=False, watcher_running=False) == "run_archive_refresh"
+    assert for_state(archive_ready=True, watcher_running=False, stale=True) == "restart_server"
+    assert for_state(archive_ready=True, watcher_running=None, stale=True) == "run_archive_refresh"
+    assert for_state(archive_ready=True, watcher_running=True, stale=True) == "none"
+    assert for_state(archive_ready=True, watcher_running=True) == "none"
+
+
+ENVIRONMENT = {"python_version": "3.14.0", "architecture": "arm64", "sqlcipher_available": True,
+               "configured": True, "wechat_version": "4.1.15", "wechat_build": "270102"}
+
+
+@pytest.mark.parametrize("change,keys,expected", [
+    ({"sqlcipher_available": False}, True, "install_requirements"),
+    ({"wechat_version": None, "wechat_build": None}, True, "install_requirements"),
+    ({"configured": False}, False, "run_discover"),
+    ({}, False, "ask_user_consent_for_setup"),
+    ({"wechat_version": "4.2.0", "wechat_build": "270348"}, False, "wait_for_project_update"),
+    ({"wechat_version": "4.9.0", "wechat_build": "999999"}, False, "wait_for_project_update"),
+    ({"wechat_version": "4.2.0", "wechat_build": "270348"}, True, "run_verify_keys"),
+    ({}, True, "run_verify_keys"),
+])
+def test_doctor_action_follows_the_setup_pipeline(tmp_path, change, keys, expected):
+    from wechat_bridge.cli import doctor_action
+    if keys:
+        (tmp_path / "keys.json").write_text("{}")
+    assert doctor_action(ENVIRONMENT | change, tmp_path) == expected
+
+
+def test_doctor_cli_prints_next_action(tmp_path, capsys, monkeypatch):
+    from wechat_bridge.cli import main
+    monkeypatch.setattr("wechat_bridge.cli.doctor", lambda state_dir: dict(ENVIRONMENT, configured=False))
+    assert main(["--state-dir", str(tmp_path / "state"), "doctor"]) == 0
+    assert json.loads(capsys.readouterr().out)["next_action"] == "run_discover"
+
+
+def test_cli_errors_carry_next_action_and_discover_never_loops(tmp_path, capsys, monkeypatch):
+    from wechat_bridge.cli import main
+    from wechat_bridge.core.errors import BridgeError
+    state = ["--state-dir", str(tmp_path / "state")]
+    assert main(state + ["archive-status"]) == 2
+    assert json.loads(capsys.readouterr().out) == {"error": "invalid_private_state", "next_action": "run_discover"}
+
+    def broken(*args, **kwargs):
+        raise BridgeError("invalid_private_state")
+    monkeypatch.setattr("wechat_bridge.cli.create_config", broken)
+    assert main(state + ["discover"]) == 2
+    assert json.loads(capsys.readouterr().out) == {"error": "invalid_private_state", "next_action": "stop_and_report"}
+
+
+def test_cli_setup_required_on_an_unvalidated_build_says_wait(tmp_path, capsys, monkeypatch):
+    from wechat_bridge.cli import main
+    from wechat_bridge.core.config import write_private_json
+    monkeypatch.setattr("wechat_bridge.cli.doctor",
+                        lambda state_dir: ENVIRONMENT | {"wechat_version": "4.2.0", "wechat_build": "270348"})
+    state = tmp_path / "state"
+    account = tmp_path / "account"; (account / "db_storage").mkdir(parents=True)
+    write_private_json(state / "config.json", {"version": 1, "account_root": str(account),
+                                               "sqlcipher_library": str(tmp_path / "lib.dylib")})
+    assert main(["--state-dir", str(state), "verify-keys"]) == 2
+    assert json.loads(capsys.readouterr().out) == {"error": "setup_required", "next_action": "wait_for_project_update"}

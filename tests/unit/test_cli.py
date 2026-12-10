@@ -63,7 +63,7 @@ def test_archive_watch_cancellation_is_redacted(tmp_path, capsys, monkeypatch):
         raise KeyboardInterrupt
     monkeypatch.setattr('wechat_bridge.archive.watcher.ArchiveWatcher.run', interrupt)
     assert main(['--state-dir', str(cfg.state_dir), 'archive-watch']) == 130
-    assert json.loads(capsys.readouterr().out) == {'error': 'operation_cancelled'}
+    assert json.loads(capsys.readouterr().out) == {'error': 'operation_cancelled', 'next_action': 'retry_later'}
 
 
 def test_search_cli_is_explicit_private_content_with_limit_validation(tmp_path, capsys):
@@ -76,15 +76,32 @@ def test_search_cli_is_explicit_private_content_with_limit_validation(tmp_path, 
     result = json.loads(capsys.readouterr().out)
     assert result['items'][0]['excerpt'] == '发票 invoice'
     assert main(args + ['search', '发票', '--limit', '201']) == 2
-    assert json.loads(capsys.readouterr().out) == {'error': 'invalid_limit'}
+    assert json.loads(capsys.readouterr().out) == {'error': 'invalid_limit', 'next_action': 'fix_request'}
 
 
-def test_server_startup_failure_never_prints_nonprotocol_stdout(tmp_path, capsys):
+def test_serve_without_config_starts_degraded_and_prints_nothing(tmp_path, capsys, monkeypatch):
     from wechat_bridge.cli import main
+    started = {}
+    monkeypatch.setattr('wechat_bridge.mcp.server.serve',
+                        lambda config, **kwargs: started.update(config=config, **kwargs))
+    state = tmp_path.resolve() / 'missing'
+    assert main(['--state-dir', str(state), 'serve']) == 0
+    assert started == {'config': None, 'state_dir': state, 'watch': True}
+    output = capsys.readouterr()
+    assert output.out == '' and output.err == ''
+
+
+def test_server_startup_failure_never_prints_nonprotocol_stdout(tmp_path, capsys, monkeypatch):
+    from wechat_bridge.cli import main
+    from wechat_bridge.core.errors import BridgeError
+
+    def fail(*args, **kwargs):
+        raise BridgeError('state_unreadable')
+    monkeypatch.setattr('wechat_bridge.mcp.server.serve', fail)
     assert main(['--state-dir', str(tmp_path.resolve() / 'missing'), 'serve']) == 2
     output = capsys.readouterr()
     assert output.out == ''
-    assert json.loads(output.err) == {'error': 'invalid_private_state'}
+    assert json.loads(output.err) == {'error': 'state_unreadable', 'next_action': 'stop_and_report'}
 
 
 def test_unexpected_exception_prints_redacted_internal_error(tmp_path, capsys, monkeypatch):
@@ -96,5 +113,121 @@ def test_unexpected_exception_prints_redacted_internal_error(tmp_path, capsys, m
     monkeypatch.setattr("wechat_bridge.cli.discover", fail)
     assert main(["--state-dir", str(tmp_path / "state"), "discover"]) == 2
     captured = capsys.readouterr()
-    assert json.loads(captured.out) == {"error": "internal_error"}
+    assert json.loads(captured.out) == {"error": "internal_error", "next_action": "stop_and_report"}
     assert private not in captured.out + captured.err
+
+
+def test_every_cli_subcommand_has_a_help_line():
+    import argparse
+    from wechat_bridge.cli import build_parser
+
+    def check(parser):
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                helps = {choice.dest: choice.help for choice in action._choices_actions}
+                assert set(helps) == set(action.choices)
+                assert all(helps.values()), helps
+                for sub in action.choices.values():
+                    check(sub)
+    check(build_parser())
+
+
+def _stub_verify(monkeypatch, ready):
+    from types import SimpleNamespace
+    from wechat_bridge.source import keys
+    coverage = SimpleNamespace(ready=ready, public_dict=lambda: {"ready": ready, "issues": []})
+    monkeypatch.setattr(keys, "load_manifest", lambda path: object())
+    monkeypatch.setattr(keys, "verify_keys", lambda *a, **k: coverage)
+    monkeypatch.setattr(keys, "publish_verified_manifest", lambda *a, **k: None)
+
+
+def test_verify_keys_success_points_to_archive_refresh_then_none(tmp_path, capsys, monkeypatch):
+    from tests.integration.test_importer import import_case, factory
+    from wechat_bridge.archive.importer import refresh_archive
+    from wechat_bridge.cli import main
+    cfg = import_case(tmp_path)
+    args = ["--state-dir", str(cfg.state_dir)]
+    with monkeypatch.context() as stub:
+        _stub_verify(stub, True)
+        assert main(args + ["verify-keys"]) == 0
+        assert json.loads(capsys.readouterr().out)["next_action"] == "run_archive_refresh"
+    assert refresh_archive(cfg, adapter_factory=factory)["status"] == "complete"
+    with monkeypatch.context() as stub:
+        _stub_verify(stub, True)
+        assert main(args + ["verify-keys"]) == 0
+        assert json.loads(capsys.readouterr().out)["next_action"] == "none"
+
+
+def test_verify_keys_incomplete_coverage_asks_for_setup_consent(tmp_path, source_root, capsys, monkeypatch):
+    from wechat_bridge.core.config import create_config
+    from wechat_bridge.cli import main
+    cfg = create_config(tmp_path / "state", source_root)
+    (cfg.state_dir / "keys.json").write_text("{}")
+    _stub_verify(monkeypatch, False)
+    assert main(["--state-dir", str(cfg.state_dir), "verify-keys"]) == 2
+    assert json.loads(capsys.readouterr().out)["next_action"] in {"ask_user_consent_for_setup", "wait_for_project_update"}
+
+
+def test_verify_keys_error_carries_next_action(tmp_path, source_root, capsys):
+    from wechat_bridge.core.config import create_config
+    from wechat_bridge.cli import main
+    cfg = create_config(tmp_path / "state", source_root)
+    assert main(["--state-dir", str(cfg.state_dir), "verify-keys"]) == 2
+    assert json.loads(capsys.readouterr().out)["next_action"] in {"ask_user_consent_for_setup", "wait_for_project_update"}
+
+
+def _setup_cli(tmp_path, source_root, monkeypatch):
+    from types import SimpleNamespace
+    from wechat_bridge import cli
+    from wechat_bridge.setup import prepare
+    cfg = cli.create_config(tmp_path / "state", source_root)
+    monkeypatch.setattr(cli, "discover", lambda c: None)
+    monkeypatch.setattr(prepare, "load_setup", lambda c, plan_id: SimpleNamespace(plan_id=plan_id))
+    return cfg, ["--state-dir", str(cfg.state_dir)]
+
+
+def test_setup_prepare_next_action_is_consent_and_failure_uses_error_code(tmp_path, source_root, capsys, monkeypatch):
+    from types import SimpleNamespace
+    from wechat_bridge.cli import main
+    from wechat_bridge.core.errors import BridgeError
+    from wechat_bridge.setup import prepare
+    cfg, args = _setup_cli(tmp_path, source_root, monkeypatch)
+    monkeypatch.setattr(prepare, "prepare_setup", lambda c, i: SimpleNamespace(public_dict=lambda: {"plan_id": "p", "status": "prepared"}))
+    assert main(args + ["setup", "prepare"]) == 0
+    assert json.loads(capsys.readouterr().out)["next_action"] == "ask_user_consent_for_setup"
+
+    def refuse(c, i):
+        raise BridgeError("setup_busy")
+    monkeypatch.setattr(prepare, "prepare_setup", refuse)
+    assert main(args + ["setup", "prepare"]) == 2
+    assert json.loads(capsys.readouterr().out)["next_action"] == "retry_later"
+
+
+def test_setup_run_next_action(tmp_path, source_root, capsys, monkeypatch):
+    from wechat_bridge.cli import main
+    from wechat_bridge.setup import capture
+    cfg, args = _setup_cli(tmp_path, source_root, monkeypatch)
+    monkeypatch.setattr(capture, "run_capture", lambda plan: capture.CaptureResult("verified", None, "recovered", True))
+    assert main(args + ["setup", "run", "--plan-id", "p"]) == 0
+    assert json.loads(capsys.readouterr().out)["next_action"] == "run_verify_keys"
+    monkeypatch.setattr(capture, "run_capture", lambda plan: capture.CaptureResult("capture_timeout", None, "recovered", True))
+    assert main(args + ["setup", "run", "--plan-id", "p"]) == 2
+    assert json.loads(capsys.readouterr().out)["next_action"] in {"ask_user_consent_for_setup", "wait_for_project_update"}
+    monkeypatch.setattr(capture, "run_capture", lambda plan: capture.CaptureResult("verified", None, "manual_restore_required"))
+    assert main(args + ["setup", "run", "--plan-id", "p"]) == 2
+    assert json.loads(capsys.readouterr().out)["next_action"] == "run_setup_recover"
+
+
+def test_setup_recover_next_action(tmp_path, source_root, capsys, monkeypatch):
+    from wechat_bridge.cli import main
+    from wechat_bridge.setup import recovery
+    cfg, args = _setup_cli(tmp_path, source_root, monkeypatch)
+    monkeypatch.setattr(recovery, "recover_setup", lambda plan: recovery.RecoveryResult("recovered"))
+    assert main(args + ["setup", "recover", "--plan-id", "p"]) == 0
+    assert json.loads(capsys.readouterr().out)["next_action"] in {"ask_user_consent_for_setup", "wait_for_project_update", "install_requirements"}
+    (cfg.state_dir / "keys.json").write_text("{}")
+    assert main(args + ["setup", "recover", "--plan-id", "p"]) == 0
+    assert json.loads(capsys.readouterr().out)["next_action"] in {"run_verify_keys", "install_requirements", "wait_for_project_update"}
+    monkeypatch.setattr(recovery, "recover_setup", lambda plan: recovery.RecoveryResult("manual_restore_required"))
+    assert main(args + ["setup", "recover", "--plan-id", "p"]) == 2
+    assert json.loads(capsys.readouterr().out)["next_action"] == "run_setup_recover"

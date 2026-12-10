@@ -112,7 +112,6 @@ def test_required_expected_assertion_domains_cannot_be_waived(tmp_path,field,val
 def test_production_cli_rejects_fixture_basis_and_observes_actual_build(tmp_path,monkeypatch,capsys):
     from wechat_bridge.core.config import write_private_json
     from wechat_bridge.cli import main
-    from wechat_bridge.adapters import wechat_4_1
     case=proof_case(tmp_path);path=case.config.state_dir/'selection.json'
     write_private_json(path,case.selection.private_dict())
     assert main(['--state-dir',str(case.config.state_dir),'prove','--selection',str(path)])==2
@@ -120,7 +119,7 @@ def test_production_cli_rejects_fixture_basis_and_observes_actual_build(tmp_path
     assert out['error']=='synthetic_selection_not_allowed'
     selection=replace(case.selection,expectation_basis='user_confirmed')
     write_private_json(path,selection.private_dict())
-    monkeypatch.setattr(wechat_4_1.plistlib,'load',lambda _: {'CFBundleShortVersionString':'9.9.9','CFBundleVersion':'999999'})
+    installed_build(monkeypatch,tmp_path,'999999','9.9.9')
     assert main(['--state-dir',str(case.config.state_dir),'prove','--selection',str(path)])==2
     report=json.loads(capsys.readouterr().out)
     assert report['checks']['schema']['status']=='blocked'

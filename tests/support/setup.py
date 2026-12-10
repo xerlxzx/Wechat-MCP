@@ -1,5 +1,6 @@
 """Controlled external-app backend; filesystem journal and validation stay real."""
 from pathlib import Path
+import plistlib
 import shutil
 import time
 from wechat_bridge.core.config import write_private_json
@@ -10,6 +11,7 @@ class FakeBackend:
         self.app = tmp_path / "WeChat.app"
         (self.app / "Contents/MacOS").mkdir(parents=True)
         (self.app / "Contents/MacOS/WeChat").write_bytes(b"installed-app")
+        self.set_release("270102", "4.1.15")
         self.signature_value = "original-signature"
         self.running = True
         self.launched = 0
@@ -19,6 +21,11 @@ class FakeBackend:
         self.owned_identity = None
         self.current_identity = None
         self.stopped = []
+
+    def set_release(self, build, version):
+        """Write a synthetic Info.plist for the fake installed app."""
+        (self.app / "Contents/Info.plist").write_bytes(
+            plistlib.dumps({"CFBundleVersion": build, "CFBundleShortVersionString": version}))
 
     def signature(self, app): return self.signature_value
     def preflight(self): return {"lldb_ready": True, "platform_ready": True}

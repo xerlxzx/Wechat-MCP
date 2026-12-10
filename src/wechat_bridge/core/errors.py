@@ -1,9 +1,13 @@
 """Public errors contain codes, never source material."""
 
-# Redacted reasons for an unsupported_build refusal of an unlisted build. Each
+# Redacted reasons for an unsupported_build refusal of an unlisted build, and for
+# the check that stopped the ui_automation helper (ui_automation_unverified). Each
 # is a fixed word; none carries a path, name or count.
 REFUSAL_REASONS = frozenset({"invalid_version", "no_baseline", "invalid_baseline", "state_permissions",
-                             "missing_key", "key_coverage_incomplete", "schema_changed", "new_table"})
+                             "missing_key", "key_coverage_incomplete", "schema_changed", "new_table",
+                             "not_frontmost", "search_field_not_found", "search_field_not_verified",
+                             "search_value_not_set", "search_field_ambiguous", "result_ambiguous",
+                             "no_ax_action", "window_not_on_current_space", "search_field_not_empty"})
 
 
 class BridgeError(Exception):

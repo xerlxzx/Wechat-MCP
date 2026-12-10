@@ -5,8 +5,6 @@ retain diagnostics rather than inferred relationships.
 """
 from array import array
 from contextlib import contextmanager
-from pathlib import Path
-import plistlib
 import weakref
 import hashlib
 import heapq
@@ -22,18 +20,14 @@ from ..core.validate import require_int_range
 from ..source.discovery import discover, MESSAGE_SHARD
 from ..source.keys import load_manifest, verify_keys
 from ..source.reader import open_source
+from ..source.release import INFO_PLIST, SUPPORTED_RELEASES, read_installed_release
 from .identity import IdentityLookup, load_identity_key
 from .models import Contact, Conversation, Membership, SourceRef
 from .schema import SchemaDescriptor, MSG_TABLE, inspect_schema
 from .wire import parse_fields
 
-ADAPTER_VERSION = "wechat-4.1.15-4.2.0-270102-270135-270348-v3"
-# 270135 (auto-update, 14 Oct 2026) was accepted on evidence that every required
-# table and column is identical to 270102. 4.2.0 build 270348 is accepted
-# provisionally: its required schemas match after 4.2.0 wrote to them, but
-# original images, files and setup are unverified; see docs/compatibility.md.
-# Each build is bound to its exact version string, and a mixed pair is rejected.
-SUPPORTED_RELEASES = {"270102": "4.1.15", "270135": "4.1.15", "270348": "4.2.0"}
+ADAPTER_VERSION = "wechat-4.1.15-4.2.0-270102-270135-270348-v4"
+# SUPPORTED_RELEASES (source/release.py) binds each accepted build to its exact version string.
 SUPPORTED_BUILDS = frozenset(SUPPORTED_RELEASES)
 # A build missing from SUPPORTED_RELEASES is accepted provisionally only when its
 # version is 4.x.y, the strict checks in select_adapter pass with parse_status
@@ -56,7 +50,6 @@ INTERPRETED_TABLES = {"contact/contact.db": frozenset(("contact", "chat_room", "
                       "message/message_resource.db": frozenset(("ChatName2Id", "MessageResourceInfo", "MessageResourceDetail")),
                       "hardlink/hardlink.db": frozenset(("dir2id", "file_hardlink_info_v4", "image_hardlink_info_v4")),
                       "message/message_<n>.db": frozenset(("Name2Id", "Msg_<hash>"))}
-INFO_PLIST = Path("/Applications/WeChat.app/Contents/Info.plist")
 CONTACT = {"id": "INTEGER", "username": "TEXT", "nick_name": "TEXT", "remark": "TEXT"}
 ROOM = {"id": "INTEGER", "username": "TEXT", "owner": "TEXT", "ext_buffer": "BLOB"}
 MEMBER = {"room_id": "INTEGER", "member_id": "INTEGER"}
@@ -183,12 +176,7 @@ def open_adapter(config: Config, *, build: str | None = None):
     """
     if build is not None:
         return _open_adapter(config, build)
-    try:
-        with INFO_PLIST.open("rb") as stream:
-            info = plistlib.load(stream)
-    except (OSError, plistlib.InvalidFileException):
-        raise BridgeError("source_version_unavailable") from None
-    build, version = info.get("CFBundleVersion"), info.get("CFBundleShortVersionString")
+    build, version = read_installed_release(INFO_PLIST)
     if not isinstance(build, str) or not isinstance(version, str):
         raise BridgeError("unsupported_build")
     if build in SUPPORTED_RELEASES:
@@ -570,6 +558,25 @@ class Wechat41Adapter:
         key = (reply.account_id, reply.conversation_id, reply.target_server_id)
         return resolve_replies((reply,), {key: tuple(candidates)})[0]
 
+    @staticmethod
+    def _notice_prefix_usernames(tx, rows):
+        """Name2Id usernames of this shard that open a system notice as a "name:\\n" prefix."""
+        from .messages import decode_payload, payload_text
+        prefixes = set()
+        for row in rows:
+            if row["local_type"] == 10000:
+                try:
+                    head, sep, _ = payload_text(decode_payload(row["message_content"], row["WCDB_CT_message_content"])).partition(":\n")
+                except BridgeError:
+                    continue
+                if sep and head:
+                    prefixes.add(head)
+        if not prefixes:
+            return frozenset()
+        found = tx.query("SELECT DISTINCT user_name FROM Name2Id WHERE user_name IN (" + ",".join("?" for _ in prefixes) + ")",
+                         tuple(sorted(prefixes)), max_rows=len(prefixes))
+        return frozenset(r["user_name"] for r in found)
+
     def _message_stream(self, schema, table, username, batch_size):
         """Yield one table's messages ordered by (time valid, time, local_id) in two passes.
 
@@ -603,10 +610,12 @@ class Wechat41Adapter:
                             value = sender["user_name"]
                             if isinstance(value, str) and value and "\0" not in value:
                                 self.identities.add_sender(schema.database_id, sender["rowid"], value)
+                    shard_usernames = self._notice_prefix_usernames(tx, rows) if username.endswith("@chatroom") else frozenset()
                 for row in rows:
                     server = str(row["server_id"]) if row["server_id"] else None
                     source = SourceRef(reader.db.account_id, schema.database_id, table, str(row["local_id"]), server, observed)
-                    message = decode_message(row | {"timestamp_unit": "seconds"}, source, self.identities)
+                    message = decode_message(row | {"timestamp_unit": "seconds", "bridge_shard_usernames": shard_usernames},
+                                             source, self.identities)
                     if message.reply:
                         message = replace(message, reply=self._resolve_reply(message.reply, username))
                     yield message

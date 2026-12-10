@@ -9,6 +9,12 @@ import uuid
 from ..core.config import Config, ensure_private_dir, read_private_json, write_private_json
 from ..core.errors import BridgeError
 from ..source.discovery import Inventory
+from ..source.release import SUPPORTED_RELEASES, read_installed_release
+
+# Builds on which setup capture is validated. Their version strings come from
+# SUPPORTED_RELEASES. A supported build that is missing here (4.2.0 build 270348)
+# still reads with saved keys, but setup refuses it.
+SETUP_VALIDATED_BUILDS = frozenset({"270102", "270135"})
 
 @dataclass(frozen=True)
 class SetupPlan:
@@ -39,13 +45,26 @@ def fingerprint(inventory: Inventory) -> str:
     return hashlib.sha256(json.dumps([inventory.account_id, rows], sort_keys=True).encode()).hexdigest()
 
 
+def require_validated_build(app_path: Path):
+    """Refuse setup unless the app's Info.plist names a setup-validated build and its exact version.
+
+    Raises source_version_unavailable or setup_build_unvalidated.
+    """
+    build, version = read_installed_release(app_path / "Contents/Info.plist")
+    if not isinstance(build, str) or not isinstance(version, str):
+        raise BridgeError("setup_build_unvalidated")
+    if build not in SETUP_VALIDATED_BUILDS or SUPPORTED_RELEASES.get(build) != version:
+        raise BridgeError("setup_build_unvalidated")
+
+
 def prepare_setup(config: Config, inventory: Inventory, *, backend=None) -> SetupPlan:
     """Write a one-hour plan and journal without touching the application.
 
-    Raises setup_prerequisites_missing.
+    Raises source_version_unavailable, setup_build_unvalidated or setup_prerequisites_missing.
     """
     from .system import SystemBackend
     backend = backend or SystemBackend()
+    require_validated_build(backend.app)
     ready = backend.preflight()
     if not ready.get("platform_ready") or not ready.get("lldb_ready"):
         raise BridgeError("setup_prerequisites_missing")

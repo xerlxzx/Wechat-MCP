@@ -28,15 +28,16 @@ invariant; read it before editing the module.
 
 | Package | Responsibility | Key modules |
 | --- | --- | --- |
-| `source/` | Lowest layer above `core/`. Inventory DB identities without decrypting; hold exact per-database keys; run read-only, query-only, authorizer-restricted, deadline-bounded SQLCipher transactions. Never merges WAL pages manually. | `discovery`, `keys`, `native` (ctypes bindings), `reader` |
-| `adapters/` | Interpret source rows for the listed builds (`SUPPORTED_RELEASES` in `adapters/wechat_4_1.py`: 270102 and 270135 of WeChat 4.1.15, 270348 of WeChat 4.2.0), and provisionally for an unlisted 4.x build whose interpreted schema matches the recorded one (see [compatibility.md](compatibility.md#provisional-builds)). Bounded schema observation and identifier whitelisting; decode messages, replies, protobuf wire data; derive stable opaque IDs from a private persisted identity secret. Unmapped/malformed records keep their source identity and are reported, never dropped. | `wechat_4_1`, `schema`, `messages`, `replies`, `identity`, `wire`, `models` |
+| `source/` | Lowest layer above `core/`. Inventory DB identities without decrypting; hold exact per-database keys; run read-only, query-only, authorizer-restricted, deadline-bounded SQLCipher transactions. Never merges WAL pages manually. Read the installed build and version from `Info.plist` and hold the supported build table. | `discovery`, `keys`, `native` (ctypes bindings), `reader`, `release` |
+| `adapters/` | Interpret source rows for the listed builds (`SUPPORTED_RELEASES` in `source/release.py`: 270102 and 270135 of WeChat 4.1.15, 270348 of WeChat 4.2.0), and provisionally for an unlisted 4.x build whose interpreted schema matches the recorded one (see [compatibility.md](compatibility.md#provisional-builds)). Bounded schema observation and identifier whitelisting; decode messages, replies, protobuf wire data; derive stable opaque IDs from a private persisted identity secret. Unmapped/malformed records keep their source identity and are reported, never dropped. | `wechat_4_1`, `schema`, `messages`, `replies`, `identity`, `wire`, `models` |
 | `archive/` | Private owner-only SQLite archive (separate from the source). Full bounded reconciliation into a *generation*; publish only a complete, stable-source generation via one atomic pointer. Failed/interrupted imports keep the prior generation; current + previous are retained. | `store`, `importer`, `reconcile`, `watcher` |
 | `search/` | FTS index built inside the import transaction; NFKC/casefold literal substring matching over Unicode unigrams/bigrams; small indexed queries with no decryption or import at query time; authenticated opaque cursors bound to method, filters, limit and a pinned generation. | `index`, `tokenize`, `repository`, `cursor` |
 | `attachments/` | Exact resource/hardlink joins on tested layouts; no-follow descriptor reads pinned beneath the account's media roots with size/digest/streaming SHA-256 checks; static image decoding; Media key material is separate from database keys. | `mapping`, `resolver`, `images`, `models` |
-| `mcp/` | `service` produces verified bounded bytes and safe status independently of protocol; `server` exposes nine typed read-only tools over stdio (stdout is protocol only). See [mcp.md](mcp.md). | `service`, `server` |
+| `mcp/` | `service` produces verified bounded bytes and safe status independently of protocol; `server` exposes ten typed read-only tools over stdio (stdout is protocol only). See [mcp.md](mcp.md). | `service`, `server` |
 | `setup/` | One-time key capture, never called by retrieval. Expiring plan → ad-hoc-signed *copy* of WeChat under Apple LLDB → page-authenticated, natively verified keys → idempotent recovery. See [setup.md](setup.md). | `prepare`, `capture`, `lldb_capture`, `recovery`, `lock`, `system` |
 | `proof.py` | Source-acceptance gate: private selection of samples with explicit expected values; redacted public report. | none |
 | `cli.py` | `wechat-bridge` entry point; lazy-imports each subsystem per command. | none |
+| `ui_automation.py` | Optional macOS Accessibility helper behind `reveal`; off by default, state in `ui-automation.json`. | none |
 
 Shared foundation modules live in the `core/` package and import nothing above
 it. The top-level modules `cli.py` and `proof.py` sit above the layers they
@@ -46,6 +47,7 @@ orchestrate:
 | --- | --- |
 | `core/config.py` | Frozen `Config`; owner-only, symlink-rejecting, `O_NOFOLLOW`, size-bounded, atomic (temp + rename + fsync under `flock`) private-state I/O. Rejects state inside the repository (`state_inside_repository`); the guard runs in `create_config` and only means something for a source checkout. |
 | `core/errors.py` | `BridgeError(code)`. Public output is a code, never source material. |
+| `core/next_action.py` | The fixed `next_action` vocabulary and the table that maps each error code to one action (see [mcp.md](mcp.md#next-action)). |
 | `core/limits.py` | Public query-contract limits (values in [mcp.md](mcp.md#limits)). Other bounds live next to the code that uses them. |
 | `core/validate.py` | Shared strict input validators raising a caller-chosen `BridgeError` code. |
 | `core/serialize.py` | The single compact JSON encoding for archive storage and MCP text. |
@@ -56,7 +58,7 @@ orchestrate:
 The intended layering (module-level imports follow it):
 
 ```
-foundation = core/ (config, errors, clock, validate, serialize, limits)
+foundation = core/ (config, errors, next_action, clock, validate, serialize, limits)
   ← source ← adapters ← archive ⇄ search ← mcp
                       ← attachments (also imported by search, mcp, proof)
   source ← setup
@@ -89,6 +91,7 @@ Private state lives outside the repository, by default in
 | `keys.json` | Verified per-database keys. Never print, copy or commit. |
 | `identity.json` | Identity secret. Deleting it changes every stable ID. |
 | `image-material.json` | Optional explicit image-key candidates; when absent, material is derived from known app-data locations |
+| `ui-automation.json` | Optional `{"version": 1, "enabled": true\|false, "mode": "background"\|"focus"}` switch for the `reveal` helper; absent or unreadable means off, and a missing mode means `background` |
 | `adapter-schemas.json` | Schema observation written each time an adapter opens |
 | `archive.sqlite3` (+ WAL/SHM) | Archive generations and search index |
 | `setup/<plan-id>/`, `setup/active.json` | Setup plans, journals, capture diagnostics; the plan that owns setup now |
@@ -111,7 +114,7 @@ holder leaves no stale lock.
 | --- | --- | --- |
 | `.lock` | `core.config.state_lock`: registry, key-manifest and identity-secret read-modify-write (`discover`, `publish_verified_manifest`, identity creation) | Blocks until free |
 | `.archive-import.lock` | `archive.importer.import_lock`: `archive-refresh`, watcher refreshes, `search-index` | Fails at once with `archive_refresh_in_progress` |
-| `.archive-watcher.lock` | `archive.watcher.run_exclusive`: one watcher per state directory across `serve` sessions | Waits and retries every 30 s; takes over when the holder exits |
+| `.archive-watcher.lock` | `archive.watcher.run_exclusive`: one watcher per state directory across `serve` sessions. `archive.watcher.watcher_running` probes it with a shared non-blocking lock for `restart_server` and never creates it | Waits and retries every 30 s; takes over when the holder exits |
 | `.setup.lock` | `setup.lock.setup_lock`: `setup run` and `setup recover` | Fails at once with `setup_busy`. A separate `setup/active.json` check returns `setup_recovery_required` while an earlier plan is unrecovered |
 
 ## Key contracts
@@ -170,7 +173,9 @@ holder leaves no stale lock.
   generation.
 - **Attachments:** files ≤ 200 MiB; images ≤ 50 MiB encoded/decoded and ≤ 40 M
   pixels. Static JPEG/PNG/WebP, legacy XOR and verified V1/V2 DAT decode;
-  animated, WXGF and HEVC are unsupported. A thumbnail never stands in for an
+  single-picture WXGF decodes to JPEG through `attachments/wxgf.py` when the
+  optional pillow-heif extra or an `ffmpeg` binary is installed; animated and
+  alpha WXGF and other HEVC files are unsupported. A thumbnail never stands in for an
   original, and a first frame is never labeled an original. Media key material
   is derived only from documented app-data locations or an owner-only
   `image-material.json` in private state; no debugger runs during reads, and
