@@ -150,8 +150,10 @@ holder leaves no stale lock.
   using an exact account/path/salt/incarnation match. It does not prove
   full-page integrity. Only verified candidates whose ID the registry accepts
   are merged atomically into the manifest; failures preserve existing keys.
-  A missing `keys.json` returns `setup_required`, and incomplete coverage of
-  the required databases returns `key_coverage_incomplete`; neither starts a
+  A missing `keys.json` returns `setup_required`. A core database without a
+  verified key, or no readable message shard, returns
+  `key_coverage_incomplete`. The MCP tools skip a message shard without a key
+  and mark each result with `key_coverage_incomplete`. Neither starts a
   debugger.
 - **Required databases:** `contact/contact.db`, `session/session.db`,
   `message/message_resource.db`, `hardlink/hardlink.db`, plus every

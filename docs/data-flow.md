@@ -70,9 +70,10 @@ included, reads the source databases at call time through `search/live.py`.
   check every page.
 - **Output:** a coverage report. Verified keys that the registry accepts merge
   into `keys.json` atomically. A failure never removes an existing key.
-- **Bounds:** a missing `keys.json` returns `setup_required`; incomplete
-  required coverage returns `key_coverage_incomplete`. Neither starts a
-  debugger.
+- **Bounds:** a missing `keys.json` returns `setup_required`. A core database
+  without a verified key, or no readable message shard, returns
+  `key_coverage_incomplete`; the MCP tools skip a message shard without a key.
+  Neither starts a debugger.
 - **Where keys come from:** one-time `setup/` capture, never at query or
   import time. When a database has no working key, `verify-keys` derives one
   from the master secret in `master_secrets.json`, if setup saved one, and

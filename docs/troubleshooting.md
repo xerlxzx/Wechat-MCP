@@ -123,7 +123,7 @@ people ask about most:
 | You see | What it means | Safe next step |
 | --- | --- | --- |
 | `cursor_expired` | The cursor came from v0.2.0, which read an archive. | Repeat the first request without a cursor. |
-| `text_index_unavailable` | Search cannot read WeChat's text index. `reason` is `not_present` (WeChat has not created `message_fts.db`), `key_missing` (no saved key for it), `unsupported_schema` or `unreadable`. | For `key_missing`, run `verify-keys` and read `issues`. Timelines, context and attachments still work. |
+| `text_index_unavailable` | Search cannot read WeChat's text index. `reason` is `not_present` (WeChat has not created `message_fts.db`), `key_missing` (no saved key for it), `unsupported_schema` or `unreadable`. | Follow `next_action`. `not_present` gives `ask_user`, `key_missing` gives `ask_user_consent_for_setup` (`wait_for_project_update` on a build that setup refuses), `unsupported_schema` gives `wait_for_project_update`, and `unreadable` gives `run_verify_keys`. Timelines, context and attachments still work. |
 | `timeline_tie_limit` | More than 20,000 messages in one conversation share the same time. The bridge does not page such a group. | Stop and report the code. |
 | `invalid_cursor` | The cursor was altered, or you changed a filter or `limit` between pages. | Start again without a cursor and keep the filters fixed while paging. |
 | `invalid_arguments`, `invalid_filter` | An unknown argument, or a `kind`, `type`, `representation` or `availability` outside the allowed values. | Check the argument table in [mcp.md](mcp.md#tools). |
