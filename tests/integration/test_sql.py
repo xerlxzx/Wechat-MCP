@@ -102,6 +102,8 @@ REFUSALS = [
     ("BEGIN", "sql_transaction_denied"),
     ("COMMIT", "sql_transaction_denied"),
     ("SAVEPOINT a", "sql_transaction_denied"),
+    ("ROLLBACK", "sql_transaction_denied"),
+    ("RELEASE a", "sql_transaction_denied"),
     ("SELECT 1; DELETE FROM SessionTable", "sql_single_statement_required"),
     ("SELECT 1; SELECT 2", "sql_single_statement_required"),
     ("", "sql_single_statement_required"),
@@ -120,6 +122,13 @@ def test_each_refusal_has_its_own_code_and_changes_no_byte(account, query, code)
     assert error.value.code == code
     assert for_error(code) == "fix_request"
     assert database_bytes(account) == before
+
+
+def test_read_pragmas_and_query_plans_work(account):
+    columns = run(account, "PRAGMA table_info(SessionTable)", database="session/session.db")["results"][0]["rows"]
+    assert [c["name"] for c in columns] == ["username", "type"]
+    plan = run(account, "EXPLAIN QUERY PLAN SELECT * FROM SessionTable WHERE username='x'", database="session/session.db")
+    assert plan["results"][0]["row_count"] >= 1
 
 
 def test_vacuum_into_writes_no_copy(account, tmp_path):
