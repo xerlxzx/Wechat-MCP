@@ -22,7 +22,11 @@ def test_live_status_needs_no_archive_and_no_watcher(tmp_path, monkeypatch):
         result = asyncio.run(status(create_server(case.config, watch=watch)))
         assert result['next_action'] == 'none' and result['ready_for_local_queries'] is True
         assert result['reading'] == 'live' and result['source_error'] is None
-    assert result['legacy_archive_present'] is True  # the watcher of the second server still writes the archive
+        assert result['legacy_archive_present'] is False
+    # Without an archive, serve starts no watcher and creates no archive file.
+    assert not (case.config.state_dir / 'archive.sqlite3').exists()
+    archived, _ = archive_case(tmp_path / 'archived')
+    assert asyncio.run(status(create_server(archived.config, watch=False)))['legacy_archive_present'] is True
     # A server whose archive watcher never started still answers live.
     def not_ready(config):
         raise BridgeError('archive_not_ready')

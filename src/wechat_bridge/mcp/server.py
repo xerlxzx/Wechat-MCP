@@ -152,7 +152,9 @@ def create_server(config, *, watch=True, state_dir=None):
     @asynccontextmanager
     async def lifespan(server):
         stop = threading.Event(); thread = None
-        if watch and config is not None:
+        # The tools read live; the legacy archive watcher runs only for an archive that
+        # already exists, so a fresh install never gets an empty archive file.
+        if watch and config is not None and (config.state_dir / 'archive.sqlite3').exists():
             # One watcher per state dir: concurrent sessions queue on a flock
             # and take over if the holder exits.
             try:

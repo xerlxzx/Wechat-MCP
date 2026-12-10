@@ -129,7 +129,8 @@ def test_metadata_response_budget_and_unready_source_are_safe(tmp_path, monkeypa
 
 
 def test_default_stdio_watcher_closes_cleanly_on_client_disconnect(tmp_path):
-    case, _ = service_case(tmp_path)
+    from tests.integration.test_mcp_service import archive_case
+    case, _ = archive_case(tmp_path)  # the legacy watcher starts only for an existing archive
     parameters = StdioServerParameters(command=sys.executable,
         args=['-m', 'wechat_bridge.cli', '--state-dir', str(case.config.state_dir), 'serve'])
     async def scenario():

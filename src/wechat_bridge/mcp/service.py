@@ -129,7 +129,7 @@ class ToolService:
         action = live_status_action(environment, key_error=action_key_error, source_error=source_error)
         return live | {'source': 'local_mac_history', 'read_only': True, 'reading': 'live',
                        'source_error': source_error, 'source_error_reason': reason,
-                       'legacy_archive_present': (self.config.state_dir / 'archive.sqlite3').exists(),
+                       'legacy_archive_present': self._legacy_archive(),
                        'next_action': action, 'environment': environment,
                        'saved_key_count': count, 'saved_key_error': key_error,
                        'source_acceptance': acceptance,
@@ -143,6 +143,16 @@ class ToolService:
 
     @staticmethod
     def _image_decoding() -> dict:
+    def _legacy_archive(self):
+        """True when a v0.2.0 archive with a published generation exists; None when it cannot be read."""
+        if not (self.config.state_dir / 'archive.sqlite3').exists():
+            return False
+        from ..archive.store import Archive
+        try:
+            return Archive(self.config).status()['active_generation'] is not None
+        except (BridgeError, OSError):
+            return None
+
         decoders = available_decoders()
         supported = ['JPEG', 'PNG', 'WEBP', 'legacy_XOR', 'V1_DAT', 'V2_DAT'] + (['WXGF'] if decoders else [])
         unsupported = ['animated', 'WXGF_alpha', 'WXGF_animated'] + ([] if decoders else ['WXGF'])
