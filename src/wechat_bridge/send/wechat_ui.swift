@@ -54,6 +54,12 @@ guard let expectedPid = request["pid"] as? Int, expectedPid == Int(app.processId
 let name = request["name"] as? String ?? ""
 let group = (request["kind"] as? String) == "group"
 let text = request["text"] as? String ?? ""
+/// Names and texts are compared scalar by scalar, never with String == (which treats canonically equivalent strings,
+/// such as NFC and NFD forms, as equal). The bridge sends the database name unchanged in JSON, and JSON decoding keeps
+/// every scalar, so this matches the bridge's own code point comparison.
+func scalars(_ s: String) -> [Unicode.Scalar] { Array(s.unicodeScalars) }
+func same(_ a: String?, _ b: String) -> Bool { a.map { scalars($0) == scalars(b) } ?? false }
+let nameScalars = scalars(name)
 
 let ax = AXUIElementCreateApplication(app.processIdentifier)
 func window() -> AXUIElement? { (attr(ax, kAXWindowsAttribute) as? [AXUIElement])?.first }
@@ -121,7 +127,7 @@ func chatState(_ w: AXUIElement) -> [String: Any]? {
     return r
 }
 /// The named chat is open, with the right kind, in this same run.
-func chatIs(_ s: [String: Any]?) -> Bool { (s?["title"] as? String) == name && (s?["count_label"] is String) == group }
+func chatIs(_ s: [String: Any]?) -> Bool { same(s?["title"] as? String, name) && (s?["count_label"] is String) == group }
 
 switch command {
 case "activate":
@@ -135,10 +141,16 @@ case "state":
 case "open":
     guard !name.isEmpty, let w = window() else { fail("usage") }
     func list() -> AXUIElement? { findFresh(w) { ident($0) == "session_list" } }
-    // Rows are direct children of the list. The name must match exactly (Swift String == is canonical Unicode
-    // equivalence; no trimming, so "A" never opens a row named "A "), like every title check that follows.
-    func rows() -> [AXUIElement] { list().map { l in children(l).filter { ident($0).hasPrefix("session_item_") } } ?? [] }
-    func matches(_ rs: [AXUIElement]) -> [AXUIElement] { rs.filter { String(ident($0).dropFirst("session_item_".count)) == name } }
+    // Rows are direct children of the list. The name must match scalar by scalar (no normalization and no trimming,
+    // so "A" never opens a row named "A " and an NFC name never opens an NFD row), like every title check that
+    // follows. The prefix is stripped on scalars too, so a leading combining mark stays part of the name.
+    let rowPrefix = scalars("session_item_")
+    func rowName(_ e: AXUIElement) -> [Unicode.Scalar]? {
+        let id = scalars(ident(e))
+        return id.starts(with: rowPrefix) ? Array(id.dropFirst(rowPrefix.count)) : nil
+    }
+    func rows() -> [AXUIElement] { list().map { l in children(l).filter { rowName($0) != nil } } ?? [] }
+    func matches(_ rs: [AXUIElement]) -> [AXUIElement] { rs.filter { rowName($0) == nameScalars } }
     // Two exposed rows with the same name: refuse rather than pick one.
     func matching(_ rs: [AXUIElement]) -> AXUIElement? {
         let m = matches(rs)
@@ -200,7 +212,7 @@ case "click_send":
     guard !name.isEmpty, let w = window() else { fail("usage") }
     func verified() -> Bool {
         let s = chatState(w)
-        return chatIs(s) && (s?["composer_text"] as? String) == text && (s?["send_enabled"] as? Bool) == true
+        return chatIs(s) && same(s?["composer_text"] as? String, text) && (s?["send_enabled"] as? Bool) == true
     }
     guard verified() else { fail("state_changed") }
     guard let composer = findFresh(w, { ident($0) == "chat_input_field" }), let cf = frameOf(composer),
@@ -211,7 +223,7 @@ case "clear_composer":
     // Clears only if, in this same run, the same chat is open and the composer still holds exactly our text.
     guard !name.isEmpty, let w = window() else { fail("usage") }
     let s = chatState(w)
-    guard chatIs(s), (s?["composer_text"] as? String) == text, let c = findFresh(w, { ident($0) == "chat_input_field" }) else { fail("state_changed") }
+    guard chatIs(s), same(s?["composer_text"] as? String, text), let c = findFresh(w, { ident($0) == "chat_input_field" }) else { fail("state_changed") }
     AXUIElementSetAttributeValue(c, kAXValueAttribute as CFString, "" as CFString) == .success ? out(["ok": true]) : fail("ui_unavailable")
 default: fail("usage")
 }

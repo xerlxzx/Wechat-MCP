@@ -521,7 +521,8 @@ The bridge checks in this order and stops at the first failure:
 6. WeChat comes to the front and the helper opens the chat. The chat list must
    already be on screen: the helper never presses a tab or other control it
    cannot identify. It refuses when two rows in the chat list show the name. Then the title, the chat kind and an
-   empty message box are checked.
+   empty message box are checked. The helper and the bridge compare names and
+   text code point by code point, with no Unicode normalization.
 7. The helper fills the message box and the bridge reads it back. The bridge
    blocks the chat and writes the attempt to the log, then the helper checks
    chat, kind and text again and clicks Send.
