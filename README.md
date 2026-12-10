@@ -101,7 +101,9 @@ use the matching commands below. Tell me the result of each step in one line.
    copy with a local signature, runs that copy under Apple's debugger for up
    to 150 seconds to read the database keys, then closes the copy and reopens
    WeChat. WeChat must be quit first, and WeChat may ask me to confirm sign-in
-   on my phone. The installed WeChat is not modified." Wait for my yes. After
+   on my phone. The installed WeChat is not modified. Setup also saves a
+   master secret in master_secrets.json (mode 0600), and deleting that file
+   rolls back to keys.json only." Wait for my yes. After
    my yes: run `uv run wechat-bridge setup prepare`, ask me to quit WeChat
    myself, then run `uv run wechat-bridge setup run --plan-id <plan_id>` and
    `uv run wechat-bridge verify-keys`. Success: `setup run` prints

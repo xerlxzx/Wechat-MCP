@@ -138,7 +138,9 @@ Run every command from the repository root.
 
 5. Stop and get confirmation. Tell the person what happens next (see
    [What `setup run` does](#what-setup-run-does)), and ask them to quit WeChat
-   (Cmd+Q, or WeChat menu, Quit). Do not continue until they confirm.
+   (Cmd+Q, or WeChat menu, Quit). Also tell them that setup saves a master
+   secret in `master_secrets.json` (mode 0600), and that deleting that file
+   rolls back to `keys.json` only. Do not continue until they confirm.
 
 6. Confirm WeChat is closed.
 
