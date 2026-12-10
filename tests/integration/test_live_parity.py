@@ -24,8 +24,8 @@ def both(tmp_path, monkeypatch):
     return QueryRepository(cfg), LiveRepository(cfg, adapter_factory=factory)
 
 
-# Fields only the live path adds: session activity on conversations.
-LIVE_ONLY = {"unread_count", "last_timestamp"}
+# Fields only the live path adds: display names on messages, session activity on conversations.
+LIVE_ONLY = {"sender_display_name", "conversation_display_name", "unread_count", "last_timestamp"}
 
 
 def archive_shape(value):

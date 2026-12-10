@@ -26,6 +26,7 @@ import threading
 from ..adapters.identity import load_identity_key, stable_id
 from ..adapters.models import SourceRef
 from ..adapters.wechat_4_1 import ATTACHMENT_TYPE_SQL, MAX_TIME, MIN_TIME, NO_TIME, RAW_TYPE_SQL, TEXT_INDEX_DB, open_adapter
+from ..adapters.wechat_4_1 import MAX_NAME_CHARACTERS
 from ..attachments.models import AttachmentRef
 from ..core import budget
 from ..core.clock import now_utc
@@ -106,6 +107,12 @@ def _budget(items):
 
 # Session activity of a conversation without a SessionTable row: no unread count, no time, sorts last.
 NO_ACTIVITY = (None, None, NO_TIME, ())
+
+
+def _name(record):
+    """The display name of a cached contact or conversation record, at most MAX_NAME_CHARACTERS; None when absent."""
+    name = record.get('display_name') if record else None
+    return name[:MAX_NAME_CHARACTERS] if isinstance(name, str) and name else None
 
 
 def _activity_item(record, activity, missing):
@@ -549,7 +556,9 @@ class LiveRepository:
                 found[(database_id, table, local_id)] = message
         return found
 
-    def _message_items(self, messages, *, query=None):
+    def _message_items(self, messages, *, query=None, names):
+        """Public message items; names is (contacts by ID, conversations by ID) from the caches, for display names."""
+        contacts, conversations = names
         items = []
         for message in messages:
             item = plain(public_record(asdict(message)))
@@ -559,6 +568,8 @@ class LiveRepository:
                 begin = max(0, source_offset(text, offset) - 80)
                 item['excerpt'] = text[begin:begin + 240]
                 item['excerpt_is_partial'] = len(text) > 240
+            item['sender_display_name'] = _name(contacts.get(item.get('sender_id')))
+            item['conversation_display_name'] = _name(conversations.get(item.get('conversation_id')))
             items.append(item)
         _budget(items)
         return items
@@ -757,7 +768,7 @@ class LiveRepository:
         bound = binding('search' if normalized is not None else 'timeline', filters, limit)
         last = self._cursor(cursor, bound)
         with self._source() as adapter:
-            _, people = self._people(adapter)
+            contacts, people = self._people(adapter)
             conversation = None
             if conversation_id is not None:
                 found = people['grouped'].get(conversation_id, [])
@@ -779,7 +790,7 @@ class LiveRepository:
                 accept = lambda m: base(m) and bool(m.text) and normalized in normalize(m.text)
             selected, scan_point = self._scan(adapter, people, tables, limit=limit, accept=accept, descending=descending, last=last,
                                               sender_id=sender_id, lower=lower, upper=upper, type_sql=RAW_TYPE_SQL.get(type))
-            items = self._message_items([m for _, m in selected[:limit]], query=normalized)
+            items = self._message_items([m for _, m in selected[:limit]], query=normalized, names=(contacts['by_id'], people['by_id']))
             if scan_point is not None:
                 token = self._token(bound, scan_point)
             else:
@@ -859,7 +870,8 @@ class LiveRepository:
                 if (message is not None and message.text and normalized in normalize(message.text) and accept(message)
                         and len(selected) <= limit):
                     selected.append((rank, message))
-        items = self._message_items([m for _, m in selected[:limit]], query=normalized)
+        names = (self._contacts(adapter)['by_id'], people['by_id'])
+        items = self._message_items([m for _, m in selected[:limit]], query=normalized, names=names)
         if scan_point is not None and len(selected) <= limit:
             rank = scan_point
             token = self._token(bound, [rank[0], rank[1], -rank[2], rank[3]])
@@ -921,7 +933,7 @@ class LiveRepository:
         if any(type(n) is not int or n < 0 for n in (before, after)) or before + after > MAX_CONTEXT_NEIGHBORS:
             raise BridgeError('invalid_context_limit')
         with self._source() as adapter:
-            _, people = self._people(adapter)
+            contacts, people = self._people(adapter)
             anchor = self._find_message(adapter, people, message_id)
             username = people['tables'][anchor.source.table]
             tables = [(s, t, None) for s, t in adapter.message_tables(username)]
@@ -937,8 +949,9 @@ class LiveRepository:
                 decoded = self._decode(adapter, people, keys)
                 return [decoded[k] for k in keys if k in decoded]
             messages = neighbors(True, before)[::-1] + [anchor] + neighbors(False, after)
-            items = self._message_items(messages)
-            return self._result(items, message=self._message_items([anchor])[0])
+            names = (contacts['by_id'], people['by_id'])
+            items = self._message_items(messages, names=names)
+            return self._result(items, message=self._message_items([anchor], names=names)[0])
 
     # ---- attachments --------------------------------------------------------------------------------------------
 

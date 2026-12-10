@@ -1,9 +1,9 @@
-"""Unread counts and recency on conversations (synthetic data only)."""
+"""Unread counts and recency on conversations and display names on messages (synthetic data only)."""
 import asyncio
 
 import pytest
 
-from tests.integration.test_live_repository import COLUMNS, code, live_case, pages, write
+from tests.integration.test_live_repository import COLUMNS, code, conversation, live_case, pages, write
 from tests.support.schemas import TABLE
 from wechat_bridge.adapters.wechat_4_1 import MAX_NAME_CHARACTERS, Wechat41Adapter, session_activity
 
@@ -139,6 +139,29 @@ def test_names_are_cut_in_sql_and_an_oversized_name_does_not_break_the_listing(t
     assert all(len(c["nickname"] or "") <= MAX_NAME_CHARACTERS and len(c["remark"] or "") <= MAX_NAME_CHARACTERS for c in contacts)
     direct = by_kind(repository.list_conversations()["items"])["direct"]
     assert direct["display_name"] == "名" * MAX_NAME_CHARACTERS
+
+
+# ---- display names on message results -------------------------------------------------------------------------------
+
+def test_every_message_result_carries_sender_and_conversation_display_names(tmp_path, monkeypatch):
+    _, repository = live_case(tmp_path, monkeypatch)
+    room = conversation(repository, "group")
+    timeline = repository.get_messages(room)["items"]
+    dated = [i for i in timeline if i["sender_id"]]
+    assert dated and all(i["sender_display_name"] == "Same name" and i["conversation_display_name"] == "Fictional group" for i in dated)
+    hit = repository.search_messages("line")["items"][0]
+    assert hit["conversation_display_name"] == "Fictional group" and hit["sender_display_name"] == "Same name"
+    context = repository.get_context(hit["message_id"], before=1, after=1)
+    assert context["message"]["conversation_display_name"] == "Fictional group"
+    assert all("sender_display_name" in i and "conversation_display_name" in i for i in context["items"])
+
+
+def test_a_sender_without_a_contact_row_has_no_display_name(tmp_path, monkeypatch):
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    write(cfg, "contact/contact.db", "DELETE FROM contact WHERE id=2")
+    items = repository.get_messages(conversation(repository, "group"))["items"]
+    bob = [i for i in items if i["sender_id"] and i["sender_display_name"] is None]
+    assert bob and all(i["conversation_display_name"] == "Fictional group" for i in bob)
 
 
 def test_mcp_missing_column_error_carries_reason_and_next_action(tmp_path, monkeypatch):
