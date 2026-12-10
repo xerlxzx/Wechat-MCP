@@ -21,7 +21,7 @@ references. Parser or media source code was not
 copied from those references. The public V1 format constant is not an account key.
 
 Locked runtime dependencies, with license expressions from installed package
-metadata: Pillow 12.3.0 (`MIT-CMU`), cryptography 50.0.2 (`Apache-2.0 OR BSD-3-Clause`),
+metadata: Pillow 13.0.0 (`MIT-CMU`), cryptography 50.0.2 (`Apache-2.0 OR BSD-3-Clause`),
 cffi 2.1.1 (`MIT-0`) and pycparser 3.0 (`BSD-3-Clause`). Their distributions retain
 their own notices. The project wheel includes this file and the full adapted
 capture-helper MIT license.

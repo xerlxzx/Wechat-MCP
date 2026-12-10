@@ -12,7 +12,7 @@ license-files = ["LICENSE"]
 dependencies = [
     "cryptography>=50.0.2",
     "mcp==2.3.0",
-    "pillow>=12.3.0",
+    "pillow>=13.0.0",
 ]
 
 [project.scripts]

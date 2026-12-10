@@ -52,7 +52,7 @@ are evidence for future tests on this project's test machine.
 | Native SQLCipher / SQLite | 4.19.0 community / 3.53.4 (checksum-verified source build) |
 | Archive SQLite | 3.53.3 (Python's bundled engine) |
 | MCP SDK | `mcp==2.3.0` (pinned) |
-| Image runtime | Pillow 12.3.0, cryptography 50.0.2 (locked) |
+| Image runtime | Pillow 13.0.0, cryptography 50.0.2 (locked) |
 
 `select_adapter` (`src/wechat_bridge/adapters/wechat_4_1.py`) gates support in
 three steps:

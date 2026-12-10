@@ -127,6 +127,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   with `next_action` `install_requirements`, as for a missing WeChat.
 - The MCP server now reports the installed package version. It reported
   `0.1.1` before.
+- Pillow 13.0.0 (was 12.3.0), required by the optional pillow-heif extra; the
+  license is unchanged.
 
 ### Fixed
 

@@ -630,7 +630,7 @@ dev = [
 requires-dist = [
     { name = "cryptography", specifier = ">=50.0.2" },
     { name = "mcp", specifier = "==2.3.0" },
-    { name = "pillow", specifier = ">=12.3.0" },
+    { name = "pillow", specifier = ">=13.0.0" },
     { name = "pillow-heif", marker = "extra == 'heif'", specifier = "==1.9.0" },
 ]
 provides-extras = ["heif"]
