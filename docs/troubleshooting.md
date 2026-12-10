@@ -52,6 +52,9 @@ The table that maps each code to one word is in
 `src/wechat_bridge/core/next_action.py`. [mcp.md](mcp.md#next-action) explains
 each word.
 
+`archive-status` cannot tell "no session is open" from "a server runs without a
+watcher". So `restart_server` means: restart the server if one runs.
+
 ## Setup and key errors
 
 | You see | What it means | Safe next step |

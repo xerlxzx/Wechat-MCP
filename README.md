@@ -359,7 +359,7 @@ codex mcp add wechat_bridge -- "$HOME/Wechat-MCP/.venv/bin/wechat-bridge" \
   --state-dir "$HOME/Library/Application Support/WechatBridge" serve
 ```
 
-`codex mcp add` registers the server in your global Codex configuration, so
+By default, `codex mcp add` registers the server in your global Codex configuration, so
 every Codex session in every folder can read your chats. To limit it to one
 project, put the server in that project's `.codex/config.toml` instead
 (Codex reads it in trusted projects only). [docs/mcp.md](docs/mcp.md#launching)

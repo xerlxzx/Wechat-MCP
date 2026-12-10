@@ -53,7 +53,7 @@ codex mcp add wechat_bridge -- "$HOME/Wechat-MCP/.venv/bin/wechat-bridge" \
   --state-dir "$HOME/Library/Application Support/WechatBridge" serve
 ```
 
-`codex mcp add` writes the global Codex configuration
+By default, `codex mcp add` writes the global Codex configuration
 (`~/.codex/config.toml`), so every Codex session in every folder gets the
 tools. To limit them to one project, add the server to that project's
 `.codex/config.toml` instead. Codex reads a project file only in a trusted
@@ -249,6 +249,18 @@ lead to key capture becomes `wait_for_project_update`. To check for a watcher,
 `archive-status` takes a shared lock on `.archive-watcher.lock` for a moment
 and releases it at once. This cannot tell a `serve` without a watcher from no
 `serve` at all. In both cases it returns `restart_server`.
+
+`verify-keys`, `setup prepare`, `setup run` and `setup recover` also print
+`next_action` in their JSON output, with the same words:
+
+| Command | Result | `next_action` |
+| --- | --- | --- |
+| `verify-keys` | Ready | `run_archive_refresh`, or `none` when an archive exists and is current |
+| `verify-keys` | Not ready | The action for `partial_coverage` (`ask_user_consent_for_setup`) |
+| `setup prepare` | Plan written | `ask_user_consent_for_setup`. It never names a command that runs capture. |
+| `setup run` | Keys verified and WeChat restored | `run_verify_keys` |
+| `setup recover` | Recovered | `run_verify_keys` when `keys.json` exists, else `ask_user_consent_for_setup` |
+| any of the three | Failed | The action for the failure code. A recovery failure comes first, for example `run_setup_recover`. |
 
 ## Errors and trust
 
