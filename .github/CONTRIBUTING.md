@@ -54,12 +54,16 @@ change should not add one. Match the style of the surrounding file by hand.
 A change that weakens one of these needs a discussion with the maintainers in
 an issue before you write code.
 
-1. **Read-only in production.** Source databases are never written. No sending,
-   UI automation, cloud endpoint, network listener, SQL, shell or
-   arbitrary-path surface. The experimental CDN download is the one approved
-   network exception. It stays off by default, only a terminal command with a
-   typed phrase turns it on, and its guards in `attachments/cdn.py` must not
-   be weakened.
+1. **Read-only unless an opt-in switch is on.** Source databases are never
+   written. The bridge is read-only unless sending (`serve --enable-send`) or
+   the experimental CDN download (`enable-cdn-download`) is on. The `sql` tool
+   can read any row of the source databases, with raw WeChat IDs, paths and
+   media fields. No cloud endpoint, network listener, shell or arbitrary-path
+   surface. Sending and UI automation exist only behind their opt-in switches
+   (`--enable-send`, `ui-automation on`), and a default `serve` never loads the
+   send code. The CDN download stays off by default, only a terminal command
+   with a typed phrase turns it on, and its guards in `attachments/cdn.py` must
+   not be weakened.
 2. **Private data stays private.** State lives outside the repository. Never
    commit, print or log keys, identity secrets, account identifiers, message
    content or private paths. Errors are `BridgeError("<snake_case_code>")`, never

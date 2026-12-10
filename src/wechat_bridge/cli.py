@@ -122,7 +122,7 @@ def confirm_unvalidated_build(build: str) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     """Argument parser; every subcommand carries a one-line help text."""
-    parser = argparse.ArgumentParser(prog="wechat-bridge", description="Local, read-only bridge to Mac WeChat history.")
+    parser = argparse.ArgumentParser(prog="wechat-bridge", description="Local bridge to Mac WeChat history; read-only unless sending is turned on.")
     parser.add_argument("--state-dir", type=Path, default=Path(os.environ.get("WECHAT_BRIDGE_STATE_DIR", DEFAULT_STATE)),
                         help="private state directory (default: ~/Library/Application Support/WechatBridge)")
     subs = parser.add_subparsers(dest="command", required=True, metavar="command")
@@ -142,6 +142,8 @@ def build_parser() -> argparse.ArgumentParser:
     sql.add_argument("--raw", action="store_true", help="keep binary values (as hex) and WCDB_CT_ columns")
     serve = subs.add_parser("serve", help="run the MCP server over stdio")
     serve.add_argument("--no-watch", action="store_true")
+    serve.add_argument("--enable-send", action="store_true",
+                       help="also register the text-only send_message tool (drives the WeChat app; see docs/mcp.md)")
     watch = subs.add_parser("archive-watch", help="watch the databases and refresh the archive on changes")
     watch.add_argument("--debounce-seconds", type=float, default=1.0)
     watch.add_argument("--reconcile-seconds", type=float, default=60.0)
@@ -160,6 +162,12 @@ def build_parser() -> argparse.ArgumentParser:
     automation.add_argument("state", choices=("on", "off", "status", "probe"))
     automation.add_argument("--mode", choices=("background", "focus", "offspace"), default="background")
     automation.add_argument("--offspace", action="store_true", help="probe: read the off-Space window shapes")
+    send = subs.add_parser("send-message", help="send one text message through WeChat; text on stdin; a person confirms at the terminal")
+    send.add_argument("--conversation-id", required=True)
+    send.add_argument("--recipient-name", required=True)
+    send.add_argument("--enable-send", action="store_true", help="required: the same switch as serve --enable-send")
+    unblock = subs.add_parser("send-unblock", help="allow sends to a chat again after an unconfirmed send; a person confirms")
+    unblock.add_argument("--conversation-id", required=True)
     setup = subs.add_parser("setup", help="one-time key capture and its recovery")
     setup_subs = setup.add_subparsers(dest="setup_command", required=True, metavar="step")
     setup_prepare = setup_subs.add_parser("prepare", help="write a one-hour setup plan; touches no app")
@@ -172,8 +180,68 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+EXIT_UNCONFIRMED = 3   # send-message: the press may or may not have sent; never resend
+
+
+def read_message_text(stream) -> str:
+    """At most MAX_TEXT_CHARACTERS of UTF-8 from stdin, trailing newlines removed; raises invalid_text."""
+    from .send.sender import MAX_TEXT_CHARACTERS
+    limit = MAX_TEXT_CHARACTERS * 4 + 2
+    data = stream.read(limit + 1)
+    if not isinstance(data, bytes) or len(data) > limit:
+        raise BridgeError("invalid_text")
+    try:
+        return data.decode("utf-8").rstrip("\n")
+    except UnicodeDecodeError:
+        raise BridgeError("invalid_text") from None
+
+
+def send_message_command(args, *, terminal=None, driver=None, stdin=None) -> dict:
+    """send-message: the switch, a person at the terminal, then the same Sender the MCP tool uses."""
+    if not args.enable_send:
+        raise BridgeError("send_disabled")
+    from .send.terminal import Terminal
+    with terminal or Terminal() as tty:
+        text = read_message_text(stdin or sys.stdin.buffer)
+        cfg = load_config(args.state_dir)
+        if driver is None:
+            from .send.macos import MacDriver
+            driver = MacDriver(cfg)
+            driver.prepare()   # build the helper before the person confirms and before the send lock
+        from .send.sender import build_sender
+        return build_sender(cfg, driver, confirm=tty.confirm_send).send(args.conversation_id, args.recipient_name, text)
+
+
+def send_unblock_command(args, *, terminal=None, resolve=None) -> dict:
+    """send-unblock: a person at the terminal lifts the block an unconfirmed send left on one conversation."""
+    from .send.log import SendLog, send_directory, send_lock
+    from .send.sender import CONVERSATION_ID
+    from .send.terminal import Terminal
+    if not CONVERSATION_ID.fullmatch(args.conversation_id):
+        raise BridgeError("invalid_id")
+    with terminal or Terminal() as tty:
+        cfg = load_config(args.state_dir)
+        log = SendLog(send_directory(cfg), b"")
+        if args.conversation_id not in log.blocks():
+            return {"status": "not_blocked", "conversation_id": args.conversation_id}
+        try:
+            if resolve is None:
+                from .send.recipient import resolve_recipient as resolve
+            name = resolve(cfg, args.conversation_id).display_name
+        except BridgeError:
+            name = None
+        if not tty.confirm_unblock(args.conversation_id, name):
+            raise BridgeError("send_cancelled")
+        with send_lock(send_directory(cfg)):
+            if not log.unblock(args.conversation_id):
+                return {"status": "not_blocked", "conversation_id": args.conversation_id}
+            log.unblocked(args.conversation_id)
+        return {"status": "unblocked", "conversation_id": args.conversation_id}
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Run one command and return its exit code: 0 ok, 2 blocked or error, 1 failed proof, 130 interrupted.
+    """Run one command and return its exit code: 0 ok, 2 blocked or error, 1 failed proof, 3 send unconfirmed,
+    130 interrupted.
 
     Errors print a code and its next_action only; `serve` writes them to stderr so stdout stays
     protocol-only. Without a usable config.json, `serve` still starts and reports the blocking code.
@@ -189,8 +257,14 @@ def main(argv: list[str] | None = None) -> int:
                 config = load_config(args.state_dir)
             except BridgeError:
                 config = None  # Degraded: every tool reports the blocking code until setup completes.
-            serve(config, state_dir=args.state_dir, watch=not args.no_watch)
+            serve(config, state_dir=args.state_dir, watch=not args.no_watch, enable_send=args.enable_send)
             return 0
+        elif args.command == "send-message":
+            result = send_message_command(args)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0 if result["state"] == "sent" else EXIT_UNCONFIRMED
+        elif args.command == "send-unblock":
+            result = send_unblock_command(args)
         elif args.command == "search-index":
             from .archive.store import Archive
             from .archive.importer import import_lock
