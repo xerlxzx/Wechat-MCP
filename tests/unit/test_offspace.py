@@ -234,14 +234,35 @@ def test_the_name_matches_in_nfc_and_a_row_label_in_a_child():
     assert [element.label for element in ax.presses] == ["target"]
 
 
+def test_a_timed_out_press_that_opened_the_chat_is_confirmed():
+    ax = FakeAX({50: main_window(*standard_rows())}, press_result=-25204, on_press=opens_new_window())
+    assert run(ax) == {"new_window": True, "focus_changed": False}
+    assert ax.calls.count("press") == 1
+
+
+def test_confirmation_survives_renumbered_windows():
+    # Element ids are not creation ordered: the new window may take an id the main window had.
+    def on_press(ax):
+        ax.windows = {7: ax.windows[50], 50: chat_window(NAME, label="new")}
+    ax = FakeAX({50: main_window(*standard_rows())}, on_press=on_press)
+    assert run(ax)["new_window"] is True
+
+
+def test_an_existing_window_that_moves_to_a_new_id_is_not_a_new_window():
+    def on_press(ax):
+        ax.windows = {50: ax.windows[50], 61: ax.windows[60]}
+    ax = FakeAX({50: main_window(*standard_rows()), 60: chat_window(NAME, label="existing")}, on_press=on_press)
+    assert run(ax) == {"new_window": False, "focus_changed": False}
+
+
 @pytest.mark.parametrize("result,expected", [
     (1, {"error": "ui_automation_failed", "reason": "press_failed"}),
     (-25200, {"error": "ui_automation_failed", "reason": "press_failed"}),
-    (-25204, {"error": "ui_automation_timeout"}),
+    (-25204, {"error": "ui_automation_unverified", "reason": "press_not_confirmed"}),
     (-25211, {"error": "ui_automation_permission_missing"}),
 ])
 def test_a_press_error_has_its_own_code_and_is_never_retried(result, expected):
-    ax = FakeAX({50: main_window(*standard_rows())}, press_result=result, on_press=opens_new_window())
+    ax = FakeAX({50: main_window(*standard_rows())}, press_result=result)
     assert error_of(lambda: run(ax)) == expected
     assert ax.calls.count("press") == 1
 
@@ -360,8 +381,11 @@ def test_probe_reports_shapes_only_and_presses_nothing(tmp_path):
     keys = {"windows", "main_window_candidates", "window_details", "elements", "roles", "actions", "dropped",
             "lists", "pressable_lists", "side_column", "rows", "rows_with_text", "rows_with_separator",
             "recent_chat_list"}
+    keys |= {"row_characters", "window_size_known", "list_size_known"}
+    assert main["row_characters"] == {"U+000A": 2, "U+0020": 3} and chat["row_characters"] == {"U+000A": 1, "U+0020": 2}
+    assert (main["window_size_known"], main["list_size_known"]) == (True, True)
     for text in strings_in(result):
-        assert text in keys or re.fullmatch(r"AX[A-Za-z]{1,48}", text), text
+        assert text in keys or re.fullmatch(r"AX[A-Za-z]{1,48}|U\+[0-9A-F]{4,6}", text), text
     assert not any(private in json.dumps(result) for private in PRIVATE_TEXTS + (NAME,))
 
 
@@ -394,3 +418,29 @@ def test_real_layer_reads_only_this_process():
         assert layer.attribute(element, "AXSubrole") is None
         with pytest.raises(ValueError):
             layer.attribute(element, "AXFocused")
+
+
+def test_real_layer_converts_strings_arrays_booleans_and_sizes():
+    # Values built in this process only: the conversions that every real read goes through.
+    import ctypes
+    layer = macos_ax.MacAX()
+    cf = ctypes.CDLL(macos_ax.CORE_FOUNDATION)
+    ax = ctypes.CDLL(macos_ax.APPLICATION_SERVICES)
+    text = layer._string_create(None, "Caf\u00e9 synthetic".encode("utf-8"), macos_ax.UTF8)
+    assert layer._convert(text) == "Caf\u00e9 synthetic"
+    create_array = cf.CFArrayCreate
+    create_array.restype, create_array.argtypes = ctypes.c_void_p, [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p),
+                                                                      ctypes.c_long, ctypes.c_void_p]
+    items = (ctypes.c_void_p * 2)(layer._string_create(None, b"AXPress", macos_ax.UTF8),
+                                  layer._string_create(None, b"AXShowMenu", macos_ax.UTF8))
+    callbacks = ctypes.addressof(ctypes.c_char.in_dll(cf, "kCFTypeArrayCallBacks"))
+    array = create_array(None, items, 2, callbacks)
+    for item in items:
+        layer._release(item)
+    assert layer._convert(array) == ["AXPress", "AXShowMenu"]
+    true = ctypes.c_void_p.in_dll(cf, "kCFBooleanTrue").value
+    assert layer._convert(layer._retain(true)) is True
+    create_value = ax.AXValueCreate
+    create_value.restype, create_value.argtypes = ctypes.c_void_p, [ctypes.c_uint32, ctypes.c_void_p]
+    size = macos_ax._CGPair(260.0, 600.0)
+    assert layer._convert(create_value(macos_ax.AX_SIZE, ctypes.byref(size))) == (260.0, 600.0)

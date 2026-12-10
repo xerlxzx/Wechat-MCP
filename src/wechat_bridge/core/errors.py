@@ -10,7 +10,8 @@ REFUSAL_REASONS = frozenset({"invalid_version", "no_baseline", "invalid_baseline
                              "no_ax_action", "window_not_on_current_space", "search_field_not_empty",
                              "private_api_missing", "wechat_not_running", "wechat_process_ambiguous",
                              "window_not_found", "chat_list_not_found", "main_window_ambiguous",
-                             "chat_not_in_recent_list", "press_failed", "open_not_confirmed"})
+                             "chat_not_in_recent_list", "press_failed", "open_not_confirmed",
+                             "press_not_confirmed"})
 
 
 class BridgeError(Exception):

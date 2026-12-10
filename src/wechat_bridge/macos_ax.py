@@ -25,6 +25,7 @@ UTF8 = 0x08000100
 AX_POINT, AX_SIZE = 1, 2
 # Each Accessibility request gives up after this many seconds, so a stalled WeChat cannot hang the helper.
 MESSAGING_TIMEOUT = 0.5
+PRESS_TIMEOUT = 3.0
 RUN_LOOP_SECONDS = 0.05
 # The only attributes the helper reads. A read of any other name is refused.
 ATTRIBUTES = frozenset({"AXRole", "AXSubrole", "AXChildren", "AXValue", "AXTitle", "AXDescription", "AXSize"})
@@ -86,8 +87,8 @@ class MacAX:
         self._copy_actions = _bind(ax, "AXUIElementCopyActionNames", ctypes.c_int32, void, ctypes.POINTER(void))
         self._perform = _bind(ax, "AXUIElementPerformAction", ctypes.c_int32, void, void)
         self._system_wide = _Ref(_bind(ax, "AXUIElementCreateSystemWide", void)(), self._release)
-        _bind(ax, "AXUIElementSetMessagingTimeout", ctypes.c_int32, void, ctypes.c_float)(
-            self._system_wide.pointer, MESSAGING_TIMEOUT)
+        self._messaging_timeout = _bind(ax, "AXUIElementSetMessagingTimeout", ctypes.c_int32, void, ctypes.c_float)
+        self._messaging_timeout(self._system_wide.pointer, MESSAGING_TIMEOUT)
         self._remote = None
         if hasattr(ax, PRIVATE_SYMBOL):
             self._remote = _bind(ax, PRIVATE_SYMBOL, void, void)
@@ -188,6 +189,8 @@ class MacAX:
 
     def press(self, element) -> int:
         """AXPress on one element; returns the AXError (0 is success). The only action this layer has."""
+        # A press that opens a window can take longer than a read; this client-side limit applies to it only.
+        self._messaging_timeout(element.pointer, PRESS_TIMEOUT)
         return int(self._perform(element.pointer, self._name(PRESS)))
 
     # CoreFoundation helpers.

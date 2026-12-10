@@ -6,16 +6,16 @@ exposes no search field to Accessibility. Steps, each one checked:
 
 1. The private Accessibility symbol resolves and the host app is trusted.
 2. Exactly one WeChat process (bundle id) runs; its standard windows are found
-   by remote element id, a bounded scan of ids 0 to ID_LIMIT (window set A).
+   by remote element id, a bounded scan of ids 0 to ID_LIMIT.
 3. Exactly one window holds the recent-chat list: one AXList with pressable
    rows that is a side column of the window.
 4. Exactly one row's leading text equals the conversation name, or starts with
    the name and a line break or tab. Case counts; both sides are NFC.
 5. One AXPress on that row. Nothing else is pressed, no value is set, and no
    window is raised, moved or closed.
-6. Within CONFIRM_SECONDS a window appears that was not in set A, or a chat
-   window that already existed, with a header equal to the name (a group may
-   show " (N)" after it).
+6. Within CONFIRM_SECONDS one more chat window than before the press shows a
+   header equal to the name (a group may show " (N)" after it), or a chat
+   window for the name already existed.
 
 Row and header texts are compared in memory only. They never reach a result,
 an error, stdout or a log.
@@ -40,6 +40,8 @@ SIDE_COLUMN_RATIO = 0.6
 # What may follow the name in a row whose text also holds the preview and the time.
 ROW_SEPARATORS = ("\n", "\r", "\t", " ")
 TEXT_ATTRIBUTES = ("AXValue", "AXTitle", "AXDescription")
+# Unicode categories that the probe counts in row texts: spaces, line and paragraph breaks, controls, format marks.
+SEPARATOR_CATEGORIES = frozenset({"Zs", "Zl", "Zp", "Cc", "Cf"})
 # Editable controls (the message box among them) are never read and never pressed.
 EDITABLE_ROLES = frozenset({"AXTextArea", "AXTextField", "AXSearchField", "AXComboBox"})
 AX_TOKEN = re.compile(r"AX[A-Za-z]{1,48}")
@@ -155,18 +157,26 @@ class _Session:
                 stack.extend((child, depth + 1) for child in reversed(children) if child is not None)
         return None
 
-    def shows_header(self, window, name: str) -> bool:
+    def shows_header(self, window, name: str, nodes=None) -> bool:
         """True when the window title or a static text outside any list equals the name (or name + " (N)")."""
         title = self.ax.attribute(window, "AXTitle")
         if isinstance(title, str) and _header_matches(_nfc(title), name):
             return True
-        for element, role, inside in self.walk(window):
+        for element, role, inside in (self.walk(window) if nodes is None else nodes):
             if role == "AXStaticText" and not inside:
                 for attribute in ("AXValue", "AXTitle"):
                     text = self.ax.attribute(element, attribute)
                     if isinstance(text, str) and _header_matches(_nfc(text), name):
                         return True
         return False
+
+    def chat_windows_showing(self, windows: dict, name: str) -> int:
+        """How many chat windows show the name as header; a window with a recent-chat list never counts."""
+        count = 0
+        for window in windows.values():
+            nodes = self.walk(window)
+            count += self.chat_list(window, nodes) is None and self.shows_header(window, name, nodes)
+        return count
 
 
 def reveal_offspace(name: str, ax=None, *, clock=time.monotonic, sleep=time.sleep) -> dict:
@@ -184,56 +194,60 @@ def reveal_offspace(name: str, ax=None, *, clock=time.monotonic, sleep=time.slee
     if not before:
         raise BridgeError("wechat_window_unavailable", reason="window_not_found")
     candidates = []
-    for element_id, window in before.items():
+    for window in before.values():
         rows = session.chat_list(window, session.walk(window))
         if rows is not None:
-            candidates.append((element_id, rows))
+            candidates.append(rows)
     if not candidates:
         raise BridgeError("ui_automation_unverified", reason="chat_list_not_found")
     if len(candidates) > 1:
         raise BridgeError("ui_automation_unverified", reason="main_window_ambiguous")
-    main_id, rows = candidates[0]
+    rows = candidates[0]
     wanted = _nfc(name)
     matches = [row for row in rows if (text := session.leading_text(row)) is not None and _row_matches(text, wanted)]
     if not matches:
         raise BridgeError("ui_automation_unverified", reason="chat_not_in_recent_list")
     if len(matches) > 1:
         raise BridgeError("ui_automation_unverified", reason="result_ambiguous")
+    showing_before = session.chat_windows_showing(before, wanted)
     front_before = session.ax.frontmost_pid()
     error = session.ax.press(matches[0])
     if error == PRESS_API_DISABLED:
         raise BridgeError("ui_automation_permission_missing")
-    if error == PRESS_CANNOT_COMPLETE:
-        raise BridgeError("ui_automation_timeout")
-    if error != PRESS_OK:
+    if error not in (PRESS_OK, PRESS_CANNOT_COMPLETE):
         raise BridgeError("ui_automation_failed", reason="press_failed")
-    new_window = _confirm(session, pid, before, main_id, wanted)
+    # A press that timed out may still have opened the chat: confirm before reporting anything.
+    new_window = _confirm(session, pid, showing_before, wanted)
     if new_window is None:
-        raise BridgeError("ui_automation_unverified", reason="open_not_confirmed")
+        reason = "press_not_confirmed" if error == PRESS_CANNOT_COMPLETE else "open_not_confirmed"
+        raise BridgeError("ui_automation_unverified", reason=reason)
     # Read after the confirmation wait, so a late switch of Space or app also shows.
     front_after = session.ax.frontmost_pid()
     focus_changed = front_before is not None and front_after is not None and front_before != front_after
     return {"new_window": new_window, "focus_changed": focus_changed}
 
 
-def _confirm(session, pid, before, main_id, name):
-    """True for a new chat window, False for an existing one, None when neither shows the name in time."""
+def _confirm(session, pid, showing_before: int, name):
+    """True for a new chat window, False for an existing one, None when neither shows the name in time.
+
+    A chat window is new when more chat windows show the name than before the press. Element
+    ids are not stable enough to tell windows apart, so the count decides. The window with the
+    recent-chat list never counts.
+    """
     deadline = session.clock() + CONFIRM_SECONDS
-    after = {}
+    showing = 0
     while True:
         try:
             after = session.windows(pid, SCAN_SECONDS)
         except _ScanTimeout:
             after = {}
-        if any(session.shows_header(window, name) for element_id, window in after.items() if element_id not in before):
+        showing = session.chat_windows_showing(after, name)
+        if showing > showing_before:
             return True
         if session.clock() + POLL_SECONDS > deadline:
             break
         session.sleep(POLL_SECONDS)
-    existing = [window for element_id, window in after.items() if element_id in before and element_id != main_id]
-    if any(session.shows_header(window, name) for window in existing):
-        return False
-    return None
+    return False if showing else None
 
 
 def probe_offspace(ax=None, *, clock=time.monotonic, sleep=time.sleep) -> dict:
@@ -261,6 +275,9 @@ def probe_offspace(ax=None, *, clock=time.monotonic, sleep=time.sleep) -> dict:
         pressable = [(element, rows) for element, rows in pressable if rows]
         rows = pressable[0][1] if len(pressable) == 1 else []
         texts = [session.leading_text(row) for row in rows]
+        # Which whitespace and control characters the row texts hold, as code points: this shows the separator.
+        separators = Counter(f"U+{ord(c):04X}" for t in texts if t is not None
+                             for c in sorted(set(t)) if unicodedata.category(c) in SEPARATOR_CATEGORIES)
         is_main = session.chat_list(window, nodes) is not None
         candidates += is_main
         details.append({"elements": len(nodes), "roles": dict(sorted(roles.items())),
@@ -269,5 +286,9 @@ def probe_offspace(ax=None, *, clock=time.monotonic, sleep=time.sleep) -> dict:
                         "side_column": len(pressable) == 1 and session.side_column(pressable[0][0], window),
                         "rows": len(rows), "rows_with_text": sum(t is not None for t in texts),
                         "rows_with_separator": sum(t is not None and any(s in t for s in ROW_SEPARATORS) for t in texts),
+                        "row_characters": dict(sorted(separators.items())),
+                        "window_size_known": isinstance(session.ax.attribute(window, "AXSize"), tuple),
+                        "list_size_known": len(pressable) == 1
+                        and isinstance(session.ax.attribute(pressable[0][0], "AXSize"), tuple),
                         "recent_chat_list": is_main})
     return {"windows": len(found), "main_window_candidates": candidates, "window_details": details}
