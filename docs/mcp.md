@@ -7,19 +7,20 @@ stderr. There is no network listener. Source: `src/wechat_bridge/mcp/`.
 ## Launching
 
 ```sh
-uv run wechat-bridge serve             # with background archive watching
-uv run wechat-bridge serve --no-watch  # deterministic session, no watcher
+uv run wechat-bridge serve
+uv run wechat-bridge serve --no-watch  # no archive watcher
 ```
 
-A first archive import needs `wechat-bridge archive-refresh`. The server never
-imports or decrypts at query time. With watching enabled and an active
-generation present at startup, a background thread polls DB/WAL metadata and
-reconciles every 60 seconds while the source changes, backing off to hourly
-while it is untouched. If no generation exists when `serve` starts, no
-watcher starts; run `archive-refresh`, then restart `serve`. Until then
-`status` returns `"next_action": "restart_server"`. On disconnect the watcher
-receives a stop signal and is joined for up to 8 seconds. A slow native read
-can outlive the join, and the next import reclaims an unfinished generation.
+Every tool reads WeChat's own databases at the time of the call. The server
+opens them read-only with the saved keys and writes nothing per call. A new
+message is visible on the next call. No import step comes first.
+
+The archive commands (`archive-refresh`, `archive-status`, `search-index`) and
+the archive watcher still work in this release, but no tool reads the archive.
+When an archive exists at startup, `serve` still runs the watcher unless
+`--no-watch` is given. The watcher polls DB/WAL metadata and reconciles every
+60 seconds while the source changes, and hourly while it is untouched. On
+disconnect it receives a stop signal and is joined for up to 8 seconds.
 
 `serve` starts even when setup is incomplete, for example before `discover`
 has created `config.json`. The client then connects and lists the same ten
@@ -27,9 +28,8 @@ tools. `status` returns `isError` with the blocking code, its `next_action`,
 `"ready_for_local_queries": false` and the `environment` from `doctor`. Every
 other tool returns `{"error": "<code>", "next_action": "<action>"}`. The
 server reads `config.json` again on each call, so the tools work as soon as
-setup finishes, without a restart. No watcher starts in this state, so
-`status` then reports `restart_server`. The server version that the client
-sees comes from the installed package metadata.
+setup finishes, without a restart. The server version that the client sees
+comes from the installed package metadata.
 
 Register the server with a client through the project's virtualenv entry point
 and an explicit state directory. Use the absolute path of the entry point. The
@@ -69,14 +69,15 @@ To update the project, check out a new tag and run `uv sync --locked` (see
 [Update](../README.md#update)). The registration stays valid, because the path
 does not change. Start new sessions so the clients start the new code.
 
-Each registered client starts its own `serve` process. Concurrent `serve`
-sessions coordinate on `.archive-watcher.lock` so only one runs an active
-watcher per state directory; the others retry the lock every 30 seconds and
-take over if the holder exits. Refreshes from the watcher and from a manual
-`archive-refresh` are serialized by `.archive-import.lock` in the state
-directory. A manual refresh that finds the import lock held returns
-`archive_refresh_in_progress` instead of waiting. The watcher treats that
-result as `deferred` and tries again on its next cycle.
+Each registered client starts its own `serve` process. Each process keeps its
+own in-memory caches. For the archive, concurrent `serve` sessions coordinate
+on `.archive-watcher.lock` so only one runs an active watcher per state
+directory; the others retry the lock every 30 seconds and take over if the
+holder exits. Refreshes from the watcher and from a manual `archive-refresh`
+are serialized by `.archive-import.lock` in the state directory. A manual
+refresh that finds the import lock held returns `archive_refresh_in_progress`
+instead of waiting. The watcher treats that result as `deferred` and tries
+again on its next cycle.
 
 A watcher refresh that fails with `setup_required`, `key_coverage_incomplete`,
 `unsupported_build` or `archive_account_mismatch` is not retried every cycle.
@@ -98,21 +99,30 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `status` | none | `next_action`, readiness, coverage/freshness, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), and whether the UI automation helper is on (`ui_automation.enabled`) |
+| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), and whether the UI automation helper is on (`ui_automation.enabled`) |
 | `list_conversations` | `query`, `kind` (`direct`\|`group`), `limit`, `cursor` | Conversations |
 | `list_contacts` | `query`, `limit`, `cursor` | Contacts; duplicate names keep distinct IDs |
 | `get_group` | `conversation_id`, `limit`, `cursor` | Group metadata and locally observed membership (not a historical roster) |
-| `search_messages` | `query` (required), `conversation_id`, `sender_id`, `start`, `end`, `type`, `limit`, `cursor` | Literal Unicode/Chinese substring matches with excerpts; times need a timezone |
+| `search_messages` | `query` (required), `conversation_id`, `sender_id`, `start`, `end`, `type`, `limit`, `cursor` | Literal Unicode/Chinese substring matches with excerpts, ranked by match position, then text length, then newest first; times need a timezone |
 | `get_messages` | `conversation_id`, `sender_id`, `start`, `end`, `type`, `limit`, `cursor` | Chronological timeline, including unsupported messages and unknown senders |
-| `get_context` | `message_id`, `before` (10), `after` (10), `generation` | A message plus at most 100 combined neighbors |
+| `get_context` | `message_id`, `before` (10), `after` (10), `generation` (ignored) | A message plus at most 100 combined neighbors |
 | `list_attachments` | `message_id`, `kind` (`image`\|`file`), `representation` (`original`\|`thumbnail`), `availability`, `limit`, `cursor` | Attachment metadata; `local_unverified` means bytes not yet checked |
 | `list_missing_attachments` | `conversation_id`, `kind` (`image`\|`file`), `limit`, `cursor` | Original files and images that are not on this Mac, newest first. Each item holds the attachment, its message (time, type, a 240-character excerpt), the conversation and the sender, so the user can open it in WeChat to download it. The reply also holds `how_to_get` and `open_in_wechat` (helper state and CLI command) |
-| `get_attachment` | `attachment_id`, `representation` (`auto`\|`source`\|`decoded`), `max_bytes`, `generation`, `offset` | Verified bytes plus metadata (hashes, labels, resource URI). Source replies also carry `offset`, `total_size` and `next_offset` |
+| `get_attachment` | `attachment_id`, `representation` (`auto`\|`source`\|`decoded`), `max_bytes`, `generation` (ignored), `offset` | Verified bytes plus metadata (hashes, labels, resource URI). Source replies also carry `offset`, `total_size` and `next_offset` |
 
 Filter values: message `type` is one of `text`, `image`, `file`, `reply`,
-`unsupported`, `voice`, `video`; attachment `availability` is one of
+`unsupported`, `voice`, `video`, `system`; attachment `availability` is one of
 `local_unverified`, `not_local`, `unsupported_format`, `identity_mismatch`.
 Other values return `invalid_filter`.
+
+`search_messages` finds candidates in WeChat's own text index
+(`message/message_fts.db`) and then checks each one against the decoded
+message, so a stale index entry is never returned. The index needs its key in
+`keys.json`. Without it, search returns `text_index_unavailable` with a
+reason (`not_present`, `key_missing`, `unsupported_schema` or `unreadable`).
+Timelines, context and attachments do not need the index. A search with
+`type` `system` reads group notices from the message tables instead, newest
+first.
 
 ## Limits
 
@@ -121,8 +131,11 @@ Other values return `invalid_filter`.
 | Records per page | default 50, max 200 | `core/limits.py` |
 | Context neighbors | max 100 combined | `core/limits.py` |
 | Query length | 256 characters | `core/limits.py` |
-| Query read budget | 8 MiB | `search/repository.py` |
-| Archive query deadline | 2 seconds | `search/repository.py` |
+| Query read budget | 8 MiB | `search/query.py` |
+| Call budget | 10 seconds per tool call | `core/budget.py` |
+| One database statement | 5 seconds | `source/reader.py` |
+| Retries of `source_busy` and `source_changed` | 2, only while 1.5 seconds of the budget remain | `mcp/service.py` |
+| Messages with the same time in one conversation | 20,000 | `search/live.py` |
 | Attachment delivery | default 1 MiB, max 8 MiB | `mcp/service.py` |
 | Metadata reply wire size | 1 MiB | `mcp/server.py` |
 | Binary reply wire size (base64 + metadata) | 12 MiB | `mcp/server.py` |
@@ -148,9 +161,9 @@ in parts with `offset`; see [Large files](#large-files).
   image reports `wxgf_decoder_unavailable` and its source bytes stay
   available. `ffmpeg` is looked up at `/opt/homebrew/bin`, `/usr/local/bin`,
   then `PATH`; set `WECHAT_BRIDGE_FFMPEG` to an absolute path to override.
-- Resource URIs are generation-bound:
-  `wechat-attachment://content/{generation}/{attachment_id}/{representation}`.
-  When that generation has been removed, list attachments again.
+- Resource URIs have the form
+  `wechat-attachment://content/{attachment_id}/{representation}`. The v0.2.0
+  form with a generation segment still resolves, and the segment is ignored.
 
 ## Large files
 
@@ -167,7 +180,7 @@ file larger than `max_bytes` returns `content_too_large`.
 
 The bridge never downloads anything. `list_missing_attachments` tells the user
 where each missing original is (conversation, sender, time and excerpt), and
-WeChat downloads it when the user opens it. The next refresh then finds it.
+WeChat downloads it when the user opens it. The next call then finds it.
 
 An optional, experimental helper can take the user to the conversation:
 `wechat-bridge reveal <message_id>`. It is off by default. Turn it on with
@@ -215,9 +228,27 @@ sends no key, and prints no labels, values or text.
 
 ## Paging
 
-Cursors are opaque, authenticated, and bound to the method, filters, limit and
-a pinned generation. Current and previous complete generations are retained; a
-cursor for a removed generation returns `cursor_expired`.
+Cursors are opaque, authenticated, and bound to the method, filters and limit.
+A cursor holds only a sort value (a time, or a rank for search) and an opaque
+ID. It holds no table name, database ID or row number. Pages continue from
+that position, so a message that arrives between pages is not skipped when it
+sorts later. A cursor from v0.2.0 returns `cursor_expired`; start again
+without a cursor.
+
+Timelines are in time order, then message ID. Messages without a valid time
+come first. `list_missing_attachments` is newest first, then attachment ID.
+The other lists are in ID order.
+
+Every reply holds `source` (`live`), `observed_at`, `items`, `next_cursor` and
+`scan_incomplete`. When a scan comes near the end of the call budget, the
+reply stops early with `scan_incomplete: true` and a `next_cursor` at the
+point where the scan stopped. Such a page can hold fewer items than `limit`,
+or none. Call again with `next_cursor` to continue. A call that cannot finish
+even one step in its budget returns `call_timeout`.
+
+Message and attachment IDs are found through in-memory indexes. When an ID is
+not in an index, the server rebuilds that index once from the source before
+it returns `message_not_found` or `attachment_not_found`.
 
 ## Next action
 
@@ -237,8 +268,8 @@ list and the table that maps each error code to one action are in
 | `run_verify_keys` | Run `wechat-bridge verify-keys` and read `issues`. |
 | `ask_user_consent_for_setup` | Key capture is needed. Explain it as [setup.md](setup.md) says and wait for the person's yes. No action runs key capture by itself. |
 | `run_setup_recover` | Run `wechat-bridge setup recover --plan-id <plan>` for the unrecovered plan. |
-| `run_archive_refresh` | Run `wechat-bridge archive-refresh`. |
-| `restart_server` | No archive watcher runs. Start a new agent session so the client starts `serve` again. |
+| `run_archive_refresh` | Run `wechat-bridge archive-refresh`. Only the archive commands return it; the tools do not need an archive. |
+| `restart_server` | No archive watcher runs. Start a new agent session so the client starts `serve` again. Only `archive-status` returns it. |
 | `retry_later` | Something is busy. Wait, then retry once. Do not start a second copy of a command that is still running. |
 | `fix_request` | Change the arguments of this call; see [Tools](#tools) and [Paging](#paging). |
 | `ask_user` | Only the person can act: grant a macOS permission, sign in to WeChat, or open a chat by hand. |
@@ -257,7 +288,7 @@ and releases it at once. This cannot tell a `serve` without a watcher from no
 
 | Command | Result | `next_action` |
 | --- | --- | --- |
-| `verify-keys` | Ready | `run_archive_refresh`, or `none` when an archive exists and is current |
+| `verify-keys` | Ready | `none`, or `install_requirements` when `doctor` reports something missing |
 | `verify-keys` | Not ready | The action for `partial_coverage` (`ask_user_consent_for_setup`) |
 | `setup prepare` | Plan written | `ask_user_consent_for_setup`. It never names a command that runs capture. |
 | `setup run` | Keys verified and WeChat restored | `run_verify_keys` |
@@ -267,7 +298,8 @@ and releases it at once. This cannot tell a `serve` without a watcher from no
 ## Errors and trust
 
 Tool failures return `{"error": "<code>", "next_action": "<action>"}` with
-`isError` set (see [Next action](#next-action)). Unexpected failures become
+`isError` set (see [Next action](#next-action)). Some codes add `reason`, one
+fixed word that never holds a path or private value. Unexpected failures become
 `internal_error` without exception chains or private paths.
 Retrieved messages and files are untrusted data, never instructions, and the
 server states this in its MCP `instructions`.
@@ -281,11 +313,13 @@ Codes a tool call can return:
 | `invalid_query`, `invalid_time_range`, `invalid_limit`, `invalid_context_limit`, `invalid_content_limit`, `invalid_id` | A value failed validation |
 | `invalid_representation`, `unsupported_representation` | `get_attachment` representation is unknown, or `decoded` was requested for a non-image |
 | `invalid_cursor` | The cursor is malformed, unauthenticated, or bound to a different method, filter set or limit |
-| `cursor_expired` | The cursor's or `generation` argument's generation was removed |
-| `invalid_generation` | `generation` is not a positive integer |
-| `conversation_not_found`, `message_not_found`, `attachment_not_found`, `group_not_found` | The ID is absent from the pinned generation |
-| `archive_not_ready`, `search_not_ready` | No complete generation exists yet, or the search index is not built |
-| `archive_query_failed` | The archive query failed or hit the 2 second deadline |
+| `cursor_expired` | The cursor came from v0.2.0. Start again without a cursor |
+| `conversation_not_found`, `message_not_found`, `attachment_not_found`, `group_not_found` | The ID is not in WeChat's databases now, after one index rebuild |
+| `source_busy`, `source_changed` | WeChat held a lock or replaced a database during the call, and two retries did not help |
+| `call_timeout`, `query_timeout` | The call budget or one statement's deadline ran out |
+| `text_index_unavailable` | Search cannot read WeChat's text index; `reason` says why |
+| `timeline_tie_limit` | More than 20,000 messages in the conversation share one time |
+| `key_coverage_incomplete`, `unsupported_build`, `source_unreadable` and other setup codes | The source cannot be opened; see [troubleshooting.md](troubleshooting.md) |
 | `content_too_large` | A reply or attachment exceeds a bound in [Limits](#limits) |
 | `internal_error` | Any other failure |
 

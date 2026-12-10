@@ -19,11 +19,13 @@ Two read-only commands give most answers:
 
 ```sh
 uv run wechat-bridge doctor          # environment, WeChat version and build
-uv run wechat-bridge archive-status  # generation, coverage, freshness
+uv run wechat-bridge verify-keys     # which databases have a working key
 ```
 
-`archive-status` prints counts and no message text. The MCP `status` tool
-returns the same fields plus the saved key count.
+The MCP `status` tool reports whether the tools can read WeChat now, the
+`source_error` and its `reason` when they cannot, the text index status and
+the saved key count. It prints counts and no message text. `archive-status`
+reports only the old archive, which no tool reads.
 
 ## Next action
 
@@ -40,8 +42,8 @@ An agent can act on it without parsing the tables below. The words are:
 | `run_verify_keys` | Run `uv run wechat-bridge verify-keys` and read `issues`. |
 | `ask_user_consent_for_setup` | Key capture is needed. Ask the person first, as [setup.md](setup.md) says. |
 | `run_setup_recover` | Run `uv run wechat-bridge setup recover --plan-id <plan>`. |
-| `run_archive_refresh` | Run `uv run wechat-bridge archive-refresh`. |
-| `restart_server` | Start a new agent session so `serve` starts its watcher. |
+| `run_archive_refresh` | Run `uv run wechat-bridge archive-refresh`. Only the archive commands return it. |
+| `restart_server` | Start a new agent session so `serve` starts its archive watcher. Only `archive-status` returns it. |
 | `retry_later` | Wait, then retry once. |
 | `fix_request` | Change the tool arguments. |
 | `ask_user` | Only the person can act (permission, sign-in, WeChat window). |
@@ -61,7 +63,7 @@ watcher". So `restart_server` means: restart the server if one runs.
 | --- | --- | --- |
 | `invalid_private_state` | `config.json` is missing or unreadable. | Run `uv run wechat-bridge discover`. It reads no messages. |
 | `setup_required` | `keys.json` does not exist. No capture has finished on this Mac. | Run the setup procedure once, on WeChat 4.1.15 build 270102 or 270135 only; setup refuses every other build. If you had keys before, stop: do not recreate the file, and see [setup.md](setup.md#when-to-run-setup). |
-| `key_coverage_incomplete`, or `verify-keys` exits 2 with `"ready": false` | A required database has no verified key. WeChat may have created a new message shard. | Run `verify-keys` again and read `issues`. If a required database still shows `missing_key` on 4.1.15 build 270102 or 270135, run setup once; saved keys stay in place. On any other build, do not run setup, because setup refuses it. The bridge keeps serving the last complete archive until a project update. |
+| `key_coverage_incomplete`, or `verify-keys` exits 2 with `"ready": false` | A required database has no verified key. WeChat may have created a new message shard. | Run `verify-keys` again and read `issues`. If a required database still shows `missing_key` on 4.1.15 build 270102 or 270135, run setup once; saved keys stay in place. On any other build, do not run setup, because setup refuses it. The tools return this code until the key is saved. |
 | `invalid_key_manifest` | `keys.json` failed validation. | Do not edit or delete it. Stop and report. Deleting it forces a new capture. |
 | `unsupported_build` | The installed WeChat is not on the supported list (4.1.15 builds 270102 and 270135, 4.2.0 build 270348), and the provisional rule refused it: no recorded schema exists, its schema does not match the recorded schema, or its saved keys are missing or incomplete. A listed build paired with the wrong version string is also refused. | Wait for a project update. Setup cannot fix this and no downgrade is needed. See [compatibility.md](compatibility.md). |
 | `source_version_unavailable` | The bridge could not read `/Applications/WeChat.app/Contents/Info.plist`. | Check that WeChat is installed in `/Applications`, then run `doctor`. |
@@ -88,9 +90,12 @@ watcher". So `restart_server` means: restart the server if one runs.
 | `source_inventory_limit` | More than 4096 entries sit under `db_storage`. The walk stops at that limit. | Stop and report. The limit is in `source/discovery.py` and `archive/reconcile.py`. |
 | `source_symlink` | A symlink sits inside the WeChat data folder. The bridge refuses to follow it. | Find and remove the symlink only if you created it. Otherwise report it. |
 | `source_unreadable`, `source_header_invalid` | A database or the data folder cannot be read, or a file has a truncated header. | Check that macOS has granted your terminal access to WeChat's app data, then retry. |
-| `source_busy`, `query_timeout`, `result_too_large` | WeChat held a lock longer than 2 seconds, a query ran past 5 seconds, or a result passed 8 MiB. | Retry. If it repeats, quit WeChat and run `archive-refresh` again. |
+| `source_busy`, `source_changed` | WeChat held a lock longer than 2 seconds, or replaced a database during the call. The server already retried twice. | Retry once. If it repeats, report the code. |
+| `call_timeout`, `query_timeout`, `result_too_large` | The call ran past its 10 second budget, one statement ran past 5 seconds, or a result passed 8 MiB. | Retry once with a narrower filter or a smaller `limit`. |
 
 ## Archive and refresh errors
+
+Only the archive commands return these codes. No tool reads the archive.
 
 | You see | What it means | Safe next step |
 | --- | --- | --- |
@@ -101,7 +106,7 @@ watcher". So `restart_server` means: restart the server if one runs.
 | `message_table_mapping_incomplete` | The source holds a message table that no conversation maps to. Publication stays blocked. | Stop and report. The prior generation remains active. |
 | `archive_account_mismatch` | The archive was built for a different account than the one discovered now. | Stop and report. The watcher waits an hour before it retries this code. |
 | `archive_refresh_failed`, `operation_cancelled` | A refresh failed for an unlisted reason or you interrupted it. | Run `archive-refresh` again. A new run reclaims an abandoned generation. |
-| `archive_not_ready` | No complete generation exists yet. | Run `archive-refresh`, then restart `serve` so its watcher starts. `status` reports `restart_server` until then. |
+| `archive_not_ready` | No complete generation exists yet. | Run `archive-refresh`, then restart `serve` so its watcher starts. |
 | `search_not_ready` | The archive exists but the search index is not built. | Run `uv run wechat-bridge search-index`. |
 | `archive_query_failed` | The archive query failed or passed its 2 second deadline. | Retry with a narrower filter or a smaller `limit`. |
 
@@ -112,7 +117,9 @@ people ask about most:
 
 | You see | What it means | Safe next step |
 | --- | --- | --- |
-| `cursor_expired` | The cursor's generation was removed. The bridge keeps the current and previous generation. | Repeat the first request without a cursor. |
+| `cursor_expired` | The cursor came from v0.2.0, which read an archive. | Repeat the first request without a cursor. |
+| `text_index_unavailable` | Search cannot read WeChat's text index. `reason` is `not_present` (WeChat has not created `message_fts.db`), `key_missing` (no saved key for it), `unsupported_schema` or `unreadable`. | For `key_missing`, run `verify-keys` and read `issues`. Timelines, context and attachments still work. |
+| `timeline_tie_limit` | More than 20,000 messages in one conversation share the same time. The bridge does not page such a group. | Stop and report the code. |
 | `invalid_cursor` | The cursor was altered, or you changed a filter or `limit` between pages. | Start again without a cursor and keep the filters fixed while paging. |
 | `invalid_arguments`, `invalid_filter` | An unknown argument, or a `kind`, `type`, `representation` or `availability` outside the allowed values. | Check the argument table in [mcp.md](mcp.md#tools). |
 | `content_too_large` | A reply or attachment passed a size bound (8 MiB attachment maximum). | For a source file, pass `offset: 0` and follow `next_offset`. See [mcp.md](mcp.md#large-files). |
@@ -128,20 +135,21 @@ people ask about most:
 | `ui_automation_unverified` | A check failed and the helper stopped before any other input. `reason` names the check: `not_frontmost` (WeChat was not the front app, for example after a switch to another Space), `search_field_not_found` (no search field was found; on the `background` path this is expected with WeChat 4.2, which does not expose its search field to Accessibility), `search_field_not_verified` (the text field is not labeled Search), `search_value_not_set` (the name did not stay in the field), and on the `background` path `search_field_ambiguous` (more than one search field), `search_field_not_empty` (the search field already holds text, which the helper never overwrites; clear it in WeChat), `result_ambiguous` (more than one result has exactly that name) or `no_ax_action` (WeChat offers no Accessibility action to open the match). | Click into WeChat once, then retry. With WeChat 4.2 and `search_field_not_found` on the `background` path, retrying does not help: try `wechat-bridge ui-automation on --mode focus` (untested on 4.2) or open the conversation by hand. A background path for 4.2 is planned. If it repeats on another build, the WeChat build changed its interface; open the conversation by hand. |
 | `ui_automation_timeout`, `ui_automation_unavailable`, `ui_automation_failed` | `osascript` ran past 20 seconds, is missing, or failed for another reason. | Retry once. Then open the conversation by hand with the details from `list_missing_attachments`. |
 | `conversation_name_unavailable` | The conversation has no name the helper can search for. | Open it by hand; the reply of `list_missing_attachments` holds its time and excerpt. |
-| `internal_error` | An unexpected failure. The bridge hides the cause so no private path or text leaks. | Run `doctor` and `archive-status`, then retry once. Report it with the command you ran, and no message content. |
-| Every `wechat_bridge` tool returns `invalid_private_state` with `"next_action": "run_discover"` | Setup is incomplete: `serve` started without `config.json`. | Finish setup from `discover` on. The tools work on the next call; then start a new session so the watcher starts. |
+| `internal_error` | An unexpected failure. The bridge hides the cause so no private path or text leaks. | Run `doctor` and the `status` tool, then retry once. Report it with the command you ran, and no message content. |
+| Every `wechat_bridge` tool returns `invalid_private_state` with `"next_action": "run_discover"` | Setup is incomplete: `serve` started without `config.json`. | Finish setup from `discover` on. The tools work on the next call. |
 | The assistant lists no `wechat_bridge` tools | The client has not loaded the server, or the path moved. | Run `claude mcp list` or `codex mcp list`, check the path to `.venv/bin/wechat-bridge`, and start a new session. |
 
 ## Symptoms without an error code
 
 | You see | What it means | Safe next step |
 | --- | --- | --- |
-| Results look old | `archive-status` shows `"stale": true`. That value is true when no generation is active, the source files changed since publication, or the last refresh failed. | Read `last_refresh_error` and `source_change_detected`. Run `archive-refresh`. With `serve` running, the watcher reconciles every 60 seconds. |
-| `serve` runs but never refreshes, or `next_action` is `restart_server` | No generation existed when `serve` started, so no watcher started. Or a failure that only a key change can clear is blocking the watcher. | Run `archive-refresh`, then restart `serve`. Blocked codes retry when `keys.json` changes or after an hour. |
-| Search returns no results | Matching is a literal substring, after Unicode normalization and case folding. It is not fuzzy or semantic. The query is at most 256 characters. | Try a shorter word. Check the filters (`conversation_id`, `start`, `end`, `type`). Check `coverage` in `archive-status` for missing message tables. |
+| A new message is absent | The tools read WeChat's databases at each call. WeChat may not have written the message to disk yet. | Wait a few seconds and call again. |
+| A page has fewer items than `limit` and `scan_incomplete` is `true` | The scan stopped near the end of the call budget. | Call again with `next_cursor`. Items are not lost or repeated. |
+| `archive-status` shows `next_action` `restart_server` | No archive existed when `serve` started, so no archive watcher started. The tools do not need it. | Nothing, unless you use the archive commands. |
+| Search returns no results | Matching is a literal substring, after Unicode normalization and case folding. It is not fuzzy or semantic. The query is at most 256 characters. | Try a shorter word. Check the filters (`conversation_id`, `start`, `end`, `type`). Check `coverage` and `text_index_status` in the `status` tool. |
 | A message you saw on your phone is absent | Messages that never synced to this Mac do not exist locally. `complete_phone_history` is always `false`. | Nothing to fix. The bridge reports what the Mac holds. |
 | An image arrives as a labeled thumbnail or source bytes | The original is WXGF with no decoder installed, WXGF with an alpha layer or more than one picture, another animated or HEVC image, or not downloaded to this Mac. The bridge never swaps a thumbnail in for an original. | Read `availability` and `diagnostic_code` on the attachment. See [compatibility.md](compatibility.md). |
-| WeChat updated and nothing works | The new build may have changed its schema. | Run `doctor` and `archive-status`. An unlisted build with an unchanged schema keeps working provisionally. If refresh reports `unsupported_build`, wait for a project update. |
+| WeChat updated and nothing works | The new build may have changed its schema. | Run `doctor` and the `status` tool. An unlisted build with an unchanged schema keeps working provisionally. If `status` reports `source_error` `unsupported_build`, wait for a project update. |
 
 ## What not to do
 

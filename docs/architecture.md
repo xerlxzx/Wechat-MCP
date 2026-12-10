@@ -1,20 +1,21 @@
 # Architecture
 
 `wechat-bridge` is a local, read-only, one-directional pipeline from WeChat's
-encrypted local databases to a private archive and a stdio MCP server. This page
-describes the code as implemented; update it in the same change as any
-structural code change.
+encrypted local databases to a stdio MCP server. Each tool call reads the
+databases at that time. The older private archive is still in the code for one
+release, but no tool reads it. This page describes the code as implemented;
+update it in the same change as any structural code change.
 
 ```mermaid
 flowchart LR
     S[setup/<br/>one-time key capture] -.keys.json.-> K
     D[(WeChat SQLCipher DBs + WAL)] --> K[source/<br/>discovery · keys · reader]
     K --> A[adapters/<br/>builds 270102 · 270135 · 270348 mappings]
-    A --> R[archive/<br/>generations · reconcile · watcher]
-    R --> I[search/<br/>index · repository · cursor]
+    A --> L[search/<br/>live · query · cursor]
+    A -.-> R[archive/<br/>legacy, no tool reads it]
     F[(WeChat media files)] --> T[attachments/<br/>mapping · resolver · images]
     A --> T
-    I --> M[mcp/<br/>service · server]
+    L --> M[mcp/<br/>service · server]
     T --> M
     M --> C[MCP client over stdio]
     A --> P[proof.py<br/>acceptance gate]
@@ -30,8 +31,8 @@ invariant; read it before editing the module.
 | --- | --- | --- |
 | `source/` | Lowest layer above `core/`. Inventory DB identities without decrypting; hold exact per-database keys; run read-only, query-only, authorizer-restricted, deadline-bounded SQLCipher transactions. Never merges WAL pages manually. Read the installed build and version from `Info.plist` and hold the supported build table. | `discovery`, `keys`, `native` (ctypes bindings), `reader`, `release` |
 | `adapters/` | Interpret source rows for the listed builds (`SUPPORTED_RELEASES` in `source/release.py`: 270102 and 270135 of WeChat 4.1.15, 270348 of WeChat 4.2.0), and provisionally for an unlisted 4.x build whose interpreted schema matches the recorded one (see [compatibility.md](compatibility.md#provisional-builds)). Bounded schema observation and identifier whitelisting; decode messages, replies, protobuf wire data; derive stable opaque IDs from a private persisted identity secret. Unmapped/malformed records keep their source identity and are reported, never dropped. | `wechat_4_1`, `schema`, `messages`, `replies`, `identity`, `wire`, `models` |
-| `archive/` | Private owner-only SQLite archive (separate from the source). Full bounded reconciliation into a *generation*; publish only a complete, stable-source generation via one atomic pointer. Failed/interrupted imports keep the prior generation; current + previous are retained. | `store`, `importer`, `reconcile`, `watcher` |
-| `search/` | FTS index built inside the import transaction; NFKC/casefold literal substring matching over Unicode unigrams/bigrams; small indexed queries with no decryption or import at query time; authenticated opaque cursors bound to method, filters, limit and a pinned generation. | `index`, `tokenize`, `repository`, `cursor` |
+| `archive/` | Legacy: kept for one release so its numbers can be compared, and no tool reads it. Private owner-only SQLite archive (separate from the source). Full bounded reconciliation into a *generation*; publish only a complete, stable-source generation via one atomic pointer. Failed/interrupted imports keep the prior generation; current + previous are retained. | `store`, `importer`, `reconcile`, `watcher` |
+| `search/` | `live` answers every tool from the source at call time: a fresh adapter per call, in-memory caches keyed by database stat signatures, incremental message and attachment ID indexes that rebuild once before a not-found error, search through WeChat's own text index confirmed on the decoded text, and pages that stop near the call deadline with `scan_incomplete`. `query` holds the shared validation. Authenticated opaque cursors hold a sort value and an opaque ID, bound to method, filters and limit. `index` and `repository` serve the legacy archive. | `live`, `query`, `cursor`, `tokenize`, `index`, `repository` |
 | `attachments/` | Exact resource/hardlink joins on tested layouts; no-follow descriptor reads pinned beneath the account's media roots with size/digest/streaming SHA-256 checks; static image decoding; media key material is separate from database keys. | `mapping`, `resolver`, `images`, `models` |
 | `mcp/` | `service` produces verified bounded bytes and safe status independently of protocol; `server` exposes ten typed read-only tools over stdio (stdout is protocol only). See [mcp.md](mcp.md). | `service`, `server` |
 | `setup/` | One-time key capture, never called by retrieval. Expiring plan → ad-hoc-signed *copy* of WeChat under Apple LLDB → page-authenticated, natively verified keys → idempotent recovery. See [setup.md](setup.md). | `prepare`, `capture`, `lldb_capture`, `recovery`, `lock`, `system` |
@@ -48,6 +49,7 @@ orchestrate:
 | `core/config.py` | Frozen `Config`; owner-only, symlink-rejecting, `O_NOFOLLOW`, size-bounded, atomic (temp + rename + fsync under `flock`) private-state I/O. Rejects state inside the repository (`state_inside_repository`); the guard runs in `create_config` and only means something for a source checkout. |
 | `core/errors.py` | `BridgeError(code)`. Public output is a code, never source material. |
 | `core/next_action.py` | The fixed `next_action` vocabulary and the table that maps each error code to one action (see [mcp.md](mcp.md#next-action)). |
+| `core/budget.py` | The per-call deadline (10 s). Source reads stop at the call deadline with `call_timeout`; long scans check `soft_expired()` to return a partial page in time. |
 | `core/limits.py` | Public query-contract limits (values in [mcp.md](mcp.md#limits)). Other bounds live next to the code that uses them. |
 | `core/validate.py` | Shared strict input validators raising a caller-chosen `BridgeError` code. |
 | `core/serialize.py` | The single compact JSON encoding for archive storage and MCP text. |
@@ -87,13 +89,13 @@ Private state lives outside the repository, by default in
 
 | Path | Contents |
 | --- | --- |
-| `config.json`, `inventory.json` | Selected account root and native library path; discovered DB identities |
+| `config.json`, `inventory.json` | Selected account root and native library path; discovered DB identities, written only when they change |
 | `keys.json` | Verified per-database keys. Never print, copy or commit. |
 | `identity.json` | Identity secret. Deleting it changes every stable ID. |
 | `image-material.json` | Optional explicit image-key candidates; when absent, material is derived from known app-data locations |
 | `ui-automation.json` | Optional `{"version": 1, "enabled": true\|false, "mode": "background"\|"focus"}` switch for the `reveal` helper; absent or unreadable means off, and a missing mode means `background` |
-| `adapter-schemas.json` | Schema observation written each time an adapter opens |
-| `archive.sqlite3` (+ WAL/SHM) | Archive generations and search index |
+| `adapter-schemas.json` | Schema observation, written only when the observed shapes change |
+| `archive.sqlite3` (+ WAL/SHM) | Legacy archive generations and search index; no tool reads it |
 | `setup/<plan-id>/`, `setup/active.json` | Setup plans, journals, capture diagnostics; the plan that owns setup now |
 | `proofs/<uuid>.json` | Private proof evidence |
 | `.lock`, `.archive-import.lock`, `.archive-watcher.lock`, `.setup.lock` | `flock` files, described under [Locks](#locks) |
@@ -120,7 +122,10 @@ holder leaves no stale lock.
 ## Key contracts
 
 - **Source reads:** read-only flags, `query_only`, restrictive authorizer, 2 s
-  busy timeout, 5 s query deadline, 8 MiB result cap (`result_too_large`).
+  busy timeout, 5 s query deadline, 8 MiB result cap (`result_too_large`). A
+  statement also stops at the call deadline (`call_timeout`); transaction
+  control statements are exempt so a rollback always runs. A locked database
+  is `source_busy`.
   SQLite may coordinate through the `-shm` file (shared-memory coordination,
   not a write to database content).
   Per-database observation times; no atomic account-wide snapshot is claimed.
@@ -145,7 +150,15 @@ holder leaves no stale lock.
   salt on a row flagged replaced, `verify-keys` restores the verified key's ID
   once that key opens the file, unless another row owns that ID. That run still
   reports `replaced` (exit 2); the next run reports `verified`.
-- **Generations:** a refresh either publishes a complete generation or leaves the
+- **Live reads:** every tool call runs in a 10 s budget (`core/budget.py`).
+  `mcp/service.py` retries `source_busy` and `source_changed` at most twice,
+  after 150 ms and 600 ms (each with jitter), and only while 1.5 s of the
+  budget remain. Each try opens a fresh adapter, so a new shard or a replaced
+  database is seen at once. Caches live in memory only and never hold keys.
+  A cache hit is a candidate: the row is decoded and its ID computed again
+  before it is returned. Opaque IDs are byte-identical to v0.2.0; a frozen
+  synthetic account in `tests/support/golden_ids.json` pins them.
+- **Generations (legacy archive):** a refresh either publishes a complete generation or leaves the
   previous one active and marks status stale. A missing established message
   shard (`source_shard_missing`) or an unmapped message table
   (`message_table_mapping_incomplete`) blocks
@@ -155,7 +168,7 @@ holder leaves no stale lock.
   reconciliation restarts the full bounded scan and does not resume batches.
   Resuming would be an optimization for large archives. Its gain is unmeasured,
   so the bridge restarts for correctness.
-- **Watcher:** polls DB/WAL metadata (1 s debounce) and runs a full reconcile every
+- **Watcher (legacy archive):** polls DB/WAL metadata (1 s debounce) and runs a full reconcile every
   60 s while the source is changing. A reconcile that finds the source untouched
   doubles the next interval, up to one hour, and a source change restores 60 s,
   since every refresh rewrites the whole archive. Every attempt is followed by

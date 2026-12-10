@@ -36,10 +36,8 @@ shard, so it differs between accounts (see [compatibility.md](compatibility.md))
 7. Follow `next_action` in the output. `ask_user_consent_for_setup` means
    rule 1 applies: ask first. No `next_action` runs setup by itself. The words
    are listed in [mcp.md](mcp.md#next-action).
-8. Claude Code: run `setup run` and the first `archive-refresh` with a Bash
-   timeout of 600000 ms. Do not start either command again while it runs. A
-   second `setup run` returns `setup_busy`, and a second refresh returns
-   `archive_refresh_in_progress`.
+8. Claude Code: run `setup run` with a Bash timeout of 600000 ms. Do not start
+   it again while it runs. A second `setup run` returns `setup_busy`.
 9. Codex: the steps that need the network (`git clone`, `brew install`,
    `uv sync`) or write outside the workspace (the project folder, the state
    directory, Homebrew, `lldb` during setup) run only after the person
@@ -52,7 +50,7 @@ shard, so it differs between accounts (see [compatibility.md](compatibility.md))
 | --- | --- |
 | `wechat-bridge verify-keys` exits 0 with `"ready": true` | Do not run setup. Go to [After setup](#after-setup). |
 | `setup_required` (no `keys.json`) | Run setup, but only on WeChat 4.1.15 build 270102 or 270135. Setup refuses every other build. |
-| `key_coverage_incomplete` or `verify-keys` exits 2 | Run `verify-keys` once more. If a required database still has no verified key (WeChat created a new message shard, for example), run setup on 4.1.15 build 270102 or 270135. On any other build, do not run setup. The bridge keeps the last complete archive until a project update validates setup on that build. |
+| `key_coverage_incomplete` or `verify-keys` exits 2 | Run `verify-keys` once more. If a required database still has no verified key (WeChat created a new message shard, for example), run setup on 4.1.15 build 270102 or 270135. On any other build, do not run setup. The tools return this code until a project update validates setup on that build. |
 | `unsupported_build` | Do not run setup. The installed build is not supported yet. Setup cannot fix this. |
 | WeChat 4.2.0 build 270348, or any build other than 4.1.15 build 270102 or 270135 | Do not run setup. Setup refuses it with `setup_build_unvalidated`, also when `setup_required` or `key_coverage_incomplete` appears. |
 
@@ -264,7 +262,7 @@ automatically. Both forms exit 2.
 | `setup_busy` | `setup run`, `setup recover` | Another setup or recovery process holds the lock. Wait for it to finish. |
 | `setup_recovery_required` | `setup run` | An earlier plan is unrecovered. Run `setup recover --plan-id <that plan>` first. |
 | `setup_copy_exists`, `invalid_setup_copy` | `setup run` (status) | The plan directory already holds a copy. Run `setup recover` for that plan, then `setup prepare` again. |
-| `unsupported_build` | `archive-refresh`, `inspect-schema`, `serve` watcher | See [When to run setup](#when-to-run-setup). Do not retry setup. |
+| `unsupported_build` | Every tool, `search`, `inspect-schema`, `archive-refresh` | See [When to run setup](#when-to-run-setup). Do not retry setup. |
 | `status: partial_coverage` | `setup run` | Some required databases lack a verified key. Existing keys stay. Run `verify-keys`, then `setup prepare` and `setup run` once more. If it repeats, stop and report. |
 | `status: capture_timeout` | `setup run` | 150 s passed with no keys. Ask the person to confirm any login prompt in the WeChat window. Prepare and run again. |
 | `status: capture_process_ended` | `setup run` | The copy exited or crashed before it yielded keys. Prepare and run again once. If it repeats, stop and report. |
@@ -300,33 +298,28 @@ An unrecovered plan blocks new plans (`setup_recovery_required`). The
 
 ## After setup
 
-1. Import the history into the private archive. The first import is explicit
-   and can take a minute or more:
+1. No import step is needed. The tools read WeChat's databases at each call.
+   To check from the terminal, run a search for a word you know is in your
+   chats:
 
    ```sh
-   uv run wechat-bridge archive-refresh
-   uv run wechat-bridge archive-status
+   uv run wechat-bridge search "hello" --limit 1
    ```
 
-   `archive-refresh` prints `"status": "complete"` and exits 0. If it prints
-   `"status": "failed"`, read its `error` code: `source_changed` means WeChat
-   wrote data during the import (run it again), and
-   `archive_refresh_in_progress` means another refresh is running (wait and
-   retry). If it prints `unsupported_build` with a `reason`, see
-   [Provisional builds](compatibility.md#provisional-builds).
-   `archive-status` exits 0 when `ready_for_local_queries` is `true`. It also
-   shows `adapter_version` (ending in `+provisional` for a provisional build)
-   and `last_refresh_reason` (`null` unless an unlisted build was refused).
-   Right after the first import its `next_action` is `restart_server`,
-   because no `serve` watcher runs yet. Steps 2 and 3 start one.
+   It prints matching messages as JSON and exits 0. If it prints
+   `unsupported_build` with a `reason`, see
+   [Provisional builds](compatibility.md#provisional-builds). If it prints
+   `text_index_unavailable`, search cannot read WeChat's text index; the other
+   tools still work (see [troubleshooting.md](troubleshooting.md)).
 
 2. Register the MCP server with your client. Use the exact commands in
    [mcp.md](mcp.md#launching).
 
 3. Start a new client session so it loads the tool, then call the
    `wechat_bridge` `status` tool. Success: the result is not an error and
-   shows `"ready_for_local_queries": true`. A result with `isError` set
-   carries the blocking code and its `next_action`. Do not report the
+   shows `"ready_for_local_queries": true`. It also shows `adapter_version`
+   (ending in `+provisional` for a provisional build). A result with `isError`
+   set carries the blocking code and its `next_action`. Do not report the
    connection as working until that call succeeds.
 
 Do not run setup again while `verify-keys` passes. A WeChat update that keeps

@@ -91,7 +91,9 @@ stable ID); `src/wechat_bridge/setup/`; and adding or upgrading a dependency
 - `src/wechat_bridge/setup/lldb_capture.py` must stay standard-library only,
   import nothing from the package and stay compatible with Apple's system
   Python.
-- Queries read indexed archive data only; never decrypt or import at query time.
+- Queries read the source databases at call time, read-only, through
+  `source/reader.py` and inside the call budget. They never write to WeChat's
+  files and keep message data in memory only.
 
 ## Adding support for a new WeChat build
 

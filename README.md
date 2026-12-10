@@ -37,7 +37,7 @@ search field.
   before the update.
 - Any other 4.x build runs provisionally while its database layout matches the
   layout recorded by the last successful open on this Mac. If it does not
-  match, the bridge reports `unsupported_build` and keeps the last archive.
+  match, the bridge reports `unsupported_build`.
 - A new install on any build other than 270102 or 270135 must stop. It has no
   saved keys, and setup refuses the build. Wait for a project update.
 
@@ -79,7 +79,7 @@ use the matching commands below. Tell me the result of each step in one line.
    `git -C ~/Wechat-MCP checkout v0.2.0`. If a git command fails, stop and
    tell me. Read README.md, docs/setup.md and docs/mcp.md in that folder. Run
    every later command inside ~/Wechat-MCP, except the registration in
-   step 7.
+   step 6.
 2. Install: run `brew install sqlcipher` if sqlcipher is missing, then
    `uv sync --locked`. Success: exit code 0.
 3. Check: run `uv run wechat-bridge doctor`, then
@@ -109,12 +109,7 @@ use the matching commands below. Tell me the result of each step in one line.
    and verify-keys prints `"ready": true` and exits 0. If a step fails,
    follow the recovery section of docs/setup.md
    (`setup recover --plan-id <plan_id>`). Never end a process by name.
-6. Import: run `uv run wechat-bridge archive-refresh`, then
-   `uv run wechat-bridge archive-status`. Success: archive-refresh prints
-   `"status": "complete"` and exits 0, and archive-status prints
-   `"ready_for_local_queries": true` and exits 0. Its `next_action` is
-   `restart_server` at this point. That is expected; step 8 covers it.
-7. Connect: register the server from my work folder (the folder where you
+6. Connect: register the server from my work folder (the folder where you
    started, not ~/Wechat-MCP). Use the exact command in docs/mcp.md, with the
    name `wechat_bridge`, the absolute path
    `$HOME/Wechat-MCP/.venv/bin/wechat-bridge` and the arguments
@@ -123,27 +118,25 @@ use the matching commands below. Tell me the result of each step in one line.
    `claude mcp add --scope local`, which makes it available in this folder
    only. Codex: `codex mcp add`, which registers it for every Codex session on
    this Mac. Tell me that.
-8. Finish: tell me to start a new session and to ask it to call the
+7. Finish: tell me to start a new session and to ask it to call the
    wechat_bridge `status` tool. Success: the result is not an error and shows
    `"ready_for_local_queries": true`. Do not claim the connection works until
    that tool call succeeds.
 
 How to read results:
-- `doctor`, `archive-status`, a failed `archive-refresh`, every error and the
-  `status` tool carry `next_action`, one word. Follow it. `run_discover`,
-  `run_verify_keys`, `run_archive_refresh` and `run_setup_recover`: run that
-  command. `install_requirements`: ask me, then install the missing tool.
-  `ask_user_consent_for_setup`: go to step 5 and ask me first.
-  `retry_later`: wait, then retry once. `restart_server`: tell me to start a
-  new session. `select_account`, `ask_user`, `wait_for_project_update` and
-  `stop_and_report`: stop and tell me the code. docs/mcp.md lists every word.
+- `doctor`, `verify-keys`, every error and the `status` tool carry
+  `next_action`, one word. Follow it. `run_discover`, `run_verify_keys` and
+  `run_setup_recover`: run that command. `install_requirements`: ask me, then
+  install the missing tool. `ask_user_consent_for_setup`: go to step 5 and ask
+  me first. `retry_later`: wait, then retry once. `select_account`,
+  `ask_user`, `wait_for_project_update` and `stop_and_report`: stop and tell
+  me the code. docs/mcp.md lists every word.
 
 Long commands:
-- Claude Code: run `setup run` and the first `archive-refresh` with a Bash
-  timeout of 600000 ms. They can take several minutes.
+- Claude Code: run `setup run` with a Bash timeout of 600000 ms. It can take
+  several minutes.
 - Do not start a command again while it still runs. A second `setup run`
-  returns `setup_busy`, and a second refresh returns
-  `archive_refresh_in_progress`.
+  returns `setup_busy`.
 - Codex: the clone, `brew install` and `uv sync` need the network, and most
   steps write outside the folder where you started (~/Wechat-MCP, the
   WeChat Bridge state folder, Homebrew). Setup also runs lldb. Codex asks me
@@ -151,7 +144,7 @@ Long commands:
   change the sandbox settings.
 
 Rules for the whole task:
-- Never run key setup again for ordinary searches, refreshes or questions.
+- Never run key setup again for ordinary searches or questions.
   Saved keys serve those.
 - Never print, copy, log or commit keys, the identity file or anything in the
   WeChat Bridge state folder.
@@ -164,8 +157,9 @@ Rules for the whole task:
 
 Your agent checks what your Mac has and downloads the project. After you
 agree, it installs what is missing. It checks your WeChat version, asks for
-your go-ahead and runs key capture. Then it imports your history into a
-private archive on your Mac and registers the server for itself.
+your go-ahead and runs key capture. Then it registers the server for itself.
+The server reads your history from WeChat's own files each time your
+assistant asks, so new messages show up without an import.
 
 You still have a few things to do:
 
@@ -308,24 +302,15 @@ key. If the command prints the error `setup_required`, no key file exists yet.
 Repeat step 5. If `ready` is `false`, read `issues` and see
 [Troubleshooting](#troubleshooting).
 
-### 7. Import your history
-
-```sh
-uv run wechat-bridge archive-refresh
-```
-
-This builds a private, searchable copy of your history on your Mac. The first
-run takes anywhere from seconds to a few minutes, depending on how much history
-you have. You should see `"status": "complete"`.
-
-### 8. Try a search in the terminal
+### 7. Try a search in the terminal
 
 ```sh
 uv run wechat-bridge search "hello" --limit 5
 ```
 
 You should see matching messages as text. Replace `hello` with any word you
-know appears in your chats. Chinese text works too.
+know appears in your chats. Chinese text works too. Search reads WeChat's own
+files at that moment, so there is no import step.
 
 ## Connect it by hand
 
@@ -386,20 +371,19 @@ uv sync --locked
 
 Then start new agent sessions so they run the new version of the server. The
 server's path stays the same, so the registration still works. The saved keys
-stay in place, so you do not need to run setup again. If
-`uv run wechat-bridge archive-status` then shows a `next_action` other than
-`none`, follow it.
+stay in place, so you do not need to run setup again. If the `status` tool
+then shows a `next_action` other than `none`, follow it.
 
-After an update to 0.2.0, the previous archive generation keeps the old text
-of group system notices until the next refresh replaces it. To clear it, run
-`uv run wechat-bridge archive-refresh` twice: start the second run after the
-first one completes.
+From 0.3.0 the tools read WeChat's databases at each call and no longer use
+the archive. An archive from an earlier version stays in the private folder
+and is not read. Keep it for now; a later release removes the archive
+commands.
 
 ## Try it
 
 Ask your assistant:
 
-- "Use wechat_bridge to check whether my WeChat archive is up to date."
+- "Use wechat_bridge to check whether it can read my WeChat history."
 - "Search my WeChat for messages that mention the word invoice."
 - "List my group chats and show the five with the newest messages."
 - "Show the conversation around that message, ten messages before and after."
@@ -421,7 +405,7 @@ chats.
   the model behind it, and a message could contain text that tries to give the
   assistant instructions. The bridge labels every result as data. What your
   assistant does next is still up to you.
-- Keys and archive live in one private folder,
+- Keys, and any archive from an earlier version, live in one private folder,
   `~/Library/Application Support/WechatBridge`, and only your Mac user account
   can open it. Anyone who can read that folder can read your chat history. Keep
   FileVault (disk encryption) on. Do not share the folder or upload it, and
@@ -459,10 +443,10 @@ recovery, you can delete it yourself. Ordinary reads use the `keys.json` file
 in the folder root. Leave the rest of `setup/` in place until `setup recover`
 has finished for that plan.
 
-A backup tool such as Time Machine copies the private folder with the archive
-and the keys. Exclude the whole `~/Library/Application Support/WechatBridge`
-folder from backups (System Settings > General > Time Machine > Options). From
-the terminal, run
+A backup tool such as Time Machine copies the private folder with the keys
+and any archive from an earlier version. Exclude the whole
+`~/Library/Application Support/WechatBridge` folder from backups (System
+Settings > General > Time Machine > Options). From the terminal, run
 `tmutil addexclusion "$HOME/Library/Application Support/WechatBridge"`. See
 [SECURITY.md](.github/SECURITY.md).
 
@@ -507,7 +491,7 @@ WeChat.
 | --- | --- |
 | `"sqlcipher_available": false` in `doctor` output | Run `brew install sqlcipher`, then `doctor` again. Without Homebrew, run `uv run python scripts/build_sqlcipher.py` (needs `brew install openssl@3`) |
 | Error `invalid_private_state` | The configuration file is missing. Run `uv run wechat-bridge discover` first. It creates `config.json`, and every command except `doctor` and `discover` needs it |
-| Error `unsupported_build` from `archive-refresh`, `inspect-schema` or `serve` | Your WeChat version is not supported yet. Do not downgrade. Wait for a project update. `verify-keys` does not check the build |
+| Error `unsupported_build` from a tool, `inspect-schema` or `search` | Your WeChat version is not supported yet. Do not downgrade. Wait for a project update. `verify-keys` does not check the build |
 | Error `setup_prerequisites_missing` from `setup prepare` | This Mac is not Apple silicon, or the command is running as root. Run it as your normal user on an Apple silicon Mac |
 | Error `setup_command_failed` from `setup prepare` | A system tool failed, most often because the Apple developer tools (which provide the `lldb` debugger) are missing. Run `xcode-select --install`, then `setup prepare` again |
 | Error `client_exit_required` | WeChat is still running. Quit it (check the menu bar and Dock), then rerun `setup run` |
@@ -520,10 +504,10 @@ WeChat.
 | `recovery_status` is `manual_restore_required` | Quit any extra WeChat window yourself, then run `uv run wechat-bridge setup recover --plan-id PLAN_ID` |
 | Error `setup_required` | The key file is missing. Run step 5, on WeChat 4.1.15 builds 270102 or 270135 only. On any other build, setup refuses with `setup_build_unvalidated` |
 | Error `key_coverage_incomplete` | A required database has no verified key. Run `verify-keys`, then step 5 if it still fails |
-| Error `archive_refresh_in_progress` | Another refresh is running. Wait a minute and try again |
-| `archive-refresh` fails with `source_changed` | WeChat wrote data during the import. Run `archive-refresh` again. The earlier archive stays in use |
+| Error `text_index_unavailable` from a search | Search cannot read WeChat's text index. Read `reason`; for `key_missing`, run `verify-keys`. Reading conversations still works |
+| A page has `"scan_incomplete": true` | The scan stopped near the time limit of one call. Ask again with its `next_cursor`; nothing is lost |
 | Assistant says it has no `wechat_bridge` tools | Run `claude mcp list` or `codex mcp list`, and start a new session |
-| Results look old | Ask the assistant to check status, or run `archive-refresh` |
+| A new message is missing | WeChat may not have saved it yet. Ask again in a few seconds |
 | WeChat updated and nothing works | A new build changes what is supported. Run `doctor`, then see `unsupported_build` above |
 
 [docs/troubleshooting.md](docs/troubleshooting.md) covers more codes. To remove the
@@ -533,8 +517,8 @@ The CLI prints errors as `{"error": "<code>", "next_action": "<action>"}`. A
 `status` value appears in the JSON that `setup run` prints. `verify-keys`
 prints `ready` and exits with `2` when it is not `true`.
 
-Run `uv run wechat-bridge archive-status` at any time for a short coverage and
-freshness report. The report contains counts and no message text.
+Ask the assistant to call the `status` tool at any time for a short readiness
+and coverage report. The report contains counts and no message text.
 
 ## Current capabilities
 
@@ -608,12 +592,12 @@ The state directory defaults to `~/Library/Application Support/WechatBridge`
 | `inspect-schema` | Validate the tested build's required column mappings |
 | `setup prepare` / `setup run --plan-id ID` / `setup recover --plan-id ID` | One-time key capture and its recovery |
 | `verify-keys [--manifest PATH]` | Re-authenticate saved keys against each database |
-| `archive-refresh` | Full reconciliation into a new archive generation |
-| `archive-status` | Coverage and freshness |
-| `archive-watch [--debounce-seconds N] [--reconcile-seconds N]` | Watch DB/WAL changes and reconcile on a timer |
-| `search-index` | Build the search index for an existing archive |
-| `search QUERY [--limit N]` | Print matching message excerpts |
-| `serve [--no-watch]` | Run the MCP server over stdio |
+| `archive-refresh` | Legacy: full reconciliation into a new archive generation; no tool reads the archive |
+| `archive-status` | Legacy: archive coverage and freshness |
+| `archive-watch [--debounce-seconds N] [--reconcile-seconds N]` | Legacy: watch DB/WAL changes and reconcile the archive on a timer |
+| `search-index` | Legacy: build the search index for an existing archive |
+| `search QUERY [--limit N]` | Print matching message excerpts, read live through WeChat's text index |
+| `serve [--no-watch]` | Run the MCP server over stdio; `--no-watch` skips the legacy archive watcher |
 | `ui-automation on\|off\|status\|probe [--mode background\|focus]` | Turn the optional WeChat-opening helper on or off (off by default); `background` never takes focus; on WeChat 4.2 `background` does not work, so try `ui-automation on --mode focus` (untested on 4.2); `probe` is a read-only diagnostic |
 | `reveal MESSAGE_ID` | Open the conversation of a message in WeChat; needs the helper on and Accessibility permission |
 | `prove --selection PATH` | Source-acceptance proof against a private selection (maintainer tool) |
@@ -655,8 +639,8 @@ src/wechat_bridge/
   source/       discovery, key manifest, native SQLCipher bindings, read-only reader
   adapters/     per-build interpretation: schema, messages, replies, identity
   attachments/  resource mapping, file/image resolution, decoding, caches
-  archive/      private archive, generations, importer, reconcile, watcher
-  search/       FTS index, repository queries, cursors
+  archive/      legacy private archive, generations, importer, reconcile, watcher
+  search/       live queries, shared validation, cursors; legacy FTS index and archive queries
   mcp/          protocol-independent service and stdio server
   setup/        one-time key capture, recovery (incl. LLDB helper)
   cli.py        wechat-bridge entry point
