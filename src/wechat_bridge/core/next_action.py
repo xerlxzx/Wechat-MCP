@@ -53,10 +53,12 @@ _GROUPS = {
         "invalid_generation", "invalid_offset", "content_too_large", "result_limit", "invalid_watch_interval",
         "invalid_proof_selection", "synthetic_selection_not_allowed", "unsupported_attachment_kind",
         "conversation_not_found", "contact_not_found", "message_not_found", "attachment_not_found",
-        "group_not_found"),
+        "group_not_found", "cdn_output_refused"),
     "ask_user": (
         "source_not_found", "source_unreadable", "ui_automation_disabled", "ui_automation_permission_missing",
-        "wechat_window_unavailable", "ui_automation_unverified", "conversation_name_unavailable"),
+        "wechat_window_unavailable", "ui_automation_unverified", "conversation_name_unavailable",
+        # The experimental CDN download: only the person turns it on, in a terminal.
+        "cdn_download_disabled", "cdn_enable_requires_terminal", "cdn_enable_cancelled", "cdn_output_exists"),
     "wait_for_project_update": (
         "unsupported_build", "setup_build_unvalidated", "unsupported_schema", "unsupported_cipher_version",
         "unsupported_archive_schema"),
@@ -86,7 +88,10 @@ _GROUPS = {
         "attachment_unavailable", "malformed_image", "malformed_image_header", "unsupported_image_format",
         "image_dimensions_limit", "decoded_image_too_large", "image_key_ambiguous", "image_key_mismatch",
         "image_key_unavailable", "image_material_limit", "image_material_unreadable", "invalid_image_material",
-        "wxgf_decode_failed", "internal_error"),
+        "wxgf_decode_failed", "internal_error",
+        # The experimental CDN download: never retried automatically, so an agent cannot loop on the network.
+        "cdn_fields_missing", "cdn_url_refused", "cdn_request_failed", "cdn_too_large", "cdn_decrypt_failed",
+        "cdn_write_failed"),
 }
 
 ERROR_ACTIONS = {code: action for action, codes in _GROUPS.items() for code in codes}
