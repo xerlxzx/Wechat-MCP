@@ -12,7 +12,7 @@ from tests.integration.test_mcp_service import service_case
 from tests.support.images import png
 
 TOOLS = {'status', 'list_conversations', 'list_contacts', 'get_group', 'search_messages',
-         'get_messages', 'get_context', 'list_attachments', 'list_missing_attachments', 'get_attachment'}
+         'get_messages', 'get_context', 'list_attachments', 'list_missing_attachments', 'get_attachment', 'sql'}
 
 
 async def exercise(client):
@@ -101,7 +101,7 @@ def test_real_stdio_subprocess_handshake_delivery_and_reconnect(tmp_path):
             async with Client(stdio_client(parameters)) as client:
                 await exercise(client)
             async with Client(stdio_client(parameters)) as client:
-                assert len((await client.list_tools()).tools) == 10
+                assert len((await client.list_tools()).tools) == len(TOOLS)
                 assert (await client.call_tool('status', {})).structured_content['active_generation'] is not None
     asyncio.run(scenario())
 

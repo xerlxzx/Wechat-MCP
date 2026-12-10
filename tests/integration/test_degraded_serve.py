@@ -15,7 +15,8 @@ BLOCKED = {'error': 'invalid_private_state', 'next_action': 'run_discover'}
 CALLS = [('list_conversations', {}), ('list_contacts', {}), ('get_group', {'conversation_id': 'conversation_' + ZERO}),
          ('search_messages', {'query': 'x'}), ('get_messages', {'conversation_id': 'conversation_' + ZERO}),
          ('get_context', {'message_id': 'message_' + ZERO}), ('list_attachments', {}),
-         ('list_missing_attachments', {}), ('get_attachment', {'attachment_id': 'attachment_' + ZERO})]
+         ('list_missing_attachments', {}), ('get_attachment', {'attachment_id': 'attachment_' + ZERO}),
+         ('sql', {'query': 'SELECT 1', 'database': 'contact/contact.db'})]
 
 
 def schemas(tools):

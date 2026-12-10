@@ -44,7 +44,8 @@ direction, see [architecture.md](architecture.md).
 ```
 
 Steps 1 to 5 run at import time (`archive-refresh`, or the `serve` watcher).
-Steps 6 and 7 run at query time and never touch the source databases.
+Steps 6 and 7 run at query time and never touch the source databases. The
+`sql` tool is the one exception: it reads the source databases directly.
 
 ## Step by step
 
@@ -141,7 +142,7 @@ Steps 6 and 7 run at query time and never touch the source databases.
 ### 7. MCP response
 
 - **Owner:** `mcp/service.py` (bytes and status, independent of protocol) and
-  `mcp/server.py` (ten typed read-only tools over stdio).
+  `mcp/server.py` (typed read-only tools over stdio).
 - **Does:** validates arguments, calls the repository, resolves attachments on
   demand, and encodes one compact JSON reply. Stdout carries protocol only.
 - **Attachments:** `attachments/resolver` opens the media file with a
@@ -157,11 +158,11 @@ Steps 6 and 7 run at query time and never touch the source databases.
 
 | Boundary | Guarantee | Enforced by |
 | --- | --- | --- |
-| WeChat databases | Opened read-only; no write, no DDL, no `ATTACH` | Flags, `query_only`, authorizer in `source/reader.py` |
+| WeChat databases | Opened read-only; no write, no DDL, no `ATTACH` | Flags, `query_only`, authorizer in `source/reader.py`; for `sql` also the read-only statement check in `adapters/sql.py` |
 | WeChat media | Read through no-follow descriptors; never modified | `attachments/resolver.py` |
 | Private state | Owner-only, symlink-rejecting, atomic writes | `core/config.py` |
-| Query time | No decrypt, no import, no source read | `search/` reads the archive only |
-| MCP surface | Ten read-only tools; no SQL, shell, send or arbitrary path | `mcp/server.py` tool set |
+| Query time | No decrypt, no import, no source read, except the `sql` tool | `search/` reads the archive only; `sql` opens its own reader for each call |
+| MCP surface | Read-only tools; `sql` runs one read-only statement; no shell, send or arbitrary path | `mcp/server.py` tool set |
 
 Setup is the one exception to "never touches WeChat". It launches a signed
 copy of the app under LLDB, once. See [setup.md](setup.md).

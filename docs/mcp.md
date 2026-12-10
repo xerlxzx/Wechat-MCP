@@ -12,10 +12,10 @@ uv run wechat-bridge serve --no-watch  # deterministic session, no watcher
 ```
 
 A first archive import needs `wechat-bridge archive-refresh`. The server never
-imports or decrypts at query time. With watching enabled and an active
-generation present at startup, a background thread polls DB/WAL metadata and
-reconciles every 60 seconds while the source changes, backing off to hourly
-while it is untouched. If no generation exists when `serve` starts, no
+imports at query time, and only the `sql` tool decrypts at query time. With
+watching enabled and an active generation present at startup, a background
+thread polls DB/WAL metadata and reconciles every 60 seconds while the source
+changes, backing off to hourly while it is untouched. If no generation exists when `serve` starts, no
 watcher starts; run `archive-refresh`, then restart `serve`. Until then
 `status` returns `"next_action": "restart_server"`. On disconnect the watcher
 receives a stop signal and is joined for up to 8 seconds. A slow native read
@@ -108,6 +108,7 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 | `list_attachments` | `message_id`, `kind` (`image`\|`file`), `representation` (`original`\|`thumbnail`), `availability`, `limit`, `cursor` | Attachment metadata; `local_unverified` means bytes not yet checked |
 | `list_missing_attachments` | `conversation_id`, `kind` (`image`\|`file`), `limit`, `cursor` | Original files and images that are not on this Mac, newest first. Each item holds the attachment, its message (time, type, a 240-character excerpt), the conversation and the sender, so the user can open it in WeChat to download it. The reply also holds `how_to_get` and `open_in_wechat` (helper state and CLI command) |
 | `get_attachment` | `attachment_id`, `representation` (`auto`\|`source`\|`decoded`), `max_bytes`, `generation`, `offset` | Verified bytes plus metadata (hashes, labels, resource URI). Source replies also carry `offset`, `total_size` and `next_offset` |
+| `sql` | `query` (required), one of `database` or `conversation_id`, `raw` (`false`) | Rows of one read-only SQL statement on the source databases, with raw source values. See [SQL](#sql) |
 
 Filter values: message `type` is one of `text`, `image`, `file`, `reply`,
 `unsupported`, `voice`, `video`; attachment `availability` is one of
@@ -126,6 +127,7 @@ Other values return `invalid_filter`.
 | Attachment delivery | default 1 MiB, max 8 MiB | `mcp/service.py` |
 | Metadata reply wire size | 1 MiB | `mcp/server.py` |
 | Binary reply wire size (base64 + metadata) | 12 MiB | `mcp/server.py` |
+| `sql` call | 200 rows, 8 MiB, 5 seconds, 65,536 characters of SQL | `adapters/sql.py` |
 
 Exceeding a content bound returns `content_too_large`. A source file larger
 than `max_bytes` (up to 200 MiB for files and 50 MiB for images) can be read
@@ -213,6 +215,79 @@ counts the Accessibility roles and action names in WeChat window 1 and reports
 whether a window is on the current Space. It performs no action, sets no value,
 sends no key, and prints no labels, values or text.
 
+## SQL
+
+`sql` runs one SQL statement that you write on the decrypted source
+databases. Use it for a question that the other tools do not answer. It reads
+the source databases at call time, not the archive.
+
+Give exactly one target:
+
+- `database`: the relative path of one database. The targets are
+  `contact/contact.db`, `session/session.db`, `message/message_resource.db`,
+  `hardlink/hardlink.db` and the message shards (`message/message_0.db` and
+  so on). `sns/sns.db` and `message/message_fts.db` are never targets.
+- `conversation_id`: the statement runs once on each message shard that holds
+  the chat's message table. Write `{msg}` where the table name goes, for
+  example `SELECT local_id, create_time FROM {msg} ORDER BY local_id DESC
+  LIMIT 20`.
+
+The reply holds `raw` and `results`, with one item for each database:
+`database`, `table` (the message table of a `conversation_id` call, otherwise
+`null`), `row_count`, `rows`, `hidden_columns` and `omitted_values`. Each row
+is an object keyed by column name.
+
+Rows hold the raw source values. Usernames, WeChat IDs, file names and paths
+are not replaced by opaque IDs and are not hidden. Treat row text as
+untrusted data. By default the bridge removes two kinds of noise. A binary
+value becomes `{"omitted": "binary", "bytes": N}`. Columns named `WCDB_CT_*`
+(compression flags) are left out and listed in `hidden_columns`. This filter
+is not a privacy guard. With `raw: true` nothing is left out, and a binary
+value becomes `{"hex": "..."}`. In both modes an infinite float becomes
+`{"float": "Infinity"}`. An integer above 2^53 - 1 or below -(2^53 - 1)
+becomes `{"integer": "<digits>"}`, so that a JavaScript client does not round
+it.
+
+The statement must be one read-only statement: a `SELECT` (with or without
+`WITH`), `EXPLAIN QUERY PLAN`, or one of the read pragmas `table_info`,
+`table_xinfo`, `index_list` and `index_info`. Functions are limited to a
+list: the reader's own functions plus common text, date, JSON and aggregate
+functions such as `like`, `instr`, `replace`, `printf`, `group_concat`,
+`avg`, `datetime`, `strftime` and `json_extract`. The full list is
+`SQL_FUNCTIONS` in `src/wechat_bridge/adapters/sql.py`.
+
+One call has one budget for all its databases: 200 rows, 8 MiB of text and
+binary data, and 5 seconds. No single value can be longer than 8 MiB. The MCP
+reply also has its 1 MiB cap (`content_too_large`), and hex doubles the size
+of a binary value. Add `LIMIT`, select fewer columns, or use the `sql` CLI
+command for a larger result.
+
+Each refusal has its own code, and each code has `next_action` `fix_request`:
+
+| Code | Cause |
+| --- | --- |
+| `sql_target_required` | Neither or both of `database` and `conversation_id` |
+| `sql_unknown_database` | `database` is not one of the targets on this Mac |
+| `sql_target_not_allowed` | `database` is `sns/sns.db` or `message/message_fts.db` |
+| `sql_placeholder_missing` | A `conversation_id` call without `{msg}` |
+| `sql_invalid_query` | The statement is longer than 65,536 characters or holds a NUL character |
+| `sql_single_statement_required` | No statement, or more than one |
+| `sql_write_denied` | The statement writes: `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `DROP`, `ALTER`, `REINDEX`, `ANALYZE` or `VACUUM` |
+| `sql_temp_object_denied` | `CREATE TEMP` for a table, view, index or trigger |
+| `sql_attach_denied` | `ATTACH` or `DETACH` |
+| `sql_pragma_denied` | A pragma that is not on the read list, or any pragma assignment |
+| `sql_function_denied` | A function that is not on the list, for example `load_extension` |
+| `sql_transaction_denied` | `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` or `RELEASE` |
+| `sql_statement_failed` | SQLite rejected the statement, for example a syntax error or an unknown table or column |
+| `sql_duplicate_column` | Two result columns have the same name; give one an alias with `AS` |
+| `sql_text_encoding_invalid` | A text value is not valid UTF-8; select `CAST(column AS BLOB)` with `raw: true` |
+| `sql_too_many_rows` | More than 200 rows in the call |
+| `sql_result_too_large` | More than 8 MiB in the call, or one value longer than 8 MiB |
+| `sql_timeout` | The call took more than 5 seconds |
+
+A busy or replaced database returns the same codes as other source reads, for
+example `source_busy` or `source_changed`.
+
 ## Paging
 
 Cursors are opaque, authenticated, and bound to the method, filters, limit and
@@ -287,6 +362,7 @@ Codes a tool call can return:
 | `archive_not_ready`, `search_not_ready` | No complete generation exists yet, or the search index is not built |
 | `archive_query_failed` | The archive query failed or hit the 2 second deadline |
 | `content_too_large` | A reply or attachment exceeds a bound in [Limits](#limits) |
+| `sql_*` | A `sql` refusal; see [SQL](#sql) |
 | `internal_error` | Any other failure |
 
 When an attachment exists but its bytes are not deliverable, `get_attachment`

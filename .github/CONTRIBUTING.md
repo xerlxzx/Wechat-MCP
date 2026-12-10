@@ -99,6 +99,8 @@ stable ID); `src/wechat_bridge/setup/`; and adding or upgrading a dependency
   import nothing from the package and stay compatible with Apple's system
   Python.
 - Queries read indexed archive data only; never decrypt or import at query time.
+  The one exception is the `sql` tool, which reads the source databases through
+  its own read-only reader (`adapters/sql.py`).
 
 ## Adding support for a new WeChat build
 

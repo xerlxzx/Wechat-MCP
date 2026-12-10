@@ -37,6 +37,8 @@ def load_native(path: Path) -> C.CDLL:
             "sqlite3_set_authorizer": ([C.c_void_p, AUTHORIZER, C.c_void_p], C.c_int),
             "sqlite3_progress_handler": ([C.c_void_p, C.c_int, PROGRESS, C.c_void_p], None),
             "sqlite3_enable_load_extension": ([C.c_void_p, C.c_int], C.c_int),
+            "sqlite3_stmt_readonly": ([C.c_void_p], C.c_int),
+            "sqlite3_limit": ([C.c_void_p, C.c_int, C.c_int], C.c_int),
         }
         for name, (args, result) in definitions.items():
             fn = getattr(lib, name); fn.argtypes = args; fn.restype = result
