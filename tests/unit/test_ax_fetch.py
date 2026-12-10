@@ -119,14 +119,49 @@ def test_an_existing_chat_window_is_used_and_reported(tmp_path):
     assert labels(ax) == ["target", "download"]
 
 
-@pytest.mark.parametrize("text", [FILE_NAME, FILE_NAME + "\n4 B", "Synthetic Bob\n" + FILE_NAME, FILE_NAME + "\t4 B",
-                                  FILE_NAME + " 4 B", "Synthetic Bob " + FILE_NAME])
-def test_a_label_part_split_at_a_line_break_tab_or_unicode_separator_matches(tmp_path, text):
+@pytest.mark.parametrize("text", [FILE_NAME, FILE_NAME + "\n4 B", FILE_NAME + "\t4 B", FILE_NAME + "\r\n4 B"])
+def test_a_label_that_is_the_file_name_or_the_name_and_a_line_break_or_tab_matches(tmp_path, text):
     case, aid, path = fetch_case(tmp_path)
     one_text = El("AXGroup", El("AXStaticText", value=text), button("Download", label="download"))
     ax = StepAX({50: main_window(*standard_rows())}, callbacks=(opens(one_text), writes(path)))
     assert run_fetch(case, aid, ax)["status"] == "downloaded"
     assert labels(ax) == ["target", "download"]
+
+
+@pytest.mark.parametrize("text,expected", [
+    # The offspace rule: U+2028 and U+2029 are never separators, so the label only starts with the name.
+    (FILE_NAME + "\u2028", {"error": "ui_element_ambiguous", "reason": "file_row_ambiguous"}),
+    (FILE_NAME + "\u20284 B", {"error": "ui_element_ambiguous", "reason": "file_row_ambiguous"}),
+    (FILE_NAME + "\u2029", {"error": "ui_element_ambiguous", "reason": "file_row_ambiguous"}),
+    (FILE_NAME + " 4 B", {"error": "ui_element_ambiguous", "reason": "file_row_ambiguous"}),
+    ("Synthetic Bob\n" + FILE_NAME, {"error": "ui_element_not_found", "reason": "file_not_in_loaded_messages"}),
+    ("Synthetic Bob\u2028" + FILE_NAME, {"error": "ui_element_not_found", "reason": "file_not_in_loaded_messages"}),
+])
+def test_a_label_with_a_unicode_separator_or_a_space_after_the_name_never_matches(tmp_path, text, expected):
+    case, aid, _ = fetch_case(tmp_path)
+    one_text = El("AXGroup", El("AXStaticText", value=text), button("Download", label="download"))
+    ax = StepAX({50: main_window(*standard_rows())}, callbacks=(opens(one_text),))
+    assert error_of(lambda: run_fetch(case, aid, ax)) == expected
+    assert labels(ax) == ["target"]
+
+
+@pytest.mark.parametrize("label", ["Download\u2028", "Download\u2029", "\u2028Download", "Download ", "Download\n"])
+def test_a_control_label_that_differs_by_a_separator_is_not_a_download_control(tmp_path, label):
+    case, aid, _ = fetch_case(tmp_path)
+    ax = StepAX({50: main_window(*standard_rows())}, callbacks=(opens(card(button(label))),))
+    assert error_of(lambda: run_fetch(case, aid, ax)) == {"error": "download_control_missing"}
+    assert labels(ax) == ["target"]
+
+
+def test_the_package_source_holds_no_literal_invisible_separators():
+    # Commit 3255f4f: a literal U+2028 read as a space in review. Separators are written as escapes only.
+    from pathlib import Path
+    import wechat_bridge
+    invisible = {chr(0x2028), chr(0x2029), chr(0x200B), chr(0xFEFF)}
+    found = [(path.name, f"U+{ord(c):04X}") for path in Path(wechat_bridge.__file__).parent.rglob("*")
+             if path.is_file() and path.suffix in (".py", ".swift")
+             for c in invisible & set(path.read_text(encoding="utf-8"))]
+    assert found == []
 
 
 def test_the_file_name_matches_in_nfc():
@@ -367,7 +402,7 @@ def test_the_probe_counts_chat_rows_and_controls_without_text_or_press(tmp_path)
     from wechat_bridge.ui_automation import probe
     case, _, _ = fetch_case(tmp_path)
     window = file_window(text_row("Synthetic caption"), download_card(), card(button("Open")),
-                         El("AXGroup", El("AXStaticText", value="Synthetic Bob " + FILE_NAME),
+                         El("AXGroup", El("AXStaticText", value="Synthetic Bob\u2028" + FILE_NAME),
                             button("Download"), El("AXProgressIndicator")))
     ax = FakeAX({50: main_window(*standard_rows()), 60: window})
     result = probe(case.config, chat=True, ax=ax)

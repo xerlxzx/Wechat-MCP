@@ -10,9 +10,10 @@ non-network path next to the CDN option, and it is UNTESTED on a real WeChat. St
 3. The offspace reveal (offspace.reveal_offspace) presses the chat's recent-chat row once and
    confirms its chat window.
 4. Exactly one chat window shows the chat name, and it holds exactly one message list.
-5. Exactly one row of that list has a label part equal to the file name. Label parts are split at
-   line breaks, tabs and the Unicode line and paragraph separators, never at spaces. Case counts;
-   both sides are NFC. A part that starts with the file name and goes on makes the match ambiguous.
+5. Exactly one row of that list has a label that matches the file name by the offspace row rule
+   (offspace._row_matches): the exact name, or the name followed by a line break or tab
+   (offspace.ROW_SEPARATORS). Case counts; both sides are NFC. Any other label that starts with the
+   file name and goes on makes the match ambiguous.
 6. The row shows no download in progress: no progress indicator and no cancel or pause control.
 7. Exactly one control of that row is a download control: role AXButton, action AXPress, and every
    label it has is in DOWNLOAD_LABELS. The row itself is never pressed: its own press most likely
@@ -25,7 +26,6 @@ Row and control labels are compared in memory only. They never reach a result, a
 a log. DOWNLOAD_LABELS are not verified against a real WeChat: `ui-automation probe --chat` counts
 how many controls match them, without printing any text, so the owner can check them first.
 """
-import re
 import time
 import unicodedata
 from collections import Counter
@@ -41,9 +41,6 @@ OPEN_LABELS = frozenset({"Open", "打开", "Open Folder", "打开文件夹", "Sh
 CANCEL_LABELS = frozenset({"Cancel", "取消", "Pause", "暂停"})
 CONTROL_ROLE = "AXButton"
 PROGRESS_ROLES = frozenset({"AXProgressIndicator", "AXBusyIndicator"})
-# What splits one label into parts: line breaks, tab, and the Unicode line and paragraph separators.
-# A space never splits, so "a.pdf" never matches "data a.pdf".
-LABEL_PARTS = re.compile("[\n\r\t  ]")
 ROW_DEPTH = 6
 ROW_ELEMENTS = 200
 DOWNLOAD_SECONDS = 60.0
@@ -86,17 +83,17 @@ def _subtree(session, row) -> list:
 
 
 def _row_match(session, row, file_name: str) -> tuple:
-    """(matches, near) for one row: a label part equals the file name; a part starts with it and goes on."""
+    """(matches, near) for one row, by the offspace row rule: a label equals the file name, or starts with it
+    and a line break or tab; near is a label that starts with the file name and goes on in any other way."""
     matches = near = False
     for element, role in _subtree(session, row):
         if role in offspace.EDITABLE_ROLES:
             continue
         for label in _labels(session, element):
-            for part in LABEL_PARTS.split(label):
-                if part == file_name:
-                    matches = True
-                elif part.startswith(file_name):
-                    near = True
+            if offspace._row_matches(label, file_name):
+                matches = True
+            elif label.startswith(file_name):
+                near = True
     return matches, near
 
 
