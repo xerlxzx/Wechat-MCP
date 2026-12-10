@@ -35,13 +35,25 @@ class Archive:
             empty = check_private_fd(fd).st_size == 0
         finally:
             os.close(fd)
-        with self.connection(write=True) as db:
-            version = db.execute('PRAGMA user_version').fetchone()[0]
-            existing_schema = db.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchone()
-            if version not in (0, 1, 2) or version == 0 and not empty and existing_schema:
-                raise BridgeError('unsupported_archive_schema')
-            if version == 0:
-                self._create(db)
+        # Read-only check first, so opening an existing archive never takes the write lock.
+        try:
+            with self.connection() as db:
+                version = self._schema_version(db, empty)
+        except sqlite3.Error:
+            raise BridgeError('archive_write_failed') from None
+        if version == 0:
+            with self.connection(write=True) as db:
+                # Re-check under the write lock: another process may have created the schema.
+                if self._schema_version(db, empty) == 0:
+                    self._create(db)
+
+    @staticmethod
+    def _schema_version(db, empty):
+        version = db.execute('PRAGMA user_version').fetchone()[0]
+        existing_schema = db.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchone()
+        if version not in (0, 1, 2) or version == 0 and not empty and existing_schema:
+            raise BridgeError('unsupported_archive_schema')
+        return version
 
     @contextmanager
     def connection(self, *, write=False):
@@ -114,31 +126,61 @@ class Archive:
         if not row or row['state'] != 'building':
             raise BridgeError('invalid_generation')
 
+    @staticmethod
+    def _check_batch(kind, records):
+        if kind not in KINDS:
+            raise BridgeError('invalid_record_kind')
+        if not isinstance(records, (list, tuple)) or len(records) > 200:
+            raise BridgeError('invalid_batch')
+
+    @staticmethod
+    def _insert(db, generation, kind, records, version):
+        for record in records:
+            values = [generation, record[KINDS[kind]], encode(record)]
+            if kind == 'messages':
+                values += [record['conversation_id'], record['sender_id'], record['type'],
+                           record['utc_timestamp'], int(record['source_timestamp']) if record['utc_timestamp'] else -(1 << 63), record['text']]
+            elif kind == 'attachments':
+                values += [record['message_id'], record['kind'], record['representation']]
+            elif kind in ('membership', 'replies'):
+                values += [record['conversation_id']]
+            db.execute(f'INSERT INTO {kind} VALUES(' + ','.join('?' for _ in values) + ')', values)
+        # Version 2 archives keep the search index in step with each batch.
+        if version == 2:
+            from ..search.index import index_records
+            index_records(db, generation, kind, records)
+
     def write_records(self, generation: int, kind: str, records) -> None:
         """Insert at most 200 records into a building generation.
 
         Raises invalid_record_kind, invalid_batch or invalid_generation.
         """
-        if kind not in KINDS:
-            raise BridgeError('invalid_record_kind')
-        if not isinstance(records, (list, tuple)) or len(records) > 200:
-            raise BridgeError('invalid_batch')
+        self._check_batch(kind, records)
         with self.connection(write=True) as db:
             self._require_building(db, generation)
-            for record in records:
-                values = [generation, record[KINDS[kind]], encode(record)]
-                if kind == 'messages':
-                    values += [record['conversation_id'], record['sender_id'], record['type'],
-                               record['utc_timestamp'], int(record['source_timestamp']) if record['utc_timestamp'] else -(1 << 63), record['text']]
-                elif kind == 'attachments':
-                    values += [record['message_id'], record['kind'], record['representation']]
-                elif kind in ('membership', 'replies'):
-                    values += [record['conversation_id']]
-                db.execute(f'INSERT INTO {kind} VALUES(' + ','.join('?' for _ in values) + ')', values)
-            # Version 2 archives keep the search index in step with each batch.
-            if db.execute('PRAGMA user_version').fetchone()[0] == 2:
-                from ..search.index import index_records
-                index_records(db, generation, kind, records)
+            self._insert(db, generation, kind, records,
+                         db.execute('PRAGMA user_version').fetchone()[0])
+
+    @contextmanager
+    def writer(self, generation: int):
+        """Hold one write connection for a whole refresh; each write_records call commits.
+
+        Uses synchronous=NORMAL on this connection only. Close it before publish or fail.
+        """
+        reject_symlinks(self.path, 'unsafe_archive_path')
+        db = sqlite3.connect(self.path.as_uri() + '?mode=rw', uri=True, timeout=2, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        try:
+            try:
+                db.execute('PRAGMA foreign_keys=ON')
+                db.execute('PRAGMA journal_mode=WAL')
+                db.execute('PRAGMA synchronous=NORMAL')
+                version = db.execute('PRAGMA user_version').fetchone()[0]
+            except sqlite3.Error:
+                raise BridgeError('archive_write_failed') from None
+            yield ArchiveWriter(db, generation, version)
+        finally:
+            db.close()
 
     def publish(self, generation: int, metadata) -> None:
         """Complete a generation and repoint archive_state in one transaction.
@@ -181,3 +223,24 @@ class Archive:
                     'counts': metadata.get('counts', {}), 'coverage': metadata.get('coverage', {}),
                     'source_observations': metadata.get('source_observations', {}),
                     'adapter_status': metadata.get('adapter_status'), 'source_fingerprint': metadata.get('source_fingerprint')}
+
+
+class ArchiveWriter:
+    """Batch writer on one open connection; each batch is its own short transaction."""
+    def __init__(self, db, generation, version):
+        self._db, self._generation, self._version = db, generation, version
+
+    def write_records(self, kind, records) -> None:
+        Archive._check_batch(kind, records)
+        db = self._db
+        try:
+            db.execute('BEGIN IMMEDIATE')
+            Archive._require_building(db, self._generation)
+            Archive._insert(db, self._generation, kind, records, self._version)
+            db.execute('COMMIT')
+        except BaseException as error:
+            if db.in_transaction:
+                db.execute('ROLLBACK')
+            if isinstance(error, sqlite3.Error):
+                raise BridgeError('archive_write_failed') from None
+            raise

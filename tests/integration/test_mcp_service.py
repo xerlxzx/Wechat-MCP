@@ -83,15 +83,15 @@ def test_service_content_limits_and_representations_are_enforced(tmp_path, argum
 
 def test_background_stop_before_publication_preserves_prior_archive(tmp_path, monkeypatch):
     from wechat_bridge.archive.importer import refresh_archive
-    from wechat_bridge.archive.store import Archive
+    from wechat_bridge.archive.store import Archive, ArchiveWriter
     case, _ = service_case(tmp_path); cfg = case.config
     before = Archive(cfg).status()['active_generation']; stop = threading.Event()
-    original = Archive.write_records
-    def request_stop(self, generation, kind, records):
-        original(self, generation, kind, records)
+    original = ArchiveWriter.write_records
+    def request_stop(self, kind, records):
+        original(self, kind, records)
         if kind == 'messages':
             stop.set()
-    monkeypatch.setattr(Archive, 'write_records', request_stop)
+    monkeypatch.setattr(ArchiveWriter, 'write_records', request_stop)
     result = refresh_archive(cfg, adapter_factory=factory, cancel_event=stop)
     assert result['error'] == 'operation_cancelled'
     assert Archive(cfg).status()['active_generation'] == before

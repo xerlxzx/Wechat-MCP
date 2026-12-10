@@ -34,15 +34,15 @@ def _checkpoint(cancel_event):
         raise BridgeError('operation_cancelled')
 
 
-def _write(archive, generation, kind, records, cancel_event=None):
+def _write(writer, kind, records, cancel_event=None):
     batch = []
     for record in records:
         _checkpoint(cancel_event)
         batch.append(record)
         if len(batch) == 200:
-            archive.write_records(generation, kind, batch); batch = []
+            writer.write_records(kind, batch); batch = []
     if batch:
-        archive.write_records(generation, kind, batch)
+        writer.write_records(kind, batch)
 
 
 def refresh_archive(config, *, adapter_factory=open_adapter, cancel_event=None):
@@ -60,6 +60,7 @@ def refresh_archive(config, *, adapter_factory=open_adapter, cancel_event=None):
         known_shards = {path for path in (registry or {}).get('databases', {})
                         if MESSAGE_SHARD.fullmatch(path)}
         generation = archive.begin_generation(account_id)
+        adapter = None
         try:
             _checkpoint(cancel_event)
             from ..search.index import ensure_index
@@ -73,38 +74,39 @@ def refresh_archive(config, *, adapter_factory=open_adapter, cancel_event=None):
             # shard cannot establish deletion of every row it used to contain.
             if not known_shards.issubset(current_paths):
                 raise BridgeError('source_shard_missing')
-            _write(archive, generation, 'contacts', (asdict(r) for r in adapter.contacts()), cancel_event)
-            conversations = tuple(adapter.conversations())
-            _write(archive, generation, 'conversations', (asdict(r) for r in conversations), cancel_event)
-            missing = []
-            covered_tables = set()
-            for conversation in conversations:
-                _checkpoint(cancel_event)
-                covered_tables.update((schema.database_id, table)
-                                      for schema, table in adapter._message_tables(conversation.source_username))
-                if conversation.kind == 'group' and conversation.membership_status == 'recorded':
-                    _write(archive, generation, 'membership',
-                           (asdict(r) | {'record_id': conversation.conversation_id + ':' + str(i)}
-                            for i, r in enumerate(adapter.memberships(conversation.conversation_id))), cancel_event)
-                try:
-                    for batch in adapter.message_batches(conversation.conversation_id, batch_size=200):
-                        _checkpoint(cancel_event)
-                        archive.write_records(generation, 'messages', [asdict(m) for m in batch])
-                        _write(archive, generation, 'replies', (asdict(m.reply) for m in batch if m.reply), cancel_event)
-                        _write(archive, generation, 'attachments',
-                               (asdict(ref) for m in batch for ref in adapter.attachment_refs(m)), cancel_event)
-                except BridgeError as error:
-                    if error.code != 'conversation_has_no_local_message_table':
-                        raise
-                    missing.append(conversation.conversation_id)
-            observed_tables = {(schema.database_id, table.name)
-                               for schema in adapter.schemas if MESSAGE_SHARD.fullmatch(schema.relative_path)
-                               for table in schema.tables if MSG_TABLE.fullmatch(table.name)}
-            # Every message table in the source must map to a conversation; none may be dropped silently.
-            if observed_tables != covered_tables:
-                raise BridgeError('message_table_mapping_incomplete')
-            _write(archive, generation, 'observations',
-                   ({'database_id': key, 'observed_at': value} for key, value in sorted(adapter.observations.items())), cancel_event)
+            with archive.writer(generation) as writer:
+                _write(writer, 'contacts', (asdict(r) for r in adapter.contacts()), cancel_event)
+                conversations = tuple(adapter.conversations())
+                _write(writer, 'conversations', (asdict(r) for r in conversations), cancel_event)
+                missing = []
+                covered_tables = set()
+                for conversation in conversations:
+                    _checkpoint(cancel_event)
+                    covered_tables.update((schema.database_id, table)
+                                          for schema, table in adapter._message_tables(conversation.source_username))
+                    if conversation.kind == 'group' and conversation.membership_status == 'recorded':
+                        _write(writer, 'membership',
+                               (asdict(r) | {'record_id': conversation.conversation_id + ':' + str(i)}
+                                for i, r in enumerate(adapter.memberships(conversation.conversation_id))), cancel_event)
+                    try:
+                        for batch in adapter.message_batches(conversation.conversation_id, batch_size=200):
+                            _checkpoint(cancel_event)
+                            writer.write_records('messages', [asdict(m) for m in batch])
+                            _write(writer, 'replies', (asdict(m.reply) for m in batch if m.reply), cancel_event)
+                            _write(writer, 'attachments',
+                                   (asdict(ref) for m in batch for ref in adapter.attachment_refs(m)), cancel_event)
+                    except BridgeError as error:
+                        if error.code != 'conversation_has_no_local_message_table':
+                            raise
+                        missing.append(conversation.conversation_id)
+                observed_tables = {(schema.database_id, table.name)
+                                   for schema in adapter.schemas if MESSAGE_SHARD.fullmatch(schema.relative_path)
+                                   for table in schema.tables if MSG_TABLE.fullmatch(table.name)}
+                # Every message table in the source must map to a conversation; none may be dropped silently.
+                if observed_tables != covered_tables:
+                    raise BridgeError('message_table_mapping_incomplete')
+                _write(writer, 'observations',
+                       ({'database_id': key, 'observed_at': value} for key, value in sorted(adapter.observations.items())), cancel_event)
             # Re-fingerprint after reading: a source that moved mid-import is not a snapshot.
             after = source_fingerprint(config)
             if before != after:
@@ -125,6 +127,9 @@ def refresh_archive(config, *, adapter_factory=open_adapter, cancel_event=None):
             code = error.code if isinstance(error, BridgeError) else 'archive_refresh_failed'
             archive.fail(generation, code)
             return _public_status(archive.status()) | {'status': 'failed', 'error': code}
+        finally:
+            if adapter is not None and hasattr(adapter, 'close'):
+                adapter.close()
         return _public_status(archive.status()) | {'status': 'complete'}
 
 

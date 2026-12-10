@@ -90,21 +90,21 @@ def test_source_mutation_during_import_rejects_mixed_generation(tmp_path):
 
 def test_interrupt_after_committed_batch_preserves_old_generation(tmp_path, monkeypatch):
     from wechat_bridge.archive.importer import refresh_archive
-    from wechat_bridge.archive.store import Archive
+    from wechat_bridge.archive.store import Archive, ArchiveWriter
     cfg = import_case(tmp_path); first = refresh_archive(cfg, adapter_factory=factory)
-    original = Archive.write_records
-    def interrupt(self, generation, kind, records):
-        original(self, generation, kind, records)
+    original = ArchiveWriter.write_records
+    def interrupt(self, kind, records):
+        original(self, kind, records)
         if kind == 'messages':
             raise KeyboardInterrupt
-    monkeypatch.setattr(Archive, 'write_records', interrupt)
+    monkeypatch.setattr(ArchiveWriter, 'write_records', interrupt)
     with pytest.raises(KeyboardInterrupt):
         refresh_archive(cfg, adapter_factory=factory)
     status = Archive(cfg).status()
     assert status['active_generation'] == first['active_generation']
     assert status['last_refresh_error'] == 'operation_cancelled'
     assert len(active_rows(cfg)) == 3
-    monkeypatch.setattr(Archive, 'write_records', original)
+    monkeypatch.setattr(ArchiveWriter, 'write_records', original)
     assert refresh_archive(cfg, adapter_factory=factory)['counts']['messages'] == 3
 
 
@@ -231,7 +231,7 @@ def test_missing_known_shard_preserves_history_and_reports_stale(tmp_path, remov
 def test_watcher_refresh_cancelled_midway_like_client_disconnect_preserves_and_recovers(tmp_path, monkeypatch):
     import threading
     from wechat_bridge.archive.importer import refresh_archive
-    from wechat_bridge.archive.store import Archive
+    from wechat_bridge.archive.store import Archive, ArchiveWriter
     from wechat_bridge.archive.watcher import ArchiveWatcher
     cfg = import_case(tmp_path)
     assert refresh_archive(cfg, adapter_factory=factory)['status'] == 'complete'
@@ -242,19 +242,19 @@ def test_watcher_refresh_cancelled_midway_like_client_disconnect_preserves_and_r
     with Engine(cfg.account_root / 'db_storage/message/message_0.db') as writer:
         writer.run(f"UPDATE {TABLE} SET message_content='disconnect edit' WHERE local_id=1")
     stop = threading.Event()
-    original = Archive.write_records
-    def disconnect_midway(self, generation, kind, records):
-        original(self, generation, kind, records)
+    original = ArchiveWriter.write_records
+    def disconnect_midway(self, kind, records):
+        original(self, kind, records)
         if kind == 'messages':
             stop.set()
-    monkeypatch.setattr(Archive, 'write_records', disconnect_midway)
+    monkeypatch.setattr(ArchiveWriter, 'write_records', disconnect_midway)
     watcher = ArchiveWatcher(cfg, adapter_factory=factory)
     assert watcher.poll(now=0.0, cancel_event=stop) is None            # debounce/periodic not yet due
     result = watcher.poll(now=100.0, cancel_event=stop)                # periodic reconcile triggers the refresh
     assert result['status'] == 'failed' and result['error'] == 'operation_cancelled'
     assert Archive(cfg).status()['active_generation'] == before
     assert not any(m['text'] == 'disconnect edit' for m in active_rows(cfg))
-    monkeypatch.setattr(Archive, 'write_records', original)
+    monkeypatch.setattr(ArchiveWriter, 'write_records', original)
     assert refresh_archive(cfg, adapter_factory=factory)['status'] == 'complete'
     assert any(m['text'] == 'disconnect edit' for m in active_rows(cfg))
 
