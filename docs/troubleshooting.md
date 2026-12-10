@@ -68,7 +68,10 @@ watcher". So `restart_server` means: restart the server if one runs.
 | `unsupported_schema` | The database layout differs from the tested build. | Run `inspect-schema` and report the code. Do not run setup. |
 | `setup_prerequisites_missing` | The Mac is not arm64, or the command runs as root. | Run `setup prepare` as your normal user on an Apple silicon Mac. |
 | `setup_build_unvalidated` | `setup prepare` or `setup run` found a WeChat build other than 4.1.15 build 270102 or 270135. Setup capture is not validated on it (4.2.0 build 270348 included). Nothing was copied or launched. | Do not retry and do not downgrade. Existing keys stay. Wait for a project update. |
-| `setup_command_failed` | An Apple tool (`lldb`, `codesign`, `ditto` or the system `python3`) failed. | Run `xcode-select --install`, then start again from `setup prepare`. |
+| `setup_command_failed` | An Apple tool (`lldb`, `codesign` on the installed app, or the system `python3`) failed. | Run `xcode-select --install`, then start again from `setup prepare`. |
+| `status: setup_copy_failed` | `ditto` could not copy the app, most often because the disk is full. | Free disk space, then run `setup prepare` and `setup run` again. |
+| `status: setup_sign_failed`, `status: setup_entitlements_mismatch` | `codesign` could not sign the copy, or the signed copy did not keep the app's entitlements. Capture did not start, and recovery deleted the copy. | Stop and report. Do not retry. |
+| `unvalidated_build_mismatch`, `unvalidated_build_not_confirmed` | The owner's override for an unvalidated build was wrong or not typed on a terminal. Nothing was copied. | Only the owner runs this. See [setup.md](setup.md#testing-setup-on-an-unvalidated-build). |
 | `client_exit_required` | A WeChat process is running. | Quit WeChat yourself (Cmd+Q), confirm with `pgrep -x WeChat`, then rerun `setup run`. Do not kill the process. |
 | `setup_plan_stale`, `invalid_setup_plan` | The plan expired after one hour, WeChat or its databases changed, or the plan id is wrong. | Run `setup prepare` again and use the new `plan_id`. |
 | `setup_busy` | Another `setup run` or `setup recover` holds `.setup.lock`. | Wait for it to finish, then retry. The kernel frees the lock when the holder exits. |
@@ -77,6 +80,7 @@ watcher". So `restart_server` means: restart the server if one runs.
 | `process_inspection_unknown` | The process check failed. | Retry once. If it repeats, stop and report. |
 | `status: capture_timeout`, `capture_process_ended`, `debug_launch_failed`, any other `capture_*` code, `source_changed`, `partial_coverage` | `setup run` ended without full coverage. | See the status table in [setup.md](setup.md#failure-codes-and-actions). Retry no more than once, and never in a loop. |
 | `recovery_status: manual_restore_required` | The temporary WeChat copy was not proved gone. | Quit the extra WeChat window yourself, then run `setup recover --plan-id <id>`. |
+| `recovery_status: copy_cleanup_failed` | Recovery could not delete the app copy in the plan directory. | Run `setup recover --plan-id <id>` again. If it repeats, delete `setup/<plan-id>/WeChat.disabled` by hand. |
 
 ## Discovery and source errors
 

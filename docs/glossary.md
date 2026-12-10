@@ -106,9 +106,9 @@ folds them into the main file. SQLCipher merges the WAL on read, and the
 bridge never merges pages itself. See
 [architecture.md](architecture.md#key-contracts).
 
-**WeChat.disabled.** The temporary app copy that setup disables after capture,
-kept under `setup/<plan-id>/` as a recovery artifact. See
-[uninstall.md](uninstall.md).
+**WeChat.disabled.** The name that setup gives its app copy after capture, so
+that the copy cannot start. Recovery then deletes it from `setup/<plan-id>/`.
+Versions before 0.3.0 kept it. See [uninstall.md](uninstall.md).
 
 **WXGF.** WeChat's newer proprietary image container: a short header in front
 of one HEVC picture (two with an alpha layer). With a WXGF decoder installed

@@ -453,9 +453,9 @@ coverage is partial or recovery is incomplete, the files stay until
 succeeds and reports `false`. Setups run by older versions may still have these
 files. Delete them by hand after the plan reports `verified` and `recovered`.
 
-Setup also leaves a disabled copy of the WeChat app (`WeChat.disabled`) in that
-folder. Setup does not remove it, because it is a recovery artifact. After
-recovery, you can delete it yourself. Ordinary reads use the `keys.json` file
+Setup deletes its copy of the WeChat app when recovery finishes. Versions
+before 0.3.0 left a disabled copy (`WeChat.disabled`) in that folder. Run
+`setup recover --plan-id PLAN_ID` for that plan to delete it. Ordinary reads use the `keys.json` file
 in the folder root. Leave the rest of `setup/` in place until `setup recover`
 has finished for that plan.
 
@@ -472,11 +472,13 @@ Setup is the only step that interacts with WeChat. It follows these steps:
 
 1. It makes a copy of `WeChat.app` inside the private folder above.
 2. It signs that copy with a local, ad-hoc signature (a signature that
-   your Mac alone trusts). The WeChat you installed is never modified.
+   your Mac alone trusts). The copy keeps the permissions (entitlements) of
+   the original app, so macOS lets it open WeChat's app data. The WeChat you
+   installed is never modified.
 3. It launches the copy under Apple's own debugger (LLDB) for up to 150
    seconds and reads the database keys from the copy's memory.
 4. It checks each key against your databases, and keeps the ones that work.
-5. It closes the copy and disables it. If your normal WeChat was open when you
+5. It closes the copy and deletes it. If your normal WeChat was open when you
    prepared the plan, it opens that again.
 
 The copy uses your real account data, so WeChat may ask you to confirm the
@@ -518,6 +520,8 @@ WeChat.
 | `setup run` prints a `status` of `source_changed` | WeChat wrote to its databases during setup. Run `setup prepare` again |
 | `setup run` prints a `status` of `partial_coverage` | Some databases have no verified key. Existing keys stay in place. Run `verify-keys`, then see [docs/setup.md](docs/setup.md) |
 | `recovery_status` is `manual_restore_required` | Quit any extra WeChat window yourself, then run `uv run wechat-bridge setup recover --plan-id PLAN_ID` |
+| `recovery_status` is `copy_cleanup_failed` | Setup could not delete its copy of the WeChat app. Run `uv run wechat-bridge setup recover --plan-id PLAN_ID` again |
+| `setup run` prints a `status` of `setup_sign_failed` or `setup_entitlements_mismatch` | Setup could not sign its copy of WeChat correctly. It deleted the copy and did not change the installed app. Do not retry. Report the code |
 | Error `setup_required` | The key file is missing. Run step 5, on WeChat 4.1.15 builds 270102 or 270135 only. On any other build, setup refuses with `setup_build_unvalidated` |
 | Error `key_coverage_incomplete` | A required database has no verified key. Run `verify-keys`, then step 5 if it still fails |
 | Error `archive_refresh_in_progress` | Another refresh is running. Wait a minute and try again |

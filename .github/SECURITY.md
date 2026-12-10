@@ -82,9 +82,11 @@ Trust boundaries and assumptions:
   arbitrary-path capability. The client and its model see whatever the client
   retrieves.
 - **Setup is a privileged, explicit step.** Key capture runs an ad-hoc-signed
-  copy of the app under LLDB. It never re-signs the installed bundle, needs no
-  sudo or SIP change, and passes no key on a command line. See
-  [docs/setup.md](../docs/setup.md).
+  copy of the app under LLDB. The copy keeps the original app's entitlements
+  and no others, and setup checks this before it starts the copy. Recovery
+  deletes the copy after every capture. Setup never re-signs the installed
+  bundle, needs no sudo or SIP change, and passes no key on a command line.
+  See [docs/setup.md](../docs/setup.md).
 - **No network egress at runtime.** The one network access is the optional,
   checksum-verified SQLCipher source download in `scripts/build_sqlcipher.py`.
 
@@ -101,14 +103,14 @@ tracks the open hardening items.
 
 ## Known limitations
 
-- **Setup leaves a disabled app copy, and older setups may leave key copies.**
+- **Older setups may leave key copies and a disabled app copy.**
   Key capture writes `setup/<plan>/captured.json` and
   `setup/<plan>/candidates.json` under the private state directory. Setup now
   deletes both after the keys are verified and recovery completes, and reports
   `key_copies_removed`. Setups from older versions may still have them; delete
-  them by hand. The `WeChat.disabled` app copy stays as a recovery artifact. A
-  backup tool such as Time Machine copies the state directory, so exclude it
-  from backups. Ordinary reads use `keys.json` in the directory root. This is
+  them by hand. Recovery now deletes the app copy, and `setup recover` deletes
+  the `WeChat.disabled` copy that older versions kept. A backup tool such as
+  Time Machine copies the state directory, so exclude it from backups. Ordinary reads use `keys.json` in the directory root. This is
   finding H-1 in the [security review](../docs/security-review.md), partially
   resolved.
 - **State at rest is plaintext.** Keys, the identity secret and the archive
