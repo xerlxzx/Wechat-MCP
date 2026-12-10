@@ -112,9 +112,9 @@ tracks the open hardening items.
   as Time Machine copies the state directory, so exclude it from backups.
   Ordinary reads use `keys.json` in the directory root. This is finding H-1 in
   the [security review](../docs/security-review.md), partially resolved.
-- **The master secret outlives database rebuilds.** Setup always saves the
-  passphrase that WeChat uses for its databases in `master_secrets.json`
-  (0600). Unlike a key in `keys.json`, it also opens databases that WeChat
+- **The master secret outlives database rebuilds.** When capture finds a
+  passphrase that opens at least two databases, setup always saves it in
+  `master_secrets.json` (0600). Unlike a key in `keys.json`, it also opens databases that WeChat
   rebuilds or creates later, until WeChat changes the passphrase. Backups of
   the state directory carry it too. Only the CLI reads it; `serve` never does.
   Delete the file to remove it. `keys.json` stays valid, and `verify-keys`

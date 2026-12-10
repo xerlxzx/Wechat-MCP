@@ -1,4 +1,7 @@
-"""Independent writable SQLCipher fixture/oracle; never imported by production."""
+"""Independent writable SQLCipher fixture/oracle; never imported by production.
+
+The passphrase option: Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
+"""
 import ctypes as C
 from pathlib import Path
 

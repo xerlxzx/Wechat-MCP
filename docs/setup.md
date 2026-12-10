@@ -238,11 +238,12 @@ No secret or key appears in the log.
 
 ### Master secret
 
-WeChat derives each database key from one passphrase and the database's own
-salt (PBKDF2-SHA512, 256000 rounds). When one input opens at least two
-databases, the helper adds it to `captured.json` (mode 0600, like the raw
+SQLCipher can derive each database key from a passphrase and the database's
+own salt (PBKDF2-SHA512, 256000 rounds). If WeChat uses one passphrase for
+several databases, one input opens all of them. When one input opens at least
+two databases, the helper adds it to `captured.json` (mode 0600, like the raw
 keys). The helper skips this step when the `setup run` that started it has
-ended. Setup takes the input out of that file before anything else, checks
+ended. This project has not yet confirmed the handover with a real capture. Setup takes the input out of that file before anything else, checks
 that it opens at least two real databases, and saves it in
 `master_secrets.json` beside `keys.json`. The file has mode 0600, is written
 atomically and holds one secret for each account. A secret that opens only one

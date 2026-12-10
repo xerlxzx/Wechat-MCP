@@ -1,4 +1,7 @@
-"""Controlled external-app backend; filesystem journal and validation stay real."""
+"""Controlled external-app backend; filesystem journal and validation stay real.
+
+The master-secret candidates: Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
+"""
 from pathlib import Path
 import plistlib
 import shutil

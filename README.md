@@ -459,8 +459,9 @@ folder root. Leave the rest of `setup/` in place until `setup recover` has
 finished for that plan.
 
 Setup also saves the master secret in `master_secrets.json` in the folder
-root. It is the passphrase that WeChat uses for its databases, so it also opens
-databases that WeChat rebuilds or creates later. Protect it like `keys.json`.
+root, when capture finds one. It is a passphrase that opens at least two of
+WeChat's databases, so it also opens databases that WeChat rebuilds or creates
+later with the same passphrase. Protect it like `keys.json`.
 Delete the file to stop `verify-keys` from deriving new keys. `keys.json`
 stays valid.
 
