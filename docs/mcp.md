@@ -722,7 +722,7 @@ Codes a tool call can return:
 | `invalid_cursor` | The cursor is malformed, unauthenticated, or bound to a different method, filter set or limit |
 | `cursor_expired` | The cursor came from v0.2.0. Start again without a cursor |
 | `conversation_not_found`, `message_not_found`, `attachment_not_found`, `group_not_found` | The ID is not in WeChat's databases now, after one index rebuild |
-| `source_busy`, `source_changed` | WeChat held a lock or replaced a database during the call, and two retries did not help |
+| `source_busy`, `source_changed` | WeChat held a lock or replaced a database during the call, and two retries did not help. `source_busy` also comes when another call of the server held the source for the whole budget of this call |
 | `call_timeout`, `query_timeout` | The call budget or one statement's deadline ran out |
 | `text_index_unavailable` | Search cannot read WeChat's text index; `reason` says why |
 | `timeline_tie_limit` | More than 20,000 messages in the conversation share one time |

@@ -142,7 +142,8 @@ holder leaves no stale lock.
   busy timeout, 5 s query deadline, 8 MiB result cap (`result_too_large`). A
   statement also stops at the call deadline (`call_timeout`); transaction
   control statements are exempt so a rollback always runs. A locked database
-  is `source_busy`.
+  is `source_busy`, and so is a call that waits for another call of the server
+  until its own budget ends.
   SQLite may coordinate through the `-shm` file (shared-memory coordination,
   not a write to database content).
   Per-database observation times; no atomic account-wide snapshot is claimed.
