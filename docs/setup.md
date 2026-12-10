@@ -160,8 +160,8 @@ Run every command from the repository root.
 
    It takes up to about four minutes. A WeChat window opens; if it asks for
    confirmation, tell the person to confirm on their phone or press Enter
-   Weixin. It prints `{"status": ..., "recovery_status": ..., "key_copies_removed": ..., "app_copy_removed": ...}`
-   and exits 0 only for `verified` with `recovered`.
+   Weixin. It prints `{"status": ..., "recovery_status": ..., "key_copies_removed": ...}` and exits 0 only
+   for `verified` with `recovered`.
 
 8. Verify the result.
 
@@ -199,8 +199,8 @@ Run every command from the repository root.
    [Master secret](#master-secret)).
 6. Closes the copy it started, disables the temporary bundle, verifies the
    installed signature, and reopens the original app if `restore_original` was
-   `true`. Then it deletes the key copies and the disabled bundle (see
-   [Key copies and cleanup](#key-copies-and-cleanup)).
+   `true`.
+7. Deletes the key copies (see [Key copies and cleanup](#key-copies-and-cleanup)).
 
 Setup never re-signs the installed bundle, changes SIP, uses sudo, stores an
 administrator password, sends messages or drives the UI. Candidate keys, the
@@ -280,22 +280,19 @@ Recovery runs at the end of every `setup run` and on each `setup recover`.
 First it takes any master secret out of `captured.json`, also when the journal
 cannot be read. A `setup run` that was killed can leave a secret behind, and
 the next `setup recover` removes it. Then each recovery result deletes the
-three key copies, whatever the capture status. When recovery reaches
-`recovered`, it also deletes the `WeChat.disabled` bundle. That bundle is an
-ad-hoc-signed WeChat that a debugger can launch, so it does not stay.
+three key copies, whatever the capture status, also when the plan stays
+unrecovered or a recovery step fails.
 
-Both commands print `key_copies_removed` and `app_copy_removed`.
-`key_copies_removed` is `true` only if all three key copies are gone
-afterward. `app_copy_removed` is `true` only if recovery reached `recovered`
-and `WeChat.disabled` is gone. Either is `false` when a path is a symlink, is
-the wrong file type or belongs to another user, or when deletion failed. A
-deletion failure does not fail or roll back setup. A repeat `setup recover` is
-safe and tries again.
+Both commands print `key_copies_removed`. It is `true` only if all three key
+copies are gone afterward. It is `false` when a file is a symlink, is not a
+regular file or belongs to another user, or when deletion failed. A deletion
+failure does not fail or roll back setup. A repeat `setup recover` is safe and
+tries again.
 
 Setup removes nothing else. `keys.json`, `master_secrets.json`,
-`identity.json`, the archive and the other plan files stay in place. Exclude
-the state directory from backups. Setups that older versions ran may still
-have key copies or a `WeChat.disabled` bundle. Run `setup recover` for that
+`identity.json`, the archive, the `WeChat.disabled` app copy and the other plan
+files stay in place. Exclude the state directory from backups. Setups that
+older versions ran may still have key copies. Run `setup recover` for that
 plan to delete them. The [security review](security-review.md) tracks this as
 finding H-1.
 

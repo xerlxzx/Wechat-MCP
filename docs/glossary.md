@@ -113,8 +113,8 @@ bridge never merges pages itself. See
 [architecture.md](architecture.md#key-contracts).
 
 **WeChat.disabled.** The temporary app copy that setup disables after capture,
-under `setup/<plan-id>/`. Recovery deletes it once WeChat is restored. See
-[setup.md](setup.md#key-copies-and-cleanup).
+kept under `setup/<plan-id>/` as a recovery artifact. See
+[uninstall.md](uninstall.md).
 
 **WXGF.** WeChat's newer proprietary image container: a short header in front
 of one HEVC picture (two with an alpha layer). With a WXGF decoder installed

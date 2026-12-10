@@ -331,5 +331,5 @@ def test_setup_run_output_holds_no_secret(tmp_path, capsys, monkeypatch):
     output = capsys.readouterr().out
     result = json.loads(output)
     assert result.get("status") == "verified", result
-    assert result["app_copy_removed"] is True
+    assert result["key_copies_removed"] is True
     assert PASSPHRASE.hex() not in output and PASSPHRASE.decode() not in output

@@ -452,11 +452,11 @@ reports its status and `key_copies_removed` is `false`. Setups run by older
 versions may still have these files. Run `setup recover` for that plan, or
 delete them by hand.
 
-Setup also makes a disabled copy of the WeChat app (`WeChat.disabled`) in that
-folder. Recovery deletes it once WeChat is restored and reports
-`"app_copy_removed": true`. Ordinary reads use the `keys.json` file in the
-folder root. Leave the rest of `setup/` in place until `setup recover` has
-finished for that plan.
+Setup also leaves a disabled copy of the WeChat app (`WeChat.disabled`) in that
+folder. Setup does not remove it, because it is a recovery artifact. After
+recovery, you can delete it yourself. Ordinary reads use the `keys.json` file
+in the folder root. Leave the rest of `setup/` in place until `setup recover`
+has finished for that plan.
 
 Setup also saves the master secret in `master_secrets.json` in the folder
 root, when capture finds one. It is a passphrase that opens at least two of

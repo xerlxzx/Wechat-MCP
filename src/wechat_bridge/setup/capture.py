@@ -22,7 +22,6 @@ class CaptureResult:
     candidate_manifest: Path | None = field(default=None, repr=False)
     recovery_status: str = "not_needed"
     key_copies_removed: bool = False
-    app_copy_removed: bool = False
 
 
 def run_capture(plan: SetupPlan, *, backend=None) -> CaptureResult:
@@ -106,8 +105,7 @@ def _run_capture(plan: SetupPlan, *, backend=None) -> CaptureResult:
             status = "journal_write_failed"
         finally:
             recovered = _recover_setup(plan, backend=backend)
-    return CaptureResult(status, candidate_path, recovered.status, recovered.key_copies_removed,
-                         recovered.app_copy_removed)
+    return CaptureResult(status, candidate_path, recovered.status, recovered.key_copies_removed)
 
 
 def _parse_master_secrets(rows: list) -> list[bytes]:

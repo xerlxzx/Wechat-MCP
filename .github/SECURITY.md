@@ -102,13 +102,13 @@ tracks the open hardening items.
 
 ## Known limitations
 
-- **Older setups may leave key copies and a disabled app copy.** Key capture
-  writes `setup/<plan>/captured.json` and `setup/<plan>/candidates.json` under
-  the private state directory. Recovery deletes them each time it runs,
-  whatever the capture status, and reports `key_copies_removed`. Once WeChat
-  is restored, it also deletes the `WeChat.disabled` app copy and reports
-  `app_copy_removed`. Setups from older versions may still have these files;
-  run `setup recover` for the plan or delete them by hand. A backup tool such
+- **Setup leaves a disabled app copy, and older setups may leave key copies.**
+  Key capture writes `setup/<plan>/captured.json` and
+  `setup/<plan>/candidates.json` under the private state directory. Recovery
+  deletes them each time it runs, whatever the capture status, and reports
+  `key_copies_removed`. Setups from older versions may still have them; run
+  `setup recover` for the plan or delete them by hand. The `WeChat.disabled`
+  app copy stays as a recovery artifact. A backup tool such
   as Time Machine copies the state directory, so exclude it from backups.
   Ordinary reads use `keys.json` in the directory root. This is finding H-1 in
   the [security review](../docs/security-review.md), partially resolved.

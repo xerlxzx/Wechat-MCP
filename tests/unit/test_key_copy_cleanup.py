@@ -1,5 +1,4 @@
 import os
-import shutil
 import pytest
 from tests.unit.test_setup import prepared
 from wechat_bridge.core.config import read_private_json, write_private_json
@@ -18,29 +17,26 @@ def run(tmp_path, *, drop=0):
 def copies(plan): return [plan.directory / n for n in ("captured.json", "captured.new", "candidates.json")]
 
 
-def disabled(plan): return plan.directory / "WeChat.disabled"
-
-
 def no_secret_left(plan):
     """No file under the plan directory holds the synthetic secret."""
     return not any(SECRET_HEX.encode() in p.read_bytes() for p in plan.directory.rglob("*")
                    if p.is_file() and not p.is_symlink())
 
 
-def test_verified_and_recovered_removes_the_copies_and_the_disabled_app(tmp_path):
+def test_verified_and_recovered_removes_both_copies(tmp_path):
     plan, backend, result = run(tmp_path)
     assert (result.status, result.recovery_status) == ("verified", "recovered")
-    assert result.key_copies_removed is True and result.app_copy_removed is True
+    assert result.key_copies_removed is True
     assert not any(p.exists() for p in copies(plan))
-    assert not disabled(plan).exists() and not plan.copy_path.exists()
     assert (plan.config.state_dir / "keys.json").is_file()
     assert (plan.directory / "plan.json").is_file() and (plan.directory / "journal.json").is_file()
+    assert (plan.directory / "WeChat.disabled").exists()
 
 
 def test_partial_coverage_removes_the_copies(tmp_path):
     plan, _, result = run(tmp_path, drop=1)
     assert result.status == "partial_coverage" and result.recovery_status == "recovered"
-    assert result.key_copies_removed is True and result.app_copy_removed is True
+    assert result.key_copies_removed is True
     assert not any(p.exists() for p in copies(plan))
 
 
@@ -73,7 +69,7 @@ def test_a_failed_capture_removes_what_the_helper_wrote(tmp_path, failure):
     assert no_secret_left(plan)
 
 
-def test_incomplete_recovery_removes_the_copies_and_keeps_the_app_until_recover_completes(tmp_path):
+def test_incomplete_recovery_removes_the_copies(tmp_path):
     from wechat_bridge.setup.capture import run_capture
     from wechat_bridge.setup.recovery import recover_setup
     plan, backend, _ = prepared(tmp_path)
@@ -81,17 +77,14 @@ def test_incomplete_recovery_removes_the_copies_and_keeps_the_app_until_recover_
     backend.owned_identity = (1, "a", "/x"); backend.current_identity = (1, "b", "/y")
     result = run_capture(plan, backend=backend)
     assert result.status == "verified" and result.recovery_status == "manual_restore_required"
-    assert result.key_copies_removed is True and result.app_copy_removed is False
+    assert result.key_copies_removed is True
     assert not any(p.exists() for p in copies(plan))
-    assert plan.copy_path.exists()
     backend.current_identity = backend.owned_identity
     recovered = recover_setup(plan, backend=backend)
     assert recovered.status == "recovered" and recovered.key_copies_removed is True
-    assert recovered.app_copy_removed is True
-    assert not plan.copy_path.exists() and not disabled(plan).exists()
 
 
-def test_changed_installed_signature_removes_the_copies_but_keeps_the_disabled_app(tmp_path):
+def test_changed_installed_signature_removes_the_copies(tmp_path):
     from wechat_bridge.setup.recovery import recover_setup
     plan, backend, _ = prepared(tmp_path)
     backend.running = False
@@ -100,8 +93,8 @@ def test_changed_installed_signature_removes_the_copies_but_keeps_the_disabled_a
     backend.signature_value = "changed"
     result = recover_setup(plan, backend=backend)
     assert result.status == "original_signature_changed"
-    assert result.key_copies_removed is True and result.app_copy_removed is False
-    assert disabled(plan).exists()
+    assert result.key_copies_removed is True
+    assert not any(p.exists() for p in copies(plan))
 
 
 def test_killed_setup_run_leaves_no_secret_after_recover(tmp_path):
@@ -116,7 +109,7 @@ def test_killed_setup_run_leaves_no_secret_after_recover(tmp_path):
     write_private_json(plan.directory / "captured.json", {"keys": backend.candidates, "master_secrets": [SECRET_HEX]})
     (plan.directory / "captured.new").write_text(SECRET_HEX)
     result = recover_setup(plan, backend=backend)
-    assert (result.status, result.key_copies_removed, result.app_copy_removed) == ("recovered", True, True)
+    assert (result.status, result.key_copies_removed) == ("recovered", True)
     assert not any(p.exists() for p in copies(plan))
     assert no_secret_left(plan)
 
@@ -131,7 +124,7 @@ def test_the_secret_is_scrubbed_even_when_the_journal_is_unreadable(tmp_path):
     with pytest.raises(BridgeError):
         recover_setup(plan, backend=backend)
     assert no_secret_left(plan)
-    assert read_private_json(plan.directory / "captured.json") == {"keys": {}}
+    assert not any(p.exists() for p in copies(plan))
 
 
 def test_symlinked_copy_is_not_followed(tmp_path):
@@ -144,57 +137,6 @@ def test_symlinked_copy_is_not_followed(tmp_path):
     assert link.is_symlink() and target.read_text() == "keep"
 
 
-def test_symlinked_disabled_app_is_not_followed(tmp_path):
-    from wechat_bridge.setup.recovery import recover_setup
-    plan, backend, _ = run(tmp_path)
-    target = tmp_path / "outside.app"; target.mkdir(); (target / "keep").write_text("keep")
-    disabled(plan).symlink_to(target)
-    result = recover_setup(plan, backend=backend)
-    assert result.status == "recovered" and result.app_copy_removed is False
-    assert disabled(plan).is_symlink() and (target / "keep").read_text() == "keep"
-
-
-def test_disabled_app_that_is_a_file_stays(tmp_path):
-    from wechat_bridge.setup.recovery import recover_setup
-    plan, backend, _ = run(tmp_path)
-    disabled(plan).write_text("not a bundle")
-    result = recover_setup(plan, backend=backend)
-    assert result.status == "recovered" and result.app_copy_removed is False
-    assert disabled(plan).read_text() == "not a bundle"
-
-
-def test_symlink_inside_the_disabled_app_is_not_followed(tmp_path):
-    from wechat_bridge.setup.recovery import recover_setup
-    plan, backend, _ = run(tmp_path)
-    target = tmp_path / "outside"; target.mkdir(); (target / "keep").write_text("keep")
-    (disabled(plan) / "Contents").mkdir(parents=True)
-    (disabled(plan) / "Contents/Frameworks").symlink_to(target)
-    result = recover_setup(plan, backend=backend)
-    assert result.status == "recovered" and result.app_copy_removed is True
-    assert not disabled(plan).exists() and (target / "keep").read_text() == "keep"
-
-
-def test_disabled_app_deletion_failure_does_not_fail_recovery(tmp_path, monkeypatch):
-    from wechat_bridge.setup import recovery
-    def failing(*args, **kwargs): raise PermissionError("denied")
-    monkeypatch.setattr(recovery.shutil, "rmtree", failing)
-    monkeypatch.setattr(failing, "avoids_symlink_attacks", True, raising=False)
-    plan, _, result = run(tmp_path)
-    assert (result.status, result.recovery_status) == ("verified", "recovered")
-    assert result.app_copy_removed is False and result.key_copies_removed is True
-    assert disabled(plan).exists()
-    assert read_private_json(plan.directory / "journal.json")["recovered"] is True
-
-
-def test_an_older_plan_loses_its_disabled_app_on_the_next_recover(tmp_path):
-    from wechat_bridge.setup.recovery import recover_setup
-    plan, backend, _ = run(tmp_path)
-    shutil.copytree(backend.app, disabled(plan))
-    result = recover_setup(plan, backend=backend)
-    assert result.status == "recovered" and result.app_copy_removed is True
-    assert not disabled(plan).exists()
-
-
 def test_unrelated_files_untouched_and_second_run_idempotent(tmp_path):
     from wechat_bridge.setup.recovery import recover_setup
     plan, backend, _ = prepared(tmp_path)
@@ -204,7 +146,7 @@ def test_unrelated_files_untouched_and_second_run_idempotent(tmp_path):
     assert run_capture(plan, backend=backend).key_copies_removed is True
     keys = (plan.config.state_dir / "keys.json").read_bytes()
     again = recover_setup(plan, backend=backend)
-    assert again.status == "recovered" and again.key_copies_removed is True and again.app_copy_removed is True
+    assert again.status == "recovered" and again.key_copies_removed is True
     assert (plan.directory / "notes.txt").read_text() == "x"
     assert (plan.config.state_dir / "keys.json").read_bytes() == keys
 
@@ -246,4 +188,31 @@ def test_copies_are_removed_without_a_keys_json(tmp_path):
     (plan.config.state_dir / "keys.json").unlink()
     for path in copies(plan): path.write_text("{}")
     assert _remove_key_copies(plan) is True
+    assert not any(p.exists() for p in copies(plan))
+
+
+@pytest.mark.parametrize("status", ["copy_cleanup_failed", "manual_restore_required", "original_signature_changed"])
+def test_an_unrecovered_result_still_removes_the_copies(tmp_path, monkeypatch, status):
+    """Whatever result the recovery steps return, the wrapper deletes the key copies."""
+    from wechat_bridge.setup import recovery
+    plan, backend, _ = prepared(tmp_path)
+    write_private_json(plan.directory / "captured.json", {"keys": backend.candidates, "master_secrets": [SECRET_HEX]})
+    (plan.directory / "captured.new").write_text(SECRET_HEX)
+    write_private_json(plan.directory / "candidates.json", {"version": 1, "entries": []})
+    monkeypatch.setattr(recovery, "_recovery_steps", lambda p, **kw: recovery.RecoveryResult(status))
+    result = recovery.recover_setup(plan, backend=backend)
+    assert (result.status, result.key_copies_removed) == (status, True)
+    assert not any(p.exists() for p in copies(plan))
+    assert read_private_json(plan.directory / "journal.json").get("recovered") is not True
+
+
+def test_a_recovery_step_that_raises_still_removes_the_copies(tmp_path, monkeypatch):
+    from wechat_bridge.setup import recovery
+    plan, backend, _ = prepared(tmp_path)
+    write_private_json(plan.directory / "captured.json", {"keys": backend.candidates, "master_secrets": [SECRET_HEX]})
+    write_private_json(plan.directory / "candidates.json", {"version": 1, "entries": []})
+    def fail(p, **kw): raise OSError("injected")
+    monkeypatch.setattr(recovery, "_recovery_steps", fail)
+    with pytest.raises(OSError):
+        recovery.recover_setup(plan, backend=backend)
     assert not any(p.exists() for p in copies(plan))
