@@ -26,26 +26,22 @@ direction, see [architecture.md](architecture.md).
     rows -> Message, Reply, AttachmentRef records
         |
         v
- 5. import (archive/importer)  full reconcile -> new generation N
-    search rows written in the same transaction (search/index)
-        |  source fingerprint before == after ?
-        |    yes: publish N atomically      no: fail N, keep N-1
-        v
-                                              archive.sqlite3 (generations + FTS index)
-                                                       |
- 6. query (search/repository)  <-----------------------+  indexed reads only
+ 5. query (search/live)  at call time, inside a 10 s call budget
+    in-memory caches only; search through WeChat's message_fts.db
         |
         v
- 7. respond (mcp/service, mcp/server)  ---> stdio ---> MCP client
+ 6. respond (mcp/service, mcp/server)  ---> stdio ---> MCP client
         ^
         | attachment bytes: attachments/ reads media files, no-follow, pinned
         | beneath the account's media roots
  WeChat media files (never written)
 ```
 
-Steps 1 to 5 run at import time (`archive-refresh` or `archive-watch`)
-and fill the legacy archive, which no tool reads. Every MCP tool, `sql`
+Steps 1 and 2 run once and again when databases change (`discover`,
+`verify-keys`). Steps 3 to 6 run at every tool call. Every MCP tool, `sql`
 included, reads the source databases at call time through `search/live.py`.
+Nothing is copied into a second store. Until v0.2.0 an import step filled a
+private archive; `archive-remove` deletes what it left.
 
 ## Step by step
 
@@ -74,8 +70,8 @@ included, reads the source databases at call time through `search/live.py`.
   without a verified key, or no readable message shard, returns
   `key_coverage_incomplete`; the MCP tools skip a message shard without a key.
   Neither starts a debugger.
-- **Where keys come from:** one-time `setup/` capture, never at query or
-  import time. When a database has no working key, `verify-keys` derives one
+- **Where keys come from:** one-time `setup/` capture, never at query
+  time. When a database has no working key, `verify-keys` derives one
   from the master secret in `master_secrets.json`, if setup saved one, and
   keeps it only if it opens the database. `serve` never derives keys.
 
@@ -103,44 +99,28 @@ included, reads the source databases at call time through `search/live.py`.
   (`<kind>_<64 hex>`) with keyed HMAC-SHA256 from the secret in `identity.json`.
   `attachments/mapping` turns resource and hardlink rows into attachment
   references.
-- **Bounds:** 1 MiB per message payload, schema and table whitelists, batches
-  of 200 messages, strict wire-format limits.
+- **Bounds:** 1 MiB per message payload, schema and table whitelists, reads of
+  200 rows at a time, strict wire-format limits.
 - **Rule:** unmapped or malformed records keep their source identity and are
   reported. The adapter does not drop them.
 
-### 5. Import and publish
+### 5. Query
 
-- **Owner:** `archive/importer.py`, `archive/store.py`, with `search/index.py`.
-- **Does:** under `.archive-import.lock`, begins a generation and writes
-  contacts, conversations, memberships, messages, replies, attachment refs and
-  observations. The search index rows go in the same transaction. A final
-  source fingerprint (path, inode, size and timestamp of each `.db` and
-  `.db-wal` file) must equal the first one.
-- **Publish:** one atomic pointer update makes the generation active. The
-  store keeps the current and previous complete generations.
-- **Blocks publication:** `source_changed`, `source_shard_missing`,
-  `message_table_mapping_incomplete`, `archive_account_mismatch`. A blocked
-  refresh records a failed generation with no records and leaves the prior
-  generation active.
-- **Bounds:** one importer at a time (`archive_refresh_in_progress` for a
-  second); an interrupted run restarts the full scan.
-- **Driver:** `archive-watch` polls file metadata (1 s debounce) and reconciles
-  every 60 s while the source changes, backing off to hourly while it is
-  untouched, and rests after each refresh to cap its duty cycle at 20%. `serve`
-  runs no watcher, and queries never trigger an import.
-
-### 6. Search and query
-
-- **Owner:** `search/repository.py`, `search/tokenize.py`, `search/cursor.py`.
-- **Does:** reads only the archive. Query text is NFKC-normalized and
-  casefolded, then matched as a literal substring over Unicode unigrams and
-  bigrams. Cursors are authenticated and bound to the method, filters, limit
-  and pinned generation.
+- **Owner:** `search/live.py`, with `search/query.py`, `search/tokenize.py`
+  and `search/cursor.py`.
+- **Does:** opens a fresh adapter for each call, so a new shard or a replaced
+  database is seen at once. Caches live in memory only, keyed by database
+  file signatures. Search reads WeChat's own text index (`message_fts.db`) and
+  confirms each hit on the decoded text after NFKC normalization and case
+  folding. Cursors are authenticated and bound to the method, filters and
+  limit; a cursor from v0.2.0 returns `cursor_expired`.
 - **Bounds:** query of at most 256 characters, 50 records by default and 200 at
-  most, 100 combined context neighbors, 8 MiB read budget, 2 s deadline
-  (`archive_query_failed`).
+  most, 100 combined context neighbors, a 10 s call budget (`call_timeout`).
+  A page that stops near the deadline carries `scan_incomplete`.
+- **Writes:** no message data. Private state files change only when the
+  source changes (see [architecture.md](architecture.md#runtime-state)).
 
-### 7. MCP response
+### 6. MCP response
 
 - **Owner:** `mcp/service.py` (bytes and status, independent of protocol) and
   `mcp/server.py` (typed read-only tools over stdio, plus the experimental

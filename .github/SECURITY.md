@@ -78,8 +78,8 @@ Out of scope:
 ## Threat model summary
 
 Assets: the per-database keys (`keys.json`), the master secret
-(`master_secrets.json`), the identity secret (`identity.json`), a legacy
-archive (`archive.sqlite3`) if one exists, decoded media caches and setup and
+(`master_secrets.json`), the identity secret (`identity.json`), the v0.2.0
+archive (`archive.sqlite3`) if it is still there, decoded media caches and setup and
 proof evidence, plus the send log and the compiled send helper when sending is
 on, all in the private state directory. The read tools read WeChat's databases
 at call time and keep their caches in memory only. A read call writes no
@@ -206,8 +206,11 @@ against such a process.
   the state directory carry it too. Only the CLI reads it; `serve` never does.
   Delete the file to remove it. `keys.json` stays valid, and `verify-keys`
   then stops deriving new keys.
-- **State at rest is plaintext.** Keys, the identity secret and the archive
-  are readable by any process that runs as your user.
+- **State at rest is plaintext.** Keys, the identity secret and any v0.2.0
+  archive are readable by any process that runs as your user. From v0.3.0 the
+  bridge keeps no copy of the history. `wechat-bridge archive-remove` deletes
+  the plaintext copy that v0.2.0 kept; copies in backups and APFS snapshots
+  stay until you delete them.
 - **The CDN download is untested and risky.** It was never run against a real
   account. It may not work, and it may break the WeChat terms of use. The
   message XML is untrusted, so the URL in it is checked before any request. A
@@ -231,8 +234,9 @@ against such a process.
   or attach it to bug reports. Default location:
   `~/Library/Application Support/WechatBridge`.
 - Exclude the state directory from Time Machine and other backups.
-- Treat the archive, `keys.json` and `master_secrets.json` like the chat
-  history itself. Use FileVault and a screen lock.
+- Treat `keys.json`, `master_secrets.json` and any v0.2.0 archive like the
+  chat history itself. If you upgraded from v0.2.0, run
+  `wechat-bridge archive-remove` to delete the archive. Use FileVault and a screen lock.
 - Register the MCP server with clients and models you trust with your
   messages, and review what a client does with retrieved content.
 - Leave sending off unless you need it. When it is on, read each
@@ -251,8 +255,9 @@ against such a process.
 3. WeChat's databases own the database keys, and this tool cannot rotate them.
    Treat the chat history in the affected account as exposed, and review your
    account-security options with WeChat.
-4. If the identity secret leaked, delete `identity.json` and the archive to
-   change derived IDs. This changes every stable ID and invalidates cursors.
+4. If the identity secret leaked, delete `identity.json` to change derived
+   IDs, and run `wechat-bridge archive-remove` if a v0.2.0 archive is still
+   there. This changes every stable ID and invalidates cursors.
 5. If the material reached a repository, a history rewrite does not undo the
    exposure. Rotate what you can and tell the maintainer through a private
    security advisory so the exposure is documented.

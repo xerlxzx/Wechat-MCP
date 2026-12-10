@@ -8,6 +8,22 @@ Paths below use `<state-dir>` for the private folder. The default is
 `~/Library/Application Support/WechatBridge`. If you set `--state-dir` or
 `WECHAT_BRIDGE_STATE_DIR`, use that path instead.
 
+## Delete only the old archive
+
+To keep using the bridge and delete only the copy of your history that v0.2.0
+kept, close every client session that runs the old server, then run this in a
+terminal and type `delete` when it asks:
+
+```sh
+uv run wechat-bridge archive-remove
+```
+
+It deletes `archive.sqlite3`, its `-wal`, `-shm` and `-journal` files and the
+two archive lock files, and nothing else. Do not delete `identity.json` or
+`inventory.json` by hand: together they produce every message, contact,
+conversation and attachment ID. Without them every ID changes, and a return to
+v0.2.0 would also build new IDs.
+
 ## 1. Remove the MCP registration
 
 Close any client session that uses the server. Each client starts its own
@@ -39,8 +55,9 @@ If you registered a client by hand with a JSON definition, delete the
 
 ## 2. Delete the state directory
 
-The directory holds your keys, the identity secret and a searchable copy of
-your history. Deleting it is the step that removes your data.
+The directory holds your keys and the identity secret. If you used v0.2.0 and
+did not run `archive-remove`, it also holds a searchable copy of your history.
+Deleting it is the step that removes your data.
 
 ```sh
 rm -r "<state-dir>"
@@ -51,13 +68,14 @@ rm -r "<state-dir>"
 | `keys.json` | Verified database keys |
 | `master_secrets.json` | Master secret that derives database keys, if a capture saved one |
 | `identity.json` | Identity secret |
-| `archive.sqlite3` (and `-wal`, `-shm`) | Archive and search index |
+| `archive.sqlite3` (and `-wal`, `-shm`) | The v0.2.0 archive and search index, if still present |
 | `config.json`, `inventory.json`, `adapter-schemas.json` | Account selection and database inventory |
 | `image-material.json` | Optional image-key candidates, if you created it |
 | `ui-automation.json` | On or off switch and mode of the optional `reveal` helper |
 | `setup/` | Setup plans, journals and capture logs |
 | `proofs/` | Private proof evidence, if you ran `prove` |
-| `.lock`, `.archive-import.lock`, `.archive-watcher.lock`, `.setup.lock` | Lock files |
+| `.lock`, `.setup.lock` | Lock files |
+| `.archive-import.lock`, `.archive-watcher.lock` | Lock files from v0.2.0, if still present |
 
 [architecture.md](architecture.md#runtime-state) lists the full layout.
 
@@ -115,7 +133,7 @@ The command can fail once the directory no longer exists. A stale exclusion is
 harmless, so skip it in that case.
 
 Backups made before you added the exclusion may still hold the keys and the
-archive. Delete those copies in Time Machine if you want the history gone from
+v0.2.0 archive. APFS local snapshots can hold them too. Delete those copies in Time Machine if you want the history gone from
 your backups too.
 
 ## 4. Confirm nothing remains

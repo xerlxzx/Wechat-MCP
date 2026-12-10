@@ -2,8 +2,9 @@
 
 `wechat-bridge` is a local, read-only, one-directional pipeline from WeChat's
 encrypted local databases to a stdio MCP server. Each tool call reads the
-databases at that time. The older private archive is still in the code for one
-release, but no tool reads it. The bridge is read-only unless sending
+databases at that time. v0.3.0 removed the private archive that v0.2.0 kept;
+`archive-remove` (`legacy_archive.py`) deletes its old files on request. The
+bridge is read-only unless sending
 (`serve --enable-send`) or the experimental CDN download
 (`enable-cdn-download`) is on. The send path in `send/` drives the WeChat app
 through Accessibility. The CDN download in `attachments/cdn.py` reaches
@@ -18,7 +19,6 @@ flowchart LR
     D[(WeChat SQLCipher DBs + WAL)] --> K[source/<br/>discovery · keys · reader]
     K --> A[adapters/<br/>builds 270102 · 270135 · 270348 mappings]
     A --> L[search/<br/>live · query · cursor]
-    A -.-> R[archive/<br/>legacy, no tool reads it]
     F[(WeChat media files)] --> T[attachments/<br/>mapping · resolver · images]
     A --> T
     L --> M[mcp/<br/>service · server]
@@ -37,14 +37,14 @@ invariant; read it before editing the module.
 | --- | --- | --- |
 | `source/` | Lowest layer above `core/`. Inventory DB identities without decrypting; hold exact per-database keys; run read-only, query-only, authorizer-restricted, deadline-bounded SQLCipher transactions. Never merges WAL pages manually. Read the installed build and version from `Info.plist` and hold the supported build table. | `discovery`, `keys`, `native` (ctypes bindings), `reader`, `release` |
 | `adapters/` | Interpret source rows for the listed builds (`SUPPORTED_RELEASES` in `source/release.py`: 270102 and 270135 of WeChat 4.1.15, 270348 of WeChat 4.2.0), and provisionally for an unlisted 4.x build whose interpreted schema matches the recorded one (see [compatibility.md](compatibility.md#provisional-builds)). Bounded schema observation and identifier whitelisting; decode messages, replies, protobuf wire data; derive stable opaque IDs from a private persisted identity secret. Unmapped/malformed records keep their source identity and are reported, never dropped. Run one caller-written read-only statement for the `sql` tool. | `wechat_4_1`, `schema`, `messages`, `replies`, `identity`, `wire`, `models`, `sql` |
-| `archive/` | Legacy: kept for one release so its numbers can be compared, and no tool reads it. Private owner-only SQLite archive (separate from the source). Full bounded reconciliation into a *generation*; publish only a complete, stable-source generation via one atomic pointer. Failed/interrupted imports keep the prior generation; current + previous are retained. | `store`, `importer`, `reconcile`, `watcher` |
-| `search/` | `live` answers every tool from the source at call time: a fresh adapter per call, a bounded in-memory record of verified keys per database file (salt, inode, size and mtime; checked again when one changes or after a key error), in-memory caches keyed by database stat signatures, incremental message and attachment ID indexes that rebuild once before a not-found error, search through WeChat's own text index confirmed on the decoded text, and pages that stop near the call deadline with `scan_incomplete`. `query` holds the shared validation. Authenticated opaque cursors hold a sort value and an opaque ID, bound to method, filters and limit. `index` and `repository` serve the legacy archive. | `live`, `query`, `cursor`, `tokenize`, `index`, `repository` |
+| `search/` | `live` answers every tool from the source at call time: a fresh adapter per call, a bounded in-memory record of verified keys per database file (salt, inode, size and mtime; checked again when one changes or after a key error), in-memory caches keyed by database stat signatures, incremental message and attachment ID indexes that rebuild once before a not-found error, search through WeChat's own text index confirmed on the decoded text, and pages that stop near the call deadline with `scan_incomplete`. `query` holds the shared validation. Authenticated opaque cursors hold a sort value and an opaque ID, bound to method, filters and limit; a v0.2.0 cursor is recognized and refused with `cursor_expired`. | `live`, `query`, `cursor`, `tokenize` |
 | `attachments/` | Exact resource/hardlink joins on tested layouts; no-follow descriptor reads pinned beneath the account's media roots with size/digest/streaming SHA-256 checks; static image decoding; media key material is separate from database keys. `cdn` is the experimental, untested CDN download (off by default; see [mcp.md](mcp.md#experimental-cdn-download)). | `mapping`, `resolver`, `images`, `models`, `cdn` |
 | `mcp/` | `service` produces verified bounded bytes and safe status independently of protocol; `server` exposes typed read-only tools, the experimental `download_from_cdn` tool and, with `serve --enable-send`, `send_message` over stdio (stdout is protocol only). See [mcp.md](mcp.md). | `service`, `server` |
 | `send/` | Optional text send path, loaded only by `serve --enable-send`, `send-message` and `send-unblock`. Checks the allowlist, the live recipient (`recipient.py`, the one place that reads contacts for a send, through `search/live.py` and outside the call budget and retries) and the account; keeps the log, lock and block list in `send/`; builds and checks the Swift Accessibility helper in `send-helper/`. See [mcp.md](mcp.md#sending-messages-optional). | `sender`, `log`, `allowlist`, `recipient`, `account`, `macos`, `wechat_ui.swift`, `tool`, `terminal` |
 | `setup/` | One-time key capture, never called by retrieval. Expiring plan → ad-hoc-signed *copy* of WeChat (original entitlements kept) under Apple LLDB → page-authenticated, natively verified keys → idempotent recovery that deletes the copy. See [setup.md](setup.md). | `prepare`, `capture`, `lldb_capture`, `recovery`, `lock`, `system` |
 | `proof.py` | Source-acceptance gate: private selection of samples with explicit expected values; redacted public report. | none |
 | `cli.py` | `wechat-bridge` entry point; lazy-imports each subsystem per command. | none |
+| `legacy_archive.py` | `archive-remove`: deletes the v0.2.0 archive files after a typed `delete` on a terminal, never while a v0.2.0 archive lock is held, and no other state file. | none |
 | `ui_automation.py` | Optional macOS Accessibility helper behind `reveal`; off by default, state in `ui-automation.json`. | none |
 | `offspace.py` | The `offspace` path of the helper: find WeChat's windows on any Space, press the one recent-chat row with the name, confirm the chat window. See [mcp.md](mcp.md#the-offspace-path). | none |
 | `macos_ax.py` | ctypes binding to the macOS Accessibility API for `offspace.py`: reads and `AXPress` only, through the private `_AXUIElementCreateWithRemoteToken`. | none |
@@ -61,7 +61,7 @@ orchestrate:
 | `core/budget.py` | The per-call deadline (10 s). Source reads stop at the call deadline with `call_timeout`; long scans check `soft_expired()` to return a partial page in time. |
 | `core/limits.py` | Public query-contract limits (values in [mcp.md](mcp.md#limits)). Other bounds live next to the code that uses them. |
 | `core/validate.py` | Shared strict input validators raising a caller-chosen `BridgeError` code. |
-| `core/serialize.py` | The single compact JSON encoding for archive storage and MCP text. |
+| `core/serialize.py` | The single compact JSON encoding for MCP text. |
 | `core/clock.py` | UTC ISO-8601 timestamps. |
 
 ## Dependency direction
@@ -70,7 +70,7 @@ The intended layering (module-level imports follow it):
 
 ```
 foundation = core/ (config, errors, next_action, clock, validate, serialize, limits)
-  ← source ← adapters ← archive ⇄ search ← mcp
+  ← source ← adapters ← search ← mcp
                       ← attachments (also imported by search, mcp, proof)
   source ← setup
   source, adapters ← send
@@ -80,7 +80,6 @@ Known exceptions, all function-local imports:
 
 | Import | Reason |
 | --- | --- |
-| `archive/importer.py`, `archive/store.py` → `search.index` | The search index is built inside the import transaction, so `archive` and `search` are coupled by design (`search` imports `archive.store` at module level). |
 | `adapters/wechat_4_1.py` → `attachments.mapping` | Attachment references are derived while adapting messages; `attachments.mapping` itself imports `adapters.identity` and `adapters.wire`. |
 | `mcp/service.py` → `cli.doctor` | `status()` reuses the CLI's environment report. |
 | `send/recipient.py` → `search.live` | The recipient check reads contacts and conversations through the live layer and its caches. |
@@ -112,10 +111,11 @@ Private state lives outside the repository, by default in
 | `adapter-schemas.json` | Schema observation, written only when the observed shapes change |
 | `send/send-log.jsonl`, `send/blocked.json`, `send/send.lock` | Send attempts and results (keyed text digests, never text), chats blocked after an unconfirmed send, and the send lock; only when sending is used |
 | `send-helper/` | The compiled send helper, a copy of its Swift source and a record of the binary's SHA-256 |
-| `archive.sqlite3` (+ WAL/SHM) | Legacy archive generations and search index; no tool reads it |
+| `archive.sqlite3` (+ WAL/SHM) | Only on an account that ran v0.2.0 or earlier: its archive and search index. No code reads it; `status` reports `legacy_archive_present`, and only `archive-remove` deletes it |
 | `setup/<plan-id>/`, `setup/active.json` | Setup plans, journals, capture diagnostics; the plan that owns setup now |
 | `proofs/<uuid>.json` | Private proof evidence |
-| `.lock`, `.archive-import.lock`, `.archive-watcher.lock`, `.setup.lock` | `flock` files, described under [Locks](#locks) |
+| `.lock`, `.setup.lock` | `flock` files, described under [Locks](#locks) |
+| `.archive-import.lock`, `.archive-watcher.lock` | Only from v0.2.0 or earlier; `archive-remove` deletes them |
 
 The native SQLCipher library resolves to Homebrew's
 `/opt/homebrew/opt/sqlcipher/lib/libsqlcipher.dylib` if present, otherwise
@@ -125,15 +125,13 @@ The native SQLCipher library resolves to Homebrew's
 
 ### Locks
 
-All four are advisory `flock` files in the state directory (mode 0600,
+Both are advisory `flock` files in the state directory (mode 0600,
 `O_NOFOLLOW`). The kernel releases a lock when its process exits, so a crashed
 holder leaves no stale lock.
 
 | File | Taken by | Behaviour on contention |
 | --- | --- | --- |
 | `.lock` | `core.config.state_lock`: registry, key-manifest and identity-secret read-modify-write (`discover`, `publish_verified_manifest`, identity creation) | Blocks until free |
-| `.archive-import.lock` | `archive.importer.import_lock`: `archive-refresh`, watcher refreshes, `search-index` | Fails at once with `archive_refresh_in_progress` |
-| `.archive-watcher.lock` | `archive.watcher.run_exclusive`, legacy: no command takes it now, because `serve` starts no watcher. An old file can stay in the state directory | Not used |
 | `.setup.lock` | `setup.lock.setup_lock`: `setup run` and `setup recover` | Fails at once with `setup_busy`. A separate `setup/active.json` check returns `setup_recovery_required` while an earlier plan is unrecovered |
 
 ## Key contracts
@@ -178,31 +176,12 @@ holder leaves no stale lock.
   A cache hit is a candidate: the row is decoded and its ID computed again
   before it is returned. Opaque IDs are byte-identical to v0.2.0; a frozen
   synthetic account in `tests/support/golden_ids.json` pins them.
-- **Generations (legacy archive):** a refresh either publishes a complete generation or leaves the
-  previous one active and marks status stale. A missing established message
-  shard (`source_shard_missing`) or an unmapped message table
-  (`message_table_mapping_incomplete`) blocks
-  publication; deletion is never inferred from absence. Abandoned `building`
-  generations are reclaimed at the next `begin_generation`, which also keeps
-  only the latest failed generation row (failed rows hold no records). After a crash,
-  reconciliation restarts the full bounded scan and does not resume batches.
-  Resuming would be an optimization for large archives. Its gain is unmeasured,
-  so the bridge restarts for correctness.
-- **Watcher (legacy archive):** runs only under `archive-watch`; `serve` no
-  longer starts it. It polls DB/WAL metadata (1 s debounce) and runs a full reconcile every
-  60 s while the source is changing. A reconcile that finds the source untouched
-  doubles the next interval, up to one hour, and a source change restores 60 s,
-  since every refresh rewrites the whole archive. Every attempt is followed by
-  idle time of four times its own duration (`MAX_DUTY_CYCLE`, 20%), so a busy
-  source or a repeating failure cannot hold a core. It runs independently of
-  queries; queries never trigger import. After a `setup_required`,
-  `key_coverage_incomplete`, `unsupported_build` or `archive_account_mismatch`
-  failure the watcher retries only when `keys.json` changes or after an hour,
-  since source writes cannot clear those states and each attempt records a
-  failed generation. A refresh that fails with another code is retried on the
-  next reconcile (60 s, never sooner than the duty-cycle rest). A refresh
-  blocked by `.archive-import.lock` returns `deferred` without recording a
-  generation.
+- **The v0.2.0 archive:** `archive-remove` deletes `archive.sqlite3`, its
+  `-wal`, `-shm` and `-journal` files and the two archive lock files, and
+  nothing else. It needs a terminal and the typed word `delete`
+  (`confirmation_required` otherwise). It first takes both v0.2.0 archive
+  locks without blocking and never creates them; a held lock means a v0.2.0
+  server still runs and gives `archive_in_use`. It prints file names only.
 - **Attachments:** files ≤ 200 MiB; images ≤ 50 MiB encoded/decoded and ≤ 40 M
   pixels. Static JPEG/PNG/WebP, legacy XOR and verified V1/V2 DAT decode;
   single-picture WXGF decodes to JPEG through `attachments/wxgf.py` when the
