@@ -240,6 +240,10 @@ def test_mcp_tool_returns_rows_and_refusal_codes(account):
                                                                     {"username": "fictional-room@chatroom"}]
             denied = await client.call_tool("sql", {"query": "DELETE FROM SessionTable", "database": "session/session.db"})
             assert denied.is_error and denied.structured_content == {"error": "sql_write_denied", "next_action": "fix_request"}
+            big_ids = await client.call_tool("sql", {"query": "SELECT 9007199254740993 AS id, 9007199254740991 AS safe, "
+                                                     "-9223372036854775808 AS low", "database": "session/session.db"})
+            assert big_ids.structured_content["results"][0]["rows"] == [
+                {"id": {"integer": "9007199254740993"}, "safe": 9007199254740991, "low": {"integer": "-9223372036854775808"}}]
             for arguments in ({"query": "SELECT 1", "database": "session/session.db", "raw": "yes"},
                               {"query": "SELECT 1", "database": "session/session.db", "extra": 1},
                               {"query": "SELECT 1", "conversation_id": "not-an-id"}):

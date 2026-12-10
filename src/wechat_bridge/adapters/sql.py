@@ -36,6 +36,8 @@ SQL_FUNCTIONS = FUNCTIONS | frozenset((
     b"char", b"unicode", b"quote", b"printf", b"format", b"group_concat", b"avg", b"total",
     b"date", b"time", b"datetime", b"julianday", b"strftime", b"unixepoch",
     b"json", b"json_extract", b"json_type", b"json_valid", b"json_array_length", b"likely", b"unlikely"))
+# Larger integers become {"integer": "<digits>"} so JavaScript clients do not round them.
+MAX_SAFE_INTEGER = (1 << 53) - 1
 SQLITE_LIMIT_LENGTH = 0
 SQLITE_TOOBIG = 18
 
@@ -133,7 +135,9 @@ def _classify(error, denials):
 
 
 def _value(value, raw):
-    """One cell as strict JSON: a blob becomes {"hex"} (raw) or an omitted marker; infinity a string."""
+    """One cell as strict JSON: a blob becomes {"hex"} (raw) or an omitted marker; infinity and big integers strings."""
+    if isinstance(value, int) and not -MAX_SAFE_INTEGER <= value <= MAX_SAFE_INTEGER:
+        return {"integer": str(value)}
     if isinstance(value, bytes):
         return {"hex": value.hex()} if raw else {"omitted": "binary", "bytes": len(value)}
     if isinstance(value, float) and not math.isfinite(value):
