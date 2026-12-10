@@ -10,6 +10,9 @@ from tests.support.encrypted import create_database
 from wechat_bridge.setup import lldb_capture
 from wechat_bridge.setup.system import process_identity
 
+# Starts Apple LLDB; opt-in with WECHAT_BRIDGE_LLDB_TESTS=1 (tests/conftest.py).
+pytestmark = pytest.mark.lldb
+
 
 @pytest.mark.parametrize("exit_code", [0, 255])
 def test_native_process_exit_without_keys_is_not_timeout(tmp_path, exit_code):

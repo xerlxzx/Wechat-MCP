@@ -21,12 +21,19 @@ By contributing you license your contribution under the project's MIT license ([
 
 ```sh
 uv sync --locked
-uv run pytest -q                                    # full suite; must pass with 0 skips
+uv run pytest -q                                    # full suite; must pass with 0 skips (see below)
+WECHAT_BRIDGE_LLDB_TESTS=1 uv run pytest -q -m lldb # opt-in LLDB tests
 uv run pytest tests/unit/test_keys.py -q            # one file
 uv run pytest tests/integration/test_mcp.py::NAME   # one test
 uv build                                            # wheel, when packaging changes
 uv run python -m benchmarks.search --samples 200 --synthetic-records 10000  # query latency
 ```
+
+The only allowed skips are the tests marked `lldb`. They start Apple LLDB
+against a small test program that the test builds, so they need Xcode command
+line tools and can show a developer tools prompt. Run them with
+`WECHAT_BRIDGE_LLDB_TESTS=1` when you change `src/wechat_bridge/setup/` and
+before each release.
 
 The project configures no linter, formatter or type checker, and a drive-by
 change should not add one. Match the style of the surrounding file by hand.
@@ -148,7 +155,8 @@ that includes private material is not acceptable.
 ### Pull request checklist
 
 - [ ] Branch name and commit messages follow the conventions above
-- [ ] `uv run pytest -q` passes with 0 skips after the last change
+- [ ] `uv run pytest -q` passes with 0 skips after the last change (tests marked `lldb` excepted)
+- [ ] If `setup/` changed, `WECHAT_BRIDGE_LLDB_TESTS=1 uv run pytest -q -m lldb` passes
 - [ ] New behavior and bug fixes have tests; bug fixes include a failing-first regression
 - [ ] Tests use synthetic fixtures only; no real identifiers, keys, content or paths anywhere in the diff
 - [ ] No invariant above is weakened; no new write, send, SQL, shell, network or arbitrary-path capability

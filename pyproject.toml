@@ -29,6 +29,7 @@ dev = ["pytest>=8"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = ["lldb: starts Apple LLDB against a test executable; runs only with WECHAT_BRIDGE_LLDB_TESTS=1"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "third_party/licenses/acmerfight-toolkit.txt" = "wechat_bridge/_licenses/acmerfight-toolkit.txt"
