@@ -433,10 +433,12 @@ three Moments tools, with `moments_unavailable` and a `reason`:
 | `unreadable` | The saved key or the file does not open | `run_verify_keys` |
 | `unsupported_schema` | A Moments table lacks a column the bridge reads | `wait_for_project_update` |
 
-`verify-keys` adds the key from a saved master secret when it can. When
-`sns.db` still has no working key, its `next_action` is
+`verify-keys` adds the key from a saved master secret when it can. Its output
+holds a `moments` object with `available`, `error`, `reason` and
+`next_action`. When `sns.db` still has no working key, only that object says
 `ask_user_consent_for_setup` (or `wait_for_project_update` on a build that
-setup refuses). A locked `sns.db` gives `source_busy`.
+setup refuses). The top-level `next_action` of `verify-keys` ignores
+`sns.db`. A locked `sns.db` gives `source_busy`.
 
 `status` holds `moments_status` (`available`, `not_present`, `key_missing`,
 `busy`, `unsupported_schema` or `unreadable`) and a `moments` object with

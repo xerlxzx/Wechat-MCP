@@ -281,17 +281,28 @@ def test_status_reports_the_moments_block_without_changing_next_action(tmp_path,
     assert status["next_action"] == before
 
 
-def test_verify_keys_asks_for_a_capture_while_moments_has_no_key(tmp_path, monkeypatch, capsys):
+def test_verify_keys_reports_moments_in_its_own_block_and_never_escalates_for_it(tmp_path, monkeypatch, capsys):
+    from tests.integration.test_shard_key_gap import drop_key
     from tests.integration.test_text_index_actions import run
     from tests.unit.test_next_action import ENVIRONMENT
-    monkeypatch.setattr("wechat_bridge.cli.doctor", lambda state_dir: ENVIRONMENT)
+    environment = dict(ENVIRONMENT)
+    monkeypatch.setattr("wechat_bridge.cli.doctor", lambda state_dir: environment)
     cfg, _ = live_case(tmp_path, monkeypatch)
+    _, result = run(cfg, capsys, "verify-keys")
+    assert result["next_action"] == "none"
+    assert result["moments"] == {"available": False, "error": "moments_unavailable", "reason": "not_present", "next_action": "ask_user"}
     add_moments(cfg)
-    assert run(cfg, capsys, "verify-keys")[1]["next_action"] == "none"
-    from tests.integration.test_shard_key_gap import drop_key
+    _, result = run(cfg, capsys, "verify-keys")
+    assert result["next_action"] == "none"
+    assert result["moments"] == {"available": True, "error": None, "reason": None, "next_action": "none"}
     drop_key(cfg, fixture.SNS)
     code_, result = run(cfg, capsys, "verify-keys")
-    assert (code_, result["ready"], result["next_action"]) == (0, True, "ask_user_consent_for_setup")
+    assert (code_, result["ready"], result["next_action"]) == (0, True, "none")
+    assert result["moments"] == {"available": False, "error": "moments_unavailable", "reason": "key_missing",
+                                 "next_action": "ask_user_consent_for_setup"}
+    environment.update({"wechat_version": "4.2.0", "wechat_build": "270348"})  # a build that setup refuses
+    _, result = run(cfg, capsys, "verify-keys")
+    assert result["next_action"] == "none" and result["moments"]["next_action"] == "wait_for_project_update"
 
 
 def test_the_sql_tool_still_refuses_the_moments_database(case):
