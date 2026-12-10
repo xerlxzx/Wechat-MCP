@@ -238,8 +238,8 @@ deletion for a verified plan, and a repeat run is safe.
 
 Setup removes nothing else. `keys.json`, `identity.json`, the archive, the
 `WeChat.disabled` app copy and the other plan files stay in place. Exclude the
-state directory from backups. Setups run before this change may still have the
-two files; delete them by hand after the plan reports `verified` and
+state directory from backups. Setups that older versions ran may still have
+the two files; delete them by hand after the plan reports `verified` and
 `recovered`. The [security review](security-review.md) tracks this as finding
 H-1.
 

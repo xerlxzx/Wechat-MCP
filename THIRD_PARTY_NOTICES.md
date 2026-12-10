@@ -16,9 +16,9 @@ is included. Tests cover native page authentication with synthetic fixtures.
 ## Source-format and image dependencies
 
 The identity, protobuf/XML, resource mapping and image modules are independent
-implementations informed by observed metadata and public format
-references. Parser or media source code was not
-copied from those references. The public V1 format constant is not an account key.
+implementations informed by observed metadata and public format references.
+No parser or media source code was copied from those references. The public V1
+format constant is not an account key.
 
 Locked runtime dependencies, with license expressions from installed package
 metadata: Pillow 13.0.0 (`MIT-CMU`), cryptography 50.0.2 (`Apache-2.0 OR BSD-3-Clause`),

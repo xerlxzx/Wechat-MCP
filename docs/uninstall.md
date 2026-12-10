@@ -52,6 +52,8 @@ rm -r "<state-dir>"
 | `identity.json` | Identity secret |
 | `archive.sqlite3` (and `-wal`, `-shm`) | Archive and search index |
 | `config.json`, `inventory.json`, `adapter-schemas.json` | Account selection and database inventory |
+| `image-material.json` | Optional image-key candidates, if you created it |
+| `ui-automation.json` | On or off switch and mode of the optional `reveal` helper |
 | `setup/` | Setup plans, journals and capture logs |
 | `proofs/` | Private proof evidence, if you ran `prove` |
 | `.lock`, `.archive-import.lock`, `.archive-watcher.lock`, `.setup.lock` | Lock files |
@@ -81,6 +83,18 @@ the directory and clean it up by hand.
   if nothing else needs it.
 - The project folder, for example `~/Wechat-MCP` with its `.venv`. Delete it
   after step 1, because the registered command pointed into it.
+- The optional `heif` extra (`pillow-heif`) lives inside the project's
+  `.venv`, so deleting the project folder removes it. If you installed ffmpeg
+  only for this project, `brew uninstall ffmpeg` removes it.
+- Claude Code saves large tool results and all images under
+  `~/.claude/projects/<project>/tool-results/`. Those files can hold message
+  text or pictures from the bridge. Delete them if you want that history gone.
+
+### Accessibility permission
+
+If you turned on the `reveal` helper, macOS gave Accessibility permission to
+the app that ran it, for example your terminal. Remove that entry in System
+Settings > Privacy & Security > Accessibility if no other tool needs it.
 
 ## 3. Clear the Time Machine exclusion
 

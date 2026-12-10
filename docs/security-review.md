@@ -339,7 +339,7 @@ act, which limits impact to the client side.
 **Impact:** Depends on the MCP client's other tools; not exploitable inside the
 bridge.
 
-**Mitigation:** Already documented, which is the right place to start. Optional:
+**Mitigation:** The risk is already documented. Optional:
 add `"content_trust": "untrusted_external"` to each item (an MCP result-shape
 change, which needs maintainer approval), and name prompt injection from message
 senders in the user-facing threat model (`SECURITY.md` now does), with the advice

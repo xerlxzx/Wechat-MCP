@@ -85,7 +85,7 @@ watcher". So `restart_server` means: restart the server if one runs.
 | `account_selection_required` | More than one account directory exists. | Stop. This needs an explicit private configuration; see [architecture.md](architecture.md#runtime-state). |
 | `source_not_found` | No WeChat account directory exists on this Mac. | Sign in to WeChat once, then run `discover`. |
 | `required_source_missing` (in `issues`) | WeChat has not created a required database for this account. | Stop and report. Opening WeChat and loading your chats may create the files, after which `discover` can run again. |
-| `source_inventory_limit` | More than 4096 entries sit under `db_storage`. The walk stops rather than run unbounded. | Stop and report. The limit is in `source/discovery.py` and `archive/reconcile.py`. |
+| `source_inventory_limit` | More than 4096 entries sit under `db_storage`. The walk stops at that limit. | Stop and report. The limit is in `source/discovery.py` and `archive/reconcile.py`. |
 | `source_symlink` | A symlink sits inside the WeChat data folder. The bridge refuses to follow it. | Find and remove the symlink only if you created it. Otherwise report it. |
 | `source_unreadable`, `source_header_invalid` | A database or the data folder cannot be read, or a file has a truncated header. | Check that macOS has granted your terminal access to WeChat's app data, then retry. |
 | `source_busy`, `query_timeout`, `result_too_large` | WeChat held a lock longer than 2 seconds, a query ran past 5 seconds, or a result passed 8 MiB. | Retry. If it repeats, quit WeChat and run `archive-refresh` again. |

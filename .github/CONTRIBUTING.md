@@ -1,7 +1,7 @@
 # Contributing to Wechat-MCP
 
-Thanks for helping. This project handles real people's private messages. A few
-invariants are non-negotiable, and every change comes with tests and doc updates.
+Thanks for helping. This project handles real people's private messages, so a
+few invariants always hold. Every change comes with tests and doc updates.
 
 Read [README.md](../README.md) for scope and [docs/architecture.md](../docs/architecture.md)
 for the package layout before you change code. By participating you agree to the

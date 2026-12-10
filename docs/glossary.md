@@ -58,11 +58,6 @@ its ID and awaits key reverification. See
 **LLDB capture.** The one-time step that runs a signed copy of WeChat under
 Apple's debugger to obtain database keys. See [setup.md](setup.md).
 
-**Source acceptance.** The check that the bridge's output matches what WeChat
-shows. It needs a full-resolution original image and independently confirmed
-samples, and it is blocked. Results are best effort until it passes. See
-`prove` in [architecture.md](architecture.md#key-contracts).
-
 **MCP.** Model Context Protocol. The bridge serves ten read-only tools to a
 client over stdio. See [mcp.md](mcp.md).
 
@@ -88,6 +83,11 @@ keeps the label with the bytes and never substitutes one for another. See
 databases grows with the shard count. See
 [architecture.md](architecture.md#key-contracts).
 
+**Source acceptance.** The check that the bridge's output matches what WeChat
+shows. It needs a full-resolution original image and independently confirmed
+samples, and it is blocked. Results are best effort until it passes. See
+`prove` in [architecture.md](architecture.md#key-contracts).
+
 **State directory.** The private folder for keys, identity, archive, setup plans
 and locks. The default is `~/Library/Application Support/WechatBridge`. See
 [architecture.md](architecture.md#runtime-state).
@@ -101,8 +101,9 @@ metadata and reconciles. One watcher runs per state directory. See
 [mcp.md](mcp.md#launching).
 
 **WAL / SHM.** SQLite's write-ahead log (`-wal`) and shared-memory index
-(`-shm`) beside a database. SQLite appends recent writes to the WAL before it folds them into the main file.
-SQLCipher merges it on read, and the bridge never merges pages itself. See
+(`-shm`) beside a database. SQLite appends recent writes to the WAL before it
+folds them into the main file. SQLCipher merges the WAL on read, and the
+bridge never merges pages itself. See
 [architecture.md](architecture.md#key-contracts).
 
 **WeChat.disabled.** The temporary app copy that setup disables after capture,

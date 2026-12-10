@@ -161,7 +161,7 @@ Private-state reads and writes go through `core.config` helpers
 | `archive/store.py:28,44` | `os.open(..., O_NOFOLLOW, 0o600)` + `check_private_fd`, then `sqlite3.connect(file: URI)` | Correct (fd-level check, then SQLite path open). The SQLite file cannot go through the JSON helpers. |
 | `archive/importer.py:19`, `archive/watcher.py:40`, `setup/lock.py:12` | Three hand-rolled non-blocking `flock` helpers; `core.config.state_lock` is a fourth (blocking). | Duplication. Behavior differs subtly: importer/watcher check `check_private_fd`; `setup/lock.py` and `state_lock` do not, and none call `ensure_private_dir`/`reject_symlinks` on the parent (they rely on a prior `Archive()` or config load). |
 | `attachments/cache.py:18-25` | own `mkstemp` + `fsync` + `os.replace` | Same pattern as `write_private_json` minus the directory fsync and `reject_symlinks` on the parent (it does `ensure_private_dir`). Equivalent safety for a cache; duplicate code. |
-| `archive/reconcile.py:29,40`, `attachments/resolver.py:29-34`, `attachments/images.py:66` | no-follow, dir_fd-relative opens of source/media trees | Intentional and strong; these are source, not private state. |
+| `archive/reconcile.py:29,40`, `attachments/resolver.py:29-34`, `attachments/images.py:66` | no-follow, dir_fd-relative opens of source/media trees | Intentional and strong. These paths open source and media trees, which hold no private state. |
 | `setup/system.py:87,132` | log file `O_EXCL`; `rename` of the signed copy | Inside the authorized setup lifecycle. |
 | `cli.py:21`, `adapters/wechat_4_1.py:99` | read WeChat `Info.plist` | Duplicated (see section 5). |
 
@@ -238,8 +238,8 @@ Observations:
 - **Changes that cheapen a second adapter without speculation:** (a) give the
   adapter a public, narrow surface (R4), (b) move the importer's use of
   `attachment_refs` out of the adapter (R3), (c) keep `adapter_factory`
-  injection. Those three are worth doing because they remove present smells,
-  not because of a hypothetical second adapter.
+  injection. Those three remove present smells, so they are worth doing
+  with no second adapter in view.
 - **Archive schema** is adapter-neutral (records are JSON blobs plus a few
   indexed columns), so a second adapter can reuse `archive/` and `search/`
   unchanged **[inferred]**.
@@ -265,7 +265,7 @@ is only checked through whole-flow tests.
 | Full bounded reconcile into a generation, atomic pointer publish | Incremental/CDC import | Sound for a read-only, unmeasured, single-user archive; trivially correct under crash. The cost is refresh time, which [compatibility.md](compatibility.md) records. Keep. |
 | Everything stored as JSON blob + a few typed columns | Normalized tables | Fits "unmapped records stay explicit"; schema evolution is cheap. Query flexibility limited; fine at current query shapes. |
 | FTS index built in the import transaction; `user_version == 2` as feature flag | Separate index DB; rebuild at query time | Keeps queries cheap and generations self-consistent. The version number doubling as "index present" is a hidden state machine (0/1/2) in `store.py` and `index.py`; any change to it is an archive-schema change that needs prior discussion. Acceptable, and documented here. |
-| `archive` and `search` coupled by design via local imports | Hook injected into `Archive` | The coupling is honest and documented. Injecting an `on_records` callable would remove the local imports; low value on its own. |
+| `archive` and `search` coupled by design via local imports | Hook injected into `Archive` | The coupling is documented. Injecting an `on_records` callable would remove the local imports; low value on its own. |
 | Lazy imports in `cli.py` | Eager imports | Right: native SQLCipher and MCP SDK are only loaded for commands that need them. |
 | Protocol-independent `ToolService` + thin MCP layer | Logic in handlers | Good; makes unit tests protocol-free and keeps the contract in one place. |
 | Per-process watcher with flock leader election | Single daemon / launchd | Matches "each client runs its own serve"; no extra process surface, no network listener. Sound. |
@@ -302,7 +302,7 @@ change.
 | R5 | Bound `discover()`'s `rglob` with the same 4096-entry cap and error code used by `source_fingerprint` (`source_inventory_limit`). Add a regression test with a synthetic tree. | Medium | Low | Adds an error path on pathological trees only; state it in the change description. Not an invariant change. |
 | R6 | Make `setup/capture.py` import the public `recover_setup` (or move the shared body to a private module both use); put `parse_xml` in `adapters/wire.py` or a tiny `adapters/xml.py` so `messages`/`replies` stop importing each other. | Low | Low | No. |
 | R7 | Measure per-query cost of `archive_status` (stat walk plus second SQLite read) with the existing `benchmarks/search.py` before changing anything; record the result in `docs/compatibility.md`. If material, cache the fingerprint for a short TTL inside `QueryRepository` (freshness semantics unchanged within the TTL). | Medium | Medium | Possibly (changes freshness timing guarantees; discuss first). |
-| R8 | One lock helper in `core.config` (`exclusive_lock(path, *, blocking)` doing `ensure_private_dir`, `O_NOFOLLOW`, `check_private_fd`) used by importer, watcher, setup and `state_lock`; and a `write_private_bytes` used by `attachments/cache.py`. | Medium | Medium | No: it centralizes existing private-state I/O rather than adding a capability, but it touches `setup/lock.py`, and `CONTRIBUTING.md` asks for an issue first for `setup/` changes. |
+| R8 | One lock helper in `core.config` (`exclusive_lock(path, *, blocking)` doing `ensure_private_dir`, `O_NOFOLLOW`, `check_private_fd`) used by importer, watcher, setup and `state_lock`; and a `write_private_bytes` used by `attachments/cache.py`. | Medium | Medium | No: it centralizes existing private-state I/O and adds no capability, but it touches `setup/lock.py`, and `CONTRIBUTING.md` asks for an issue first for `setup/` changes. |
 | R9 | Add an import-layering pytest that parses `src/` with `ast` and compares against a short allow-list mirroring `architecture.md`. | Medium | Low | **Yes, discuss first**: it is a test and no linter, but `CONTRIBUTING.md` asks that tooling arrive through discussion; confirm it counts as a test. |
 | R10 | Split `core/config.py`: leave private-state I/O + `Config` in `core`, move `DEFAULT_ACCOUNTS`/`select_account`/`DEFAULT_LIBRARY` probing to `source/`. | Low | Medium | No, but many import sites; do after R1-R4. |
 

@@ -68,7 +68,7 @@ three steps:
 3. Columns the adapter does not interpret report `partial` instead of
    rejecting.
 
-The gate stops short of a literal account-wide schema fingerprint, because
+The gate does not use a literal account-wide schema fingerprint, because
 dynamic conversation tables make one non-portable.
 
 ### Provisional builds

@@ -162,12 +162,12 @@ Rules for the whole task:
 - Ask me before any step this prompt does not list.
 ```
 
-**Your agent's part:** it checks what your Mac has, downloads the project,
-installs what is missing after you agree, checks your WeChat version, asks
-for your go-ahead, runs key capture, imports your history into a private
-archive on your Mac, and registers the server for itself.
+Your agent checks what your Mac has and downloads the project. After you
+agree, it installs what is missing. It checks your WeChat version, asks for
+your go-ahead and runs key capture. Then it imports your history into a
+private archive on your Mac and registers the server for itself.
 
-**Your part:**
+You still have a few things to do:
 
 - Read the list of missing tools at the start, and say yes if you agree.
 - Say yes at the confirmation question, once you have read what it says.
@@ -245,9 +245,10 @@ uv run wechat-bridge discover
 
 You should see one line of JSON that includes a `database_count` and an empty
 `"issues": []`. The count differs from account to account, so any non-zero
-number is fine. The command creates `config.json` in the private folder, which every later
-command except `doctor` needs, lists database files by name and reads no
-messages.
+number is fine. The command creates `config.json` in the private folder;
+every later command except `doctor` needs that file. It lists database files
+by name and reads no messages.
+
 If it reports more than one account, stop here: that case needs an explicit
 private configuration, described in
 [docs/architecture.md](docs/architecture.md).
@@ -410,23 +411,23 @@ chats.
 
 ## Privacy and safety
 
-- **Everything runs on your Mac.** The program has no cloud connection and
-  opens no network port. Your assistant talks to it through a local pipe.
-- **The bridge itself does not write to WeChat.** Day to day it opens WeChat's
+- Everything runs on your Mac. The program has no cloud connection and opens
+  no network port. Your assistant talks to it through a local pipe.
+- The bridge itself does not write to WeChat. Day to day it opens WeChat's
   databases read-only. It has no way to send, edit or delete a message, and no
   command that runs shell or database queries for the assistant. The one-time
   setup is different: it runs a modified copy of WeChat, as described below.
-- **Your assistant sees what it retrieves.** Anything the assistant reads goes
-  to the model behind it. A message could contain text that tries to give the
-  assistant instructions. The bridge labels every result as data, but you stay
-  in charge of what your assistant does next.
-- **Keys and archive live in one private folder.** The folder is
+- Your assistant sees what it retrieves. Anything the assistant reads goes to
+  the model behind it, and a message could contain text that tries to give the
+  assistant instructions. The bridge labels every result as data. What your
+  assistant does next is still up to you.
+- Keys and archive live in one private folder,
   `~/Library/Application Support/WechatBridge`, and only your Mac user account
   can open it. Anyone who can read that folder can read your chat history. Keep
   FileVault (disk encryption) on. Do not share the folder or upload it, and
   exclude it from backups (see the known limitation below).
-- **Other people's messages are in there.** Your chats contain other people's
-  words and details. Use the tool on your own history.
+- Your chats hold messages from other people, with their words and details.
+  Use the tool on your own history.
 
 ### Copies that Claude Code keeps
 
@@ -454,14 +455,15 @@ files. Delete them by hand after the plan reports `verified` and `recovered`.
 
 Setup also leaves a disabled copy of the WeChat app (`WeChat.disabled`) in that
 folder. Setup does not remove it, because it is a recovery artifact. After
-recovery, you can delete it yourself. A backup tool such as Time Machine copies
-the private folder with the archive and the keys. Exclude the whole
-`~/Library/Application Support/WechatBridge` folder from backups (System
-Settings > General > Time Machine > Options). To exclude the folder from Time
-Machine from the terminal, run
-`tmutil addexclusion "$HOME/Library/Application Support/WechatBridge"`. Ordinary
-reads use the `keys.json` file in the folder root. Leave the rest of `setup/` in
-place until `setup recover` has finished for that plan. See
+recovery, you can delete it yourself. Ordinary reads use the `keys.json` file
+in the folder root. Leave the rest of `setup/` in place until `setup recover`
+has finished for that plan.
+
+A backup tool such as Time Machine copies the private folder with the archive
+and the keys. Exclude the whole `~/Library/Application Support/WechatBridge`
+folder from backups (System Settings > General > Time Machine > Options). From
+the terminal, run
+`tmutil addexclusion "$HOME/Library/Application Support/WechatBridge"`. See
 [SECURITY.md](.github/SECURITY.md).
 
 ### The one-time setup in detail

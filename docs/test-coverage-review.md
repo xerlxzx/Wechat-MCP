@@ -12,7 +12,7 @@ suite now passes with 549 tests and 0 skips.
 - Line and branch coverage measured with the ephemeral
   `uv run --with coverage coverage run --branch --source=src/wechat_bridge -m pytest -q`
   (the command is not recorded in `pyproject.toml` or `uv.lock`, and the review
-added no dependency).
+  added no dependency).
 - Coverage says a line executed, not that an assertion would catch a
   regression. Each new test below was written to assert an observable
   contract; three were mutation-checked by hand (see "Mutation checks").
