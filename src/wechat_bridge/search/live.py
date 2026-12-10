@@ -201,9 +201,21 @@ class LiveRepository:
     # ---- adapter and caches ---------------------------------------------------------------------------------
 
     @contextmanager
+    def _locked(self):
+        """Hold the repository lock; inside a call budget, wait at most the time left and raise source_busy."""
+        if budget.deadline() is None:
+            self._lock.acquire()
+        elif not self._lock.acquire(timeout=max(budget.remaining(), 0.0)):
+            raise BridgeError('source_busy')  # another call held the source for the rest of this call's budget
+        try:
+            yield
+        finally:
+            self._lock.release()
+
+    @contextmanager
     def _source(self):
         """A fresh adapter for one call, under the repository lock; its readers close when the call ends."""
-        with self._lock:
+        with self._locked():
             self._call = object()
             try:
                 with use_verification_cache(self._verified):

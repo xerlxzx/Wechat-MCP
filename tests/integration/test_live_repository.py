@@ -383,3 +383,42 @@ def test_id_index_lookups_match_a_plain_dict_through_bulk_and_small_additions():
         assert sorted(index.get(key)) == sorted(expected.get(key, []))
     assert len(index) == 20100
     assert [k for k, _ in index.items_from(0)] == sorted(k for k, values in expected.items() for _ in values)
+
+
+def test_a_call_waits_for_the_lock_only_within_its_budget(tmp_path, monkeypatch):
+    import threading
+    from wechat_bridge.core import budget
+    cfg, _ = live_case(tmp_path, monkeypatch)
+    entered, release = threading.Event(), threading.Event()
+
+    def slow(config):
+        entered.set()
+        assert release.wait(10)
+        return factory(config)
+    from wechat_bridge.search.live import LiveRepository
+    repository = LiveRepository(cfg, adapter_factory=slow)
+    results = {}
+
+    def first():
+        with budget.call_budget(30):
+            results["first"] = repository.list_contacts()
+    holder = threading.Thread(target=first)
+    holder.start()
+    assert entered.wait(10)
+    errors = []
+
+    def second():
+        with budget.call_budget(0.2):
+            try:
+                repository.list_contacts()
+            except BridgeError as error:
+                errors.append(error.code)
+    waiter = threading.Thread(target=second)
+    waiter.start()
+    waiter.join(5)
+    assert not waiter.is_alive() and errors == ["source_busy"]
+    release.set()
+    holder.join(10)
+    assert results["first"]["items"]
+    # Free again, and outside a budget the lock waits without a limit.
+    assert repository.list_contacts()["items"]
