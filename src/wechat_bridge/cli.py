@@ -114,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
     """Run one command and return its exit code: 0 ok, 2 blocked or error, 1 failed proof, 130 interrupted.
 
     Errors print a code and its next_action only; `serve` writes them to stderr so stdout stays
-    protocol-only.
+    protocol-only. Without a usable config.json, `serve` still starts and reports the blocking code.
     """
     args = build_parser().parse_args(argv)
     try:
@@ -123,7 +123,11 @@ def main(argv: list[str] | None = None) -> int:
             result["next_action"] = doctor_action(result, args.state_dir)
         elif args.command == "serve":
             from .mcp.server import serve
-            serve(load_config(args.state_dir), watch=not args.no_watch)
+            try:
+                config = load_config(args.state_dir)
+            except BridgeError:
+                config = None  # Degraded: every tool reports the blocking code until setup completes.
+            serve(config, state_dir=args.state_dir, watch=not args.no_watch)
             return 0
         elif args.command == "search-index":
             from .archive.store import Archive

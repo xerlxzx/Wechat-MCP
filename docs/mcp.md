@@ -21,6 +21,15 @@ watcher starts; run `archive-refresh`, then restart `serve`. Until then
 receives a stop signal and is joined for up to 8 seconds. A slow native read
 can outlive the join, and the next import reclaims an unfinished generation.
 
+`serve` starts even when setup is incomplete, for example before `discover`
+has created `config.json`. The client then connects and lists the same ten
+tools. `status` returns `isError` with the blocking code, its `next_action`,
+`"ready_for_local_queries": false` and the `environment` from `doctor`. Every
+other tool returns `{"error": "<code>", "next_action": "<action>"}`. The
+server reads `config.json` again on each call, so the tools work as soon as
+setup finishes, without a restart. No watcher starts in this state, so
+`status` then reports `restart_server`. The server version that the client
+sees comes from the installed package metadata.
 
 Register the server with a client through the project's virtualenv entry point
 and an explicit state directory. Codex:

@@ -16,6 +16,13 @@ DEFAULT_CONTENT_BYTES = 1048576
 MAX_CONTENT_BYTES = 8388608
 
 
+def blocked_status(state_dir, code: str) -> dict:
+    """Status while setup is incomplete: the blocking code, its next_action and the environment."""
+    from ..cli import doctor, error_action
+    return {'error': code, 'next_action': error_action(code, state_dir), 'ready_for_local_queries': False,
+            'source': 'local_mac_history', 'read_only': True, 'environment': doctor(state_dir)}
+
+
 class ToolService:
     """Query and attachment operations behind the MCP tools; read-only, bounded, redacted status."""
     def __init__(self, config: Config, *, watcher_running=None):

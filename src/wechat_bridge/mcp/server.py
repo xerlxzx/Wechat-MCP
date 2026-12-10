@@ -12,11 +12,12 @@ from mcp.types import BlobResourceContents, CallToolResult, EmbeddedResource, Im
 from pydantic import Field
 
 from ..archive.watcher import ArchiveWatcher, run_exclusive, watcher_running
+from ..core.config import load_config
 from ..core.errors import BridgeError
 from ..core.next_action import for_error
 from ..core.limits import DEFAULT_RECORDS, MAX_RECORDS, MAX_CONTEXT_NEIGHBORS, MAX_QUERY_CHARACTERS
 from ..core.serialize import compact_json
-from .service import ToolService, DEFAULT_CONTENT_BYTES, MAX_CONTENT_BYTES
+from .service import ToolService, DEFAULT_CONTENT_BYTES, MAX_CONTENT_BYTES, blocked_status
 
 MAX_METADATA_WIRE = 1048576
 MAX_BINARY_WIRE = 12582912
@@ -49,6 +50,24 @@ def _version():
     except metadata.PackageNotFoundError:
         return '0+unknown'
 
+
+class _LazyService:
+    """The ToolService once config.json loads; until then every attribute raises the blocking code.
+
+    config.json is read again on each call, so finishing setup in the same session
+    takes effect without a restart (the watcher still needs one: restart_server).
+    """
+    def __init__(self, config, state_dir, watcher_running):
+        self._state_dir, self._watcher_running = state_dir, watcher_running
+        self._service = ToolService(config, watcher_running=watcher_running) if config is not None else None
+
+    def get(self):
+        if self._service is None:
+            self._service = ToolService(load_config(self._state_dir), watcher_running=self._watcher_running)
+        return self._service
+
+    def __getattr__(self, name):
+        return getattr(self.get(), name)
 
 
 def _metadata(data):
@@ -90,12 +109,15 @@ def _attachment(service, attachment_id, representation, max_bytes, generation, o
         return _error('internal_error')
 
 
-def create_server(config, *, watch=True):
+def create_server(config, *, watch=True, state_dir=None):
     """Build the MCP server with ten read-only tools and one attachment resource.
 
     Unknown tool arguments are rejected with invalid_arguments. With watch=True one
-    background watcher per state directory refreshes the archive.
+    background watcher per state directory refreshes the archive. With config=None
+    (setup incomplete) the same tools exist: status reports the blocking code and
+    next_action, every other tool returns that code, and no watcher starts.
     """
+    state_dir = config.state_dir if config is not None else state_dir
     watcher = {'started': False}
 
     def watcher_state(cfg):
@@ -104,7 +126,7 @@ def create_server(config, *, watch=True):
             return None
         return True if watcher['started'] else watcher_running(cfg)
 
-    service = ToolService(config, watcher_running=watcher_state)
+    service = _LazyService(config, state_dir, watcher_state)
     allowed_arguments = {}
 
     # Rejects unknown arguments before the SDK validates, so errors never echo caller input.
@@ -130,7 +152,7 @@ def create_server(config, *, watch=True):
     @asynccontextmanager
     async def lifespan(server):
         stop = threading.Event(); thread = None
-        if watch:
+        if watch and config is not None:
             # One watcher per state dir: concurrent sessions queue on a flock
             # and take over if the holder exits.
             try:
@@ -161,7 +183,17 @@ def create_server(config, *, watch=True):
     @tool
     def status() -> CallToolResult:
         """Readiness, local coverage/freshness, compatibility, pending acceptance and next_action."""
-        return _invoke(service.status)
+        try:
+            ready = service.get()
+        except BridgeError as error:
+            try:
+                data = blocked_status(state_dir, error.code)
+            except Exception:
+                return _error(error.code)
+            return CallToolResult(content=[TextContent(type='text', text=_json(data))], structured_content=data, is_error=True)
+        except Exception:
+            return _error('internal_error')
+        return _invoke(ready.status)
 
     @tool
     def list_conversations(query: NameQuery = '', kind: str | None = None, limit: RecordLimit = DEFAULT_RECORDS, cursor: str | None = None) -> CallToolResult:
@@ -238,6 +270,6 @@ def create_server(config, *, watch=True):
     return server
 
 
-def serve(config, *, watch=True):
-    """Run the server on stdio until the client disconnects."""
-    create_server(config, watch=watch).run(transport='stdio')
+def serve(config, *, watch=True, state_dir=None):
+    """Run the server on stdio until the client disconnects; config=None runs it degraded."""
+    create_server(config, watch=watch, state_dir=state_dir).run(transport='stdio')

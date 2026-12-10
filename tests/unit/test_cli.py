@@ -79,12 +79,29 @@ def test_search_cli_is_explicit_private_content_with_limit_validation(tmp_path, 
     assert json.loads(capsys.readouterr().out) == {'error': 'invalid_limit', 'next_action': 'fix_request'}
 
 
-def test_server_startup_failure_never_prints_nonprotocol_stdout(tmp_path, capsys):
+def test_serve_without_config_starts_degraded_and_prints_nothing(tmp_path, capsys, monkeypatch):
     from wechat_bridge.cli import main
+    started = {}
+    monkeypatch.setattr('wechat_bridge.mcp.server.serve',
+                        lambda config, **kwargs: started.update(config=config, **kwargs))
+    state = tmp_path.resolve() / 'missing'
+    assert main(['--state-dir', str(state), 'serve']) == 0
+    assert started == {'config': None, 'state_dir': state, 'watch': True}
+    output = capsys.readouterr()
+    assert output.out == '' and output.err == ''
+
+
+def test_server_startup_failure_never_prints_nonprotocol_stdout(tmp_path, capsys, monkeypatch):
+    from wechat_bridge.cli import main
+    from wechat_bridge.core.errors import BridgeError
+
+    def fail(*args, **kwargs):
+        raise BridgeError('state_unreadable')
+    monkeypatch.setattr('wechat_bridge.mcp.server.serve', fail)
     assert main(['--state-dir', str(tmp_path.resolve() / 'missing'), 'serve']) == 2
     output = capsys.readouterr()
     assert output.out == ''
-    assert json.loads(output.err) == {'error': 'invalid_private_state', 'next_action': 'run_discover'}
+    assert json.loads(output.err) == {'error': 'state_unreadable', 'next_action': 'stop_and_report'}
 
 
 def test_unexpected_exception_prints_redacted_internal_error(tmp_path, capsys, monkeypatch):

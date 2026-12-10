@@ -126,6 +126,7 @@ people ask about most:
 | `ui_automation_timeout`, `ui_automation_unavailable`, `ui_automation_failed` | `osascript` ran past 20 seconds, is missing, or failed for another reason. | Retry once. Then open the conversation by hand with the details from `list_missing_attachments`. |
 | `conversation_name_unavailable` | The conversation has no name the helper can search for. | Open it by hand; the reply of `list_missing_attachments` holds its time and excerpt. |
 | `internal_error` | An unexpected failure. The bridge hides the cause so no private path or text leaks. | Run `doctor` and `archive-status`, then retry once. Report it with the command you ran, and no message content. |
+| Every `wechat_bridge` tool returns `invalid_private_state` with `"next_action": "run_discover"` | Setup is incomplete: `serve` started without `config.json`. | Finish setup from `discover` on. The tools work on the next call; then start a new session so the watcher starts. |
 | The assistant lists no `wechat_bridge` tools | The client has not loaded the server, or the path moved. | Run `claude mcp list` or `codex mcp list`, check the path to `.venv/bin/wechat-bridge`, and start a new session. |
 
 ## Symptoms without an error code

@@ -1,0 +1,70 @@
+"""serve without config.json: the same tools, the blocking code and its next_action."""
+import asyncio
+import sys
+
+from mcp import Client, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+from tests.integration.test_mcp import TOOLS
+from tests.integration.test_mcp_service import service_case
+from tests.unit.test_next_action import ENVIRONMENT
+
+ZERO = '0' * 64
+BLOCKED = {'error': 'invalid_private_state', 'next_action': 'run_discover'}
+# One valid call per tool other than status.
+CALLS = [('list_conversations', {}), ('list_contacts', {}), ('get_group', {'conversation_id': 'conversation_' + ZERO}),
+         ('search_messages', {'query': 'x'}), ('get_messages', {'conversation_id': 'conversation_' + ZERO}),
+         ('get_context', {'message_id': 'message_' + ZERO}), ('list_attachments', {}),
+         ('list_missing_attachments', {}), ('get_attachment', {'attachment_id': 'attachment_' + ZERO})]
+
+
+def schemas(tools):
+    return {t.name: t.input_schema for t in tools.tools}
+
+
+def test_degraded_server_keeps_every_tool_and_reports_the_blocking_code(tmp_path, monkeypatch):
+    from wechat_bridge.mcp.server import create_server
+    monkeypatch.setattr('wechat_bridge.cli.doctor', lambda state_dir: dict(ENVIRONMENT, configured=False))
+    case, _ = service_case(tmp_path)
+    state = case.config.state_dir
+    (state / 'config.json').rename(state / 'config.moved')
+
+    async def scenario():
+        async with Client(create_server(case.config, watch=False)) as client:
+            expected = schemas(await client.list_tools())
+        async with Client(create_server(None, state_dir=state, watch=True)) as client:
+            tools = await client.list_tools()
+            assert {t.name for t in tools.tools} == TOOLS and schemas(tools) == expected
+            status = await client.call_tool('status', {})
+            assert status.is_error
+            assert status.structured_content == BLOCKED | {'ready_for_local_queries': False, 'read_only': True,
+                                                           'source': 'local_mac_history',
+                                                           'environment': dict(ENVIRONMENT, configured=False)}
+            for name, arguments in CALLS:
+                result = await client.call_tool(name, arguments)
+                assert result.is_error and result.structured_content == BLOCKED, name
+            # Setup finishes in the same session: tools work at once; the watcher needs a restart.
+            (state / 'config.moved').rename(state / 'config.json')
+            status = await client.call_tool('status', {})
+            assert not status.is_error and status.structured_content['ready_for_local_queries']
+            assert status.structured_content['next_action'] == 'restart_server'
+            assert not (await client.call_tool('list_contacts', {})).is_error
+            assert not (state / '.archive-watcher.lock').exists()
+    asyncio.run(scenario())
+
+
+def test_degraded_stdio_server_connects_without_config(tmp_path):
+    state = tmp_path.resolve() / 'missing'
+    parameters = StdioServerParameters(command=sys.executable,
+                                       args=['-m', 'wechat_bridge.cli', '--state-dir', str(state), 'serve'])
+
+    async def scenario():
+        async with asyncio.timeout(20):
+            async with Client(stdio_client(parameters)) as client:
+                assert {t.name for t in (await client.list_tools()).tools} == TOOLS
+                status = await client.call_tool('status', {})
+                assert status.is_error and status.structured_content['error'] == 'invalid_private_state'
+                assert status.structured_content['next_action'] == 'run_discover'
+                result = await client.call_tool('search_messages', {'query': 'x'})
+                assert result.structured_content == BLOCKED
+    asyncio.run(scenario())

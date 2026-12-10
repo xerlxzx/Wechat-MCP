@@ -69,6 +69,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   `ask_user_consent_for_setup`, `run_archive_refresh` or `restart_server`.
   Each error code maps to one word in `core/next_action.py`, and unknown codes
   get `stop_and_report`. No word runs key capture. See `docs/mcp.md`.
+- `serve` now starts when setup is incomplete, so the client connects instead
+  of showing only a failed connection. `status` returns the blocking code and
+  its `next_action`, and every other tool returns the same code. The tools
+  work once setup finishes, without a restart.
 - `status` and `archive-status` return `restart_server` when the archive is
   ready but no archive watcher runs, for example after the first
   `archive-refresh`.
