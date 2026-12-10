@@ -53,9 +53,11 @@ def require_validated_build(app_path: Path):
     """
     try:
         build, version = read_installed_release(app_path / "Contents/Info.plist")
-    except (ExpatError, AttributeError):
-        # A truncated XML plist or a plist whose root is not a dictionary.
+    except (ExpatError, AttributeError, ValueError):
+        # Truncated XML, a malformed value, or a plist whose root is not a dictionary.
         raise BridgeError("source_version_unavailable") from None
+    if not isinstance(build, str) or not isinstance(version, str):
+        raise BridgeError("setup_build_unvalidated")
     if build not in SETUP_VALIDATED_BUILDS or SUPPORTED_RELEASES.get(build) != version:
         raise BridgeError("setup_build_unvalidated")
 

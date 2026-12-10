@@ -62,8 +62,9 @@ Run every command from the repository root.
    Continue only when `sqlcipher_available` is `true`, `wechat_version` is
    `4.1.15` and `wechat_build` is `270102` or `270135`. On `4.2.0` build
    `270348`, do not run setup: that build works only with keys saved before
-   the update. `setup prepare` and `setup run` refuse every other build with
-   `setup_build_unvalidated` before they copy or launch anything.
+   the update. `setup prepare` and `setup run` refuse every build except
+   4.1.15 builds 270102 and 270135 with `setup_build_unvalidated`, before
+   they copy or launch anything.
 
 2. Discover the account and create the configuration.
 

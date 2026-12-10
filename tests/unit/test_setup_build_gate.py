@@ -48,6 +48,9 @@ def test_validated_build_prepares(tmp_path, build):
     ("270102", "4.2.0"),     # validated build with the wrong version
     ("270348", "4.1.15"),    # mixed pair
     (270102, "4.1.15"),      # build is not a string
+    (["270102"], "4.1.15"),  # build is an array
+    ({"b": "270102"}, "4.1.15"),  # build is a dictionary
+    ("270102", 4.1),         # version is not a string
     (None, None),            # keys missing
 ])
 def test_unvalidated_build_is_refused_before_any_plan(tmp_path, build, version):
@@ -64,6 +67,8 @@ def test_unvalidated_build_is_refused_before_any_plan(tmp_path, build, version):
     b"\x00\x01not a plist",                                     # not a plist
     plistlib.dumps({"CFBundleVersion": "270102"})[:60],         # truncated XML
     plistlib.dumps(["270102", "4.1.15"]),                       # root is not a dictionary
+    b'<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleVersion</key>'
+    b'<integer>x</integer></dict></plist>',                    # malformed value
 ])
 def test_malformed_info_plist_is_refused_before_any_plan(tmp_path, content):
     cfg, inventory, backend = setup_case(tmp_path)
