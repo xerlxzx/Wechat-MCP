@@ -172,9 +172,11 @@ WeChat downloads it when the user opens it. The next refresh then finds it.
 An optional, experimental helper can take the user to the conversation:
 `wechat-bridge reveal <message_id>`. It is off by default; turn it on with
 `wechat-bridge ui-automation on [--mode background|focus]` (and off with
-`off`; `status` shows the state and mode). It needs macOS Accessibility
-permission for the app that runs the command (System Settings > Privacy &
-Security > Accessibility). It has two paths:
+`off`; `status` shows the state and mode). On WeChat 4.2, turn it on with
+`wechat-bridge ui-automation on --mode focus`, because the default
+`background` path does not work there (see below). It needs macOS
+Accessibility permission for the app that runs the command (System Settings >
+Privacy & Security > Accessibility). It has two paths:
 
 - `background` (the default) sends no keystrokes and never brings WeChat to
   the front, so it does not interrupt work in another app. It finds WeChat's
