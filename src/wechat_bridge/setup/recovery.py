@@ -77,10 +77,11 @@ def _recover_setup(plan: SetupPlan, *, backend=None) -> RecoveryResult:
     journal = read_private_json(plan.directory / "journal.json")
     if journal.get("recovered"):
         clear_active_plan(plan)
+        key_copies_removed = _remove_key_copies(plan)
         # Also deletes a disabled copy that a plan recovered by an earlier version left behind.
         if not backend.remove_copy(plan):
-            return RecoveryResult("copy_cleanup_failed")
-        return RecoveryResult("recovered", _remove_key_copies(plan))
+            return RecoveryResult("copy_cleanup_failed", key_copies_removed)
+        return RecoveryResult("recovered", key_copies_removed)
     if not backend.stop_owned(plan):
         update_journal(plan, stage="manual_restore_required")
         return RecoveryResult("manual_restore_required")

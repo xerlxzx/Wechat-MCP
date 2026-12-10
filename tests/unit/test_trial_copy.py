@@ -1,4 +1,7 @@
-"""The trial copy: re-signed with its own entitlements, never the installed app, and deleted at recovery."""
+"""The trial copy: re-signed with its own entitlements, never the installed app, and deleted at recovery.
+
+The entitlement test: Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
+"""
 import os
 import plistlib
 import shutil
@@ -245,7 +248,9 @@ def test_recover_deletes_a_disabled_copy_left_by_an_earlier_version(tmp_path):
     run_capture(plan, backend=backend)
     bundle(plan.directory / "WeChat.disabled")  # What v0.2.0 recovery left in place.
     backend.remove_fails = True
-    assert recover_setup(plan, backend=backend).status == "copy_cleanup_failed"
+    result = recover_setup(plan, backend=backend)
+    # The key copies of the verified plan are still deleted.
+    assert (result.status, result.key_copies_removed) == ("copy_cleanup_failed", True)
     backend.remove_fails = False
     assert recover_setup(plan, backend=backend).status == "recovered"
     assert leftovers(plan) == []
