@@ -8,8 +8,8 @@ import pytest
 
 from wechat_bridge.core.errors import BridgeError
 
-ARCHIVE = ("archive.sqlite3", "archive.sqlite3-wal", "archive.sqlite3-shm", ".archive-import.lock",
-           ".archive-watcher.lock")
+ARCHIVE = ("archive.sqlite3", "archive.sqlite3-wal", "archive.sqlite3-shm", "archive.sqlite3-journal",
+           ".archive-import.lock", ".archive-watcher.lock")
 # Every other file a state directory can hold; archive-remove must leave each one alone.
 KEPT = ("keys.json", "master_secrets.json", "identity.json", "inventory.json", "config.json",
         "adapter-schemas.json", "image-material.json", "captured.json", ".lock", ".setup.lock",

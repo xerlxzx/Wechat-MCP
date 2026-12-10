@@ -382,7 +382,8 @@ uv sync --locked
 Then start new agent sessions so they run the new version of the server. The
 server's path stays the same, so the registration still works. The saved keys
 stay in place, so you do not need to run setup again. If the `status` tool
-then shows a `next_action` other than `none`, follow it.
+then shows a `next_action` other than `none`, follow it. `run_archive_remove` is
+optional; see [Upgrading from v0.2.0](#upgrading-from-v020).
 
 ### Upgrading from v0.2.0
 

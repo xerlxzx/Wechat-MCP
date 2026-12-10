@@ -37,8 +37,9 @@ direction, see [architecture.md](architecture.md).
  WeChat media files (never written)
 ```
 
-Steps 1 and 2 run once and again when databases change (`discover`,
-`verify-keys`). Steps 3 to 6 run at every tool call. Every MCP tool, `sql`
+Every tool call runs all six steps: each call opens a fresh adapter, which
+discovers the databases and checks the saved keys before it reads (bounded
+caches keep the key checks cheap). Every MCP tool, `sql`
 included, reads the source databases at call time through `search/live.py`.
 Nothing is copied into a second store. Until v0.2.0 an import step filled a
 private archive; `archive-remove` deletes what it left.

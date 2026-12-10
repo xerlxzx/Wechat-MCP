@@ -208,7 +208,7 @@ against such a process.
   then stops deriving new keys.
 - **State at rest is plaintext.** Keys, the identity secret and any v0.2.0
   archive are readable by any process that runs as your user. From v0.3.0 the
-  bridge keeps no copy of the history. `wechat-bridge archive-remove` deletes
+  bridge keeps no archive of the message history. `wechat-bridge archive-remove` deletes
   the plaintext copy that v0.2.0 kept; copies in backups and APFS snapshots
   stay until you delete them.
 - **The CDN download is untested and risky.** It was never run against a real
