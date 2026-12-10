@@ -7,6 +7,20 @@ its schema matches the schema recorded by the last successful open (see
 `unsupported_build`. A build whose schema differs needs new evidence, fixtures
 and an adapter change.
 
+## Version rules
+
+- Setup (key capture) runs only on WeChat 4.1.15 builds 270102 and 270135
+  (`SETUP_VALIDATED_BUILDS` in `src/wechat_bridge/setup/prepare.py`). Setup
+  refuses every other build with `setup_build_unvalidated`.
+- WeChat 4.2.0 build 270348 is on the supported list, but setup is not
+  validated on it. It works only with keys saved under 4.1.15 before the
+  update.
+- Any other 4.x build runs provisionally while its schema matches the
+  recorded schema (see [Provisional builds](#provisional-builds)). Otherwise
+  it is refused with `unsupported_build`.
+- A new install on any build other than 270102 or 270135 must stop. It has no
+  saved keys and no recorded schema, and setup refuses the build.
+
 ## Tested environment
 
 | Component | Version |

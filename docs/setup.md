@@ -3,12 +3,19 @@
 Setup captures WeChat's per-database SQLCipher keys once and saves them in the
 private state directory. Every ordinary read afterwards uses the saved keys.
 
-Supported environment: macOS on Apple silicon (arm64), WeChat 4.1.15 builds
-270102 and 270135 (`SUPPORTED_RELEASES` in
-`src/wechat_bridge/source/release.py`). WeChat 4.2.0 build 270348 is
-accepted provisionally, and only with keys saved under 4.1.15 before the
-update. Setup capture is not validated on 4.2.0, so `setup prepare` and
-`setup run` refuse it with `setup_build_unvalidated`.
+Supported environment: macOS on Apple silicon (arm64). The version rule:
+
+- Setup runs only on WeChat 4.1.15 builds 270102 and 270135
+  (`SETUP_VALIDATED_BUILDS` in `src/wechat_bridge/setup/prepare.py`).
+  `setup prepare` and `setup run` refuse every other build with
+  `setup_build_unvalidated`.
+- WeChat 4.2.0 build 270348 works only with keys saved under 4.1.15 before
+  the update.
+- Any other 4.x build runs provisionally while its schema matches the
+  recorded schema (see [Provisional builds](compatibility.md#provisional-builds)).
+- A new install on any build other than 270102 or 270135 must stop: it has no
+  keys, and setup refuses the build.
+
 The number of required databases is four fixed databases plus one per message
 shard, so it differs between accounts (see [compatibility.md](compatibility.md)).
 
@@ -24,6 +31,18 @@ shard, so it differs between accounts (see [compatibility.md](compatibility.md))
 4. Do not run setup again while `verify-keys` passes (exit 0, `"ready": true`).
 5. Never print, copy or commit `keys.json`, `identity.json` or capture logs.
 6. Never delete or overwrite `keys.json` to retry setup.
+7. Follow `next_action` in the output. `ask_user_consent_for_setup` means
+   rule 1 applies: ask first. No `next_action` runs setup by itself. The words
+   are listed in [mcp.md](mcp.md#next-action).
+8. Claude Code: run `setup run` and the first `archive-refresh` with a Bash
+   timeout of 600000 ms. Do not start either command again while it runs. A
+   second `setup run` returns `setup_busy`, and a second refresh returns
+   `archive_refresh_in_progress`.
+9. Codex: the steps that need the network (`git clone`, `brew install`,
+   `uv sync`) or write outside the workspace (the project folder, the state
+   directory, Homebrew, `lldb` during setup) run only after the person
+   approves them outside the sandbox. Request the approval; do not change the
+   sandbox settings.
 
 ## When to run setup
 
@@ -292,13 +311,17 @@ An unrecovered plan blocks new plans (`setup_recovery_required`). The
    `archive-status` exits 0 when `ready_for_local_queries` is `true`. It also
    shows `adapter_version` (ending in `+provisional` for a provisional build)
    and `last_refresh_reason` (`null` unless an unlisted build was refused).
+   Right after the first import its `next_action` is `restart_server`,
+   because no `serve` watcher runs yet. Steps 2 and 3 start one.
 
 2. Register the MCP server with your client. Use the exact commands in
    [mcp.md](mcp.md#launching).
 
 3. Start a new client session so it loads the tool, then call the
-   `wechat_bridge` `status` tool and check that it reports a ready archive.
-   Do not report the connection as working until that call succeeds.
+   `wechat_bridge` `status` tool. Success: the result is not an error and
+   shows `"ready_for_local_queries": true`. A result with `isError` set
+   carries the blocking code and its `next_action`. Do not report the
+   connection as working until that call succeeds.
 
 Do not run setup again while `verify-keys` passes. A WeChat update that keeps
 the same schema does not need it, even with a new build number (see

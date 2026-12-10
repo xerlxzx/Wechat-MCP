@@ -32,21 +32,42 @@ setup finishes, without a restart. No watcher starts in this state, so
 sees comes from the installed package metadata.
 
 Register the server with a client through the project's virtualenv entry point
-and an explicit state directory. Codex:
-
-```sh
-codex mcp add wechat_bridge -- <repo>/.venv/bin/wechat-bridge \
-  --state-dir "$HOME/Library/Application Support/WechatBridge" serve
-```
+and an explicit state directory. Use the absolute path of the entry point. The
+commands below assume the project lives in `~/Wechat-MCP`; change the path if
+it lives elsewhere. Run the registration from the folder where you will use
+the server (your work folder), not from the project folder.
 
 Claude Code (local scope, available only in the folder where you run it; use
 `--scope user` only if every Claude Code session should be able to read your
 chats):
 
 ```sh
-claude mcp add --scope local wechat_bridge -- <repo>/.venv/bin/wechat-bridge \
+claude mcp add --scope local wechat_bridge -- "$HOME/Wechat-MCP/.venv/bin/wechat-bridge" \
   --state-dir "$HOME/Library/Application Support/WechatBridge" serve
 ```
+
+Codex:
+
+```sh
+codex mcp add wechat_bridge -- "$HOME/Wechat-MCP/.venv/bin/wechat-bridge" \
+  --state-dir "$HOME/Library/Application Support/WechatBridge" serve
+```
+
+`codex mcp add` writes the global Codex configuration
+(`~/.codex/config.toml`), so every Codex session in every folder gets the
+tools. To limit them to one project, add the server to that project's
+`.codex/config.toml` instead. Codex reads a project file only in a trusted
+project. Replace `<home>` with the output of `echo $HOME`:
+
+```toml
+[mcp_servers.wechat_bridge]
+command = "<home>/Wechat-MCP/.venv/bin/wechat-bridge"
+args = ["--state-dir", "<home>/Library/Application Support/WechatBridge", "serve"]
+```
+
+To update the project, check out a new tag and run `uv sync --locked` (see
+[Update](../README.md#update)). The registration stays valid, because the path
+does not change. Start new sessions so the clients start the new code.
 
 Each registered client starts its own `serve` process. Concurrent `serve`
 sessions coordinate on `.archive-watcher.lock` so only one runs an active
