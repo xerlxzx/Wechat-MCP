@@ -233,3 +233,16 @@ def test_index_progress_survives_a_call_timeout(tmp_path, monkeypatch):
     assert repository.get_context(newest, before=0, after=0)["message"]["message_id"] == newest
     rows = repository._caches["ids:message/message_0.db"]  # the newest room message is in shard 0, with 9 rows
     assert len(rows.ids) == len(rows.local_of) == len(set(zip(rows.table_of, rows.local_of))) == 9
+
+
+def test_message_payload_returns_the_decoded_xml_without_the_sender_prefix(tmp_path, monkeypatch):
+    _, repository = live_case(tmp_path, monkeypatch)
+    golden = __import__("tests.support.golden", fromlist=["frozen"]).frozen()
+    payloads = {}
+    for attachment_id in golden["attachments"]:
+        ref, payload = repository.message_payload(attachment_id)
+        assert ref.attachment_id == attachment_id
+        payloads[ref.kind] = payload
+    assert payloads["image"] == b"<msg><img /></msg>"
+    assert payloads["file"].startswith(b"<msg><appmsg><type>6</type>")
+    assert code(lambda: repository.message_payload("attachment_" + "0" * 64)).code == "attachment_not_found"

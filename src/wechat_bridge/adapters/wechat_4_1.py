@@ -691,6 +691,26 @@ class Wechat41Adapter:
                     found[int(message.source.local_id)] = message
         return found
 
+    def message_payload(self, schema, table, username, local_id):
+        """The decoded payload bytes of one message row, or None when the row is gone.
+
+        zstd is removed as decode_message does. In a group, a leading "sender:\n" prefix that names the
+        row's own sender is stripped. Raises the decode_payload codes for a malformed payload.
+        """
+        from .messages import decode_payload
+        with self._open(schema.relative_path) as reader, reader.transaction() as tx:
+            rows = tx.query("SELECT CAST(m.message_content AS BLOB) AS content,m.WCDB_CT_message_content AS flag,n.user_name AS sender "
+                            "FROM " + schema.quote_table(table) + " m LEFT JOIN Name2Id n ON n.rowid=m.real_sender_id "
+                            "WHERE m.local_id=?", (int(local_id),), max_rows=1)
+            self.observations[schema.database_id] = now_utc()
+        if not rows:
+            return None
+        data = decode_payload(rows[0]["content"], rows[0]["flag"])
+        sender = rows[0]["sender"]
+        if username.endswith("@chatroom") and isinstance(sender, str) and sender and data.startswith(sender.encode() + b":\n"):
+            data = data[len(sender.encode()) + 2:]
+        return data
+
     def local_ids(self, schema, table, *, where=None, above=None):
         """Yield the local_ids of one message table in ascending order; where is an internal predicate."""
         quoted = schema.quote_table(table)
