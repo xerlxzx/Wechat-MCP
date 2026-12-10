@@ -1,8 +1,9 @@
 # Troubleshooting
 
 Find what you saw, read what it means, and take the listed step. The CLI prints
-errors as `{"error": "<code>"}`. MCP tools return the same code with `isError`
-set. Source: `BridgeError` in `src/wechat_bridge/core/errors.py`.
+errors as `{"error": "<code>", "next_action": "<action>"}`. MCP tools return
+the same fields with `isError` set. Source: `BridgeError` in
+`src/wechat_bridge/core/errors.py`.
 
 One rule covers every row: **an ordinary query never needs setup.** Search,
 refresh and `serve` use the keys already saved in `<state-dir>/keys.json`. Run
@@ -23,6 +24,33 @@ uv run wechat-bridge archive-status  # generation, coverage, freshness
 
 `archive-status` prints counts and no message text. The MCP `status` tool
 returns the same fields plus the saved key count.
+
+## Next action
+
+`doctor`, `archive-status`, the `status` tool and every error carry
+`next_action`: one word that names the next step. An agent can act on it
+without parsing the tables below. The words are:
+
+| `next_action` | Step |
+| --- | --- |
+| `none` | Nothing to do. |
+| `install_requirements` | Install the missing tool that `doctor` shows. |
+| `run_discover` | Run `uv run wechat-bridge discover`. |
+| `select_account` | Stop. More than one account needs an explicit configuration. |
+| `run_verify_keys` | Run `uv run wechat-bridge verify-keys` and read `issues`. |
+| `ask_user_consent_for_setup` | Key capture is needed. Ask the person first, as [setup.md](setup.md) says. |
+| `run_setup_recover` | Run `uv run wechat-bridge setup recover --plan-id <plan>`. |
+| `run_archive_refresh` | Run `uv run wechat-bridge archive-refresh`. |
+| `restart_server` | Start a new agent session so `serve` starts its watcher. |
+| `retry_later` | Wait, then retry once. |
+| `fix_request` | Change the tool arguments. |
+| `ask_user` | Only the person can act (permission, sign-in, WeChat window). |
+| `wait_for_project_update` | The WeChat build is not supported for this step. Do not run setup. |
+| `stop_and_report` | Stop and report the code. Unknown codes get this word. |
+
+The table that maps each code to one word is in
+`src/wechat_bridge/core/next_action.py`. [mcp.md](mcp.md#next-action) explains
+each word.
 
 ## Setup and key errors
 
@@ -70,7 +98,7 @@ returns the same fields plus the saved key count.
 | `message_table_mapping_incomplete` | The source holds a message table that no conversation maps to. Publication stays blocked. | Stop and report. The prior generation remains active. |
 | `archive_account_mismatch` | The archive was built for a different account than the one discovered now. | Stop and report. The watcher waits an hour before it retries this code. |
 | `archive_refresh_failed`, `operation_cancelled` | A refresh failed for an unlisted reason or you interrupted it. | Run `archive-refresh` again. A new run reclaims an abandoned generation. |
-| `archive_not_ready` | No complete generation exists yet. | Run `archive-refresh`, then restart `serve` so its watcher starts. |
+| `archive_not_ready` | No complete generation exists yet. | Run `archive-refresh`, then restart `serve` so its watcher starts. `status` reports `restart_server` until then. |
 | `search_not_ready` | The archive exists but the search index is not built. | Run `uv run wechat-bridge search-index`. |
 | `archive_query_failed` | The archive query failed or passed its 2 second deadline. | Retry with a narrower filter or a smaller `limit`. |
 
@@ -105,7 +133,7 @@ people ask about most:
 | You see | What it means | Safe next step |
 | --- | --- | --- |
 | Results look old | `archive-status` shows `"stale": true`. That value is true when no generation is active, the source files changed since publication, or the last refresh failed. | Read `last_refresh_error` and `source_change_detected`. Run `archive-refresh`. With `serve` running, the watcher reconciles every 60 seconds. |
-| `serve` runs but never refreshes | No generation existed when `serve` started, so no watcher started. Or a failure that only a key change can clear is blocking the watcher. | Run `archive-refresh`, then restart `serve`. Blocked codes retry when `keys.json` changes or after an hour. |
+| `serve` runs but never refreshes, or `next_action` is `restart_server` | No generation existed when `serve` started, so no watcher started. Or a failure that only a key change can clear is blocking the watcher. | Run `archive-refresh`, then restart `serve`. Blocked codes retry when `keys.json` changes or after an hour. |
 | Search returns no results | Matching is a literal substring, after Unicode normalization and case folding. It is not fuzzy or semantic. The query is at most 256 characters. | Try a shorter word. Check the filters (`conversation_id`, `start`, `end`, `type`). Check `coverage` in `archive-status` for missing message tables. |
 | A message you saw on your phone is absent | Messages that never synced to this Mac do not exist locally. `complete_phone_history` is always `false`. | Nothing to fix. The bridge reports what the Mac holds. |
 | An image arrives as a labeled thumbnail or source bytes | The original is WXGF (unsupported), animated, HEVC, or not downloaded to this Mac. The bridge never swaps a thumbnail in for an original. | Read `availability` and `diagnostic_code` on the attachment. See [compatibility.md](compatibility.md). |

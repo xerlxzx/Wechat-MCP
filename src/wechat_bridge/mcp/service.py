@@ -18,8 +18,10 @@ MAX_CONTENT_BYTES = 8388608
 
 class ToolService:
     """Query and attachment operations behind the MCP tools; read-only, bounded, redacted status."""
-    def __init__(self, config: Config):
+    def __init__(self, config: Config, *, watcher_running=None):
+        # watcher_running(config) -> True, False or None (unknown); None skips the restart check.
         self.config = config
+        self._watcher_running = watcher_running
 
     @cached_property
     def queries(self):
@@ -44,8 +46,8 @@ class ToolService:
         return {'status': 'not_attested'}
 
     def status(self) -> dict:
-        """Archive status, key count, acceptance state and public limits; carries no key material or paths."""
-        from ..cli import doctor
+        """Archive status, key count, acceptance state, public limits and next_action; no key material or paths."""
+        from ..cli import doctor, status_action
         result = archive_status(self.config)
         try:
             count = len(load_manifest(self.config.state_dir / 'keys.json').entries)
@@ -56,8 +58,11 @@ class ToolService:
             acceptance = self._acceptance()
         except (BridgeError, OSError):
             acceptance = {'status': 'unavailable'}
-        return result | {'source': 'local_mac_history', 'read_only': True,
-                         'environment': doctor(self.config.state_dir),
+        environment = doctor(self.config.state_dir)
+        watcher = self._watcher_running(self.config) if self._watcher_running else None
+        action = status_action(environment, result, key_error=key_error, watcher_running=watcher)
+        return result | {'source': 'local_mac_history', 'read_only': True, 'next_action': action,
+                         'environment': environment,
                          'saved_key_count': count, 'saved_key_error': key_error,
                          'source_acceptance': acceptance,
                          'limits': {'default_records': DEFAULT_RECORDS, 'maximum_records': MAX_RECORDS,

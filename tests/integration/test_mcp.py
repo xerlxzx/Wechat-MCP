@@ -85,9 +85,9 @@ def test_invalid_argument_values_are_normalized_without_echoing_input(tmp_path):
                 tool = 'get_attachment' if 'max_bytes' in arguments else 'search_messages'
                 result = await client.call_tool(tool, arguments | ({'attachment_id': 'attachment_' + '0' * 64} if tool == 'get_attachment' else {}))
                 assert result.is_error
-                assert result.structured_content == {'error': 'invalid_arguments'}
+                assert result.structured_content == {'error': 'invalid_arguments', 'next_action': 'fix_request'}
                 text = ''.join(b.text for b in result.content if b.type == 'text')
-                assert text == '{"error":"invalid_arguments"}'
+                assert text == '{"error":"invalid_arguments","next_action":"fix_request"}'
                 assert 'pydantic' not in text and 'input_value' not in text
     asyncio.run(scenario())
 

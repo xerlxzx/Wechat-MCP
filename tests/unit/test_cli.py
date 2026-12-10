@@ -63,7 +63,7 @@ def test_archive_watch_cancellation_is_redacted(tmp_path, capsys, monkeypatch):
         raise KeyboardInterrupt
     monkeypatch.setattr('wechat_bridge.archive.watcher.ArchiveWatcher.run', interrupt)
     assert main(['--state-dir', str(cfg.state_dir), 'archive-watch']) == 130
-    assert json.loads(capsys.readouterr().out) == {'error': 'operation_cancelled'}
+    assert json.loads(capsys.readouterr().out) == {'error': 'operation_cancelled', 'next_action': 'retry_later'}
 
 
 def test_search_cli_is_explicit_private_content_with_limit_validation(tmp_path, capsys):
@@ -76,7 +76,7 @@ def test_search_cli_is_explicit_private_content_with_limit_validation(tmp_path, 
     result = json.loads(capsys.readouterr().out)
     assert result['items'][0]['excerpt'] == '发票 invoice'
     assert main(args + ['search', '发票', '--limit', '201']) == 2
-    assert json.loads(capsys.readouterr().out) == {'error': 'invalid_limit'}
+    assert json.loads(capsys.readouterr().out) == {'error': 'invalid_limit', 'next_action': 'fix_request'}
 
 
 def test_server_startup_failure_never_prints_nonprotocol_stdout(tmp_path, capsys):
@@ -84,7 +84,7 @@ def test_server_startup_failure_never_prints_nonprotocol_stdout(tmp_path, capsys
     assert main(['--state-dir', str(tmp_path.resolve() / 'missing'), 'serve']) == 2
     output = capsys.readouterr()
     assert output.out == ''
-    assert json.loads(output.err) == {'error': 'invalid_private_state'}
+    assert json.loads(output.err) == {'error': 'invalid_private_state', 'next_action': 'run_discover'}
 
 
 def test_unexpected_exception_prints_redacted_internal_error(tmp_path, capsys, monkeypatch):
@@ -96,7 +96,7 @@ def test_unexpected_exception_prints_redacted_internal_error(tmp_path, capsys, m
     monkeypatch.setattr("wechat_bridge.cli.discover", fail)
     assert main(["--state-dir", str(tmp_path / "state"), "discover"]) == 2
     captured = capsys.readouterr()
-    assert json.loads(captured.out) == {"error": "internal_error"}
+    assert json.loads(captured.out) == {"error": "internal_error", "next_action": "stop_and_report"}
     assert private not in captured.out + captured.err
 
 

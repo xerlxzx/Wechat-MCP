@@ -10,6 +10,7 @@ import plistlib
 from .core.config import DEFAULT_STATE, DEFAULT_LIBRARY, create_config, load_config
 from .core.errors import BridgeError
 from .core.limits import DEFAULT_RECORDS
+from .core.next_action import for_error, for_state
 from .source.discovery import discover
 
 
@@ -28,6 +29,51 @@ def doctor(state_dir: Path) -> dict:
     return result
 
 
+def setup_allowed(environment: dict) -> bool | None:
+    """Whether the installed WeChat build is validated for key capture; None when WeChat is missing."""
+    from .setup.prepare import SETUP_VALIDATED_BUILDS
+    from .source.release import SUPPORTED_RELEASES
+    build = environment.get("wechat_build")
+    if not isinstance(build, str):
+        return None
+    return build in SETUP_VALIDATED_BUILDS and SUPPORTED_RELEASES.get(build) == environment.get("wechat_version")
+
+
+def _requirements_met(environment: dict) -> bool:
+    return bool(environment.get("sqlcipher_available")) and environment.get("wechat_version") is not None
+
+
+def _saved_key_error(state_dir: Path) -> str | None:
+    # A stat only: keys.json is never opened here.
+    return None if (state_dir / "keys.json").is_file() else "setup_required"
+
+
+def doctor_action(environment: dict, state_dir: Path) -> str:
+    """Next step from the environment alone; with nothing missing it is run_verify_keys."""
+    action = for_state(requirements_met=_requirements_met(environment), configured=environment["configured"],
+                       key_error=_saved_key_error(state_dir), setup_allowed=setup_allowed(environment))
+    return "run_verify_keys" if action == "none" else action
+
+
+def status_action(environment: dict, status: dict, *, key_error: str | None,
+                  watcher_running: bool | None) -> str:
+    """Next step for archive-status and the status tool, from one shared priority order."""
+    return for_state(requirements_met=_requirements_met(environment), configured=True, key_error=key_error,
+                     setup_allowed=setup_allowed(environment), archive_ready=status["ready_for_local_queries"],
+                     refresh_error=status["last_refresh_error"], source_error=status["source_error"],
+                     stale=status["stale"], watcher_running=watcher_running)
+
+
+def error_action(code: str, state_dir: Path, command: str | None = None) -> str:
+    """Action for an error code; setup is never suggested on a build that setup refuses."""
+    action = for_error(code)
+    if action == "ask_user_consent_for_setup":
+        action = for_error(code, setup_allowed=setup_allowed(doctor(state_dir)))
+    if command == "discover" and action == "run_discover":
+        return "stop_and_report"  # discover itself could not create or read config.json.
+    return action
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Argument parser; every subcommand carries a one-line help text."""
     parser = argparse.ArgumentParser(prog="wechat-bridge", description="Local, read-only bridge to Mac WeChat history.")
@@ -38,7 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
     subs.add_parser("discover", help="select the account and create config.json; reads no messages")
     subs.add_parser("inspect-schema", help="validate the required column mappings of the installed build")
     subs.add_parser("archive-refresh", help="import the history into a new archive generation")
-    subs.add_parser("archive-status", help="show archive coverage and freshness")
+    subs.add_parser("archive-status", help="show archive coverage, freshness and the next step")
     subs.add_parser("search-index", help="build the search index for the existing archive")
     search = subs.add_parser("search", help="print matching message excerpts")
     search.add_argument("query")
@@ -67,12 +113,14 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     """Run one command and return its exit code: 0 ok, 2 blocked or error, 1 failed proof, 130 interrupted.
 
-    Errors print a code only; `serve` writes them to stderr so stdout stays protocol-only.
+    Errors print a code and its next_action only; `serve` writes them to stderr so stdout stays
+    protocol-only.
     """
     args = build_parser().parse_args(argv)
     try:
         if args.command == "doctor":
             result = doctor(args.state_dir)
+            result["next_action"] = doctor_action(result, args.state_dir)
         elif args.command == "serve":
             from .mcp.server import serve
             serve(load_config(args.state_dir), watch=not args.no_watch)
@@ -92,11 +140,17 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "archive-refresh":
             from .archive.importer import refresh_archive
             result = refresh_archive(load_config(args.state_dir))
+            if result["status"] != "complete":
+                result["next_action"] = error_action(result["error"], args.state_dir)
             print(json.dumps(result))
             return 0 if result["status"] == "complete" else 2
         elif args.command == "archive-status":
             from .archive.importer import archive_status
-            result = archive_status(load_config(args.state_dir))
+            from .archive.watcher import watcher_running
+            cfg = load_config(args.state_dir)
+            result = archive_status(cfg)
+            result["next_action"] = status_action(doctor(cfg.state_dir), result, key_error=_saved_key_error(cfg.state_dir),
+                                                  watcher_running=watcher_running(cfg))
             print(json.dumps(result))
             return 0 if result["ready_for_local_queries"] else 2
         elif args.command == "archive-watch":
@@ -164,13 +218,20 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except BridgeError as error:
-        print(json.dumps(error.public_dict()), file=sys.stderr if args.command == 'serve' else sys.stdout)
+        try:
+            action = error_action(error.code, args.state_dir, args.command)
+        except Exception:
+            action = for_error(error.code)
+        print(json.dumps(error.public_dict() | {"next_action": action}),
+              file=sys.stderr if args.command == 'serve' else sys.stdout)
         return 2
     except KeyboardInterrupt:
-        print(json.dumps({"error": "operation_cancelled"}), file=sys.stderr if args.command == 'serve' else sys.stdout)
+        print(json.dumps({"error": "operation_cancelled", "next_action": for_error("operation_cancelled")}),
+              file=sys.stderr if args.command == 'serve' else sys.stdout)
         return 130
     except Exception:
-        print(json.dumps({"error": "internal_error"}), file=sys.stderr if args.command == 'serve' else sys.stdout)
+        print(json.dumps({"error": "internal_error", "next_action": for_error("internal_error")}),
+              file=sys.stderr if args.command == 'serve' else sys.stdout)
         return 2
 
 if __name__ == "__main__":

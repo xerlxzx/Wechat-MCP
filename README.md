@@ -520,7 +520,7 @@ project.
 
 ```
 src/wechat_bridge/
-  core/         config, errors, limits, validation, serialization, clock
+  core/         config, errors, next actions, limits, validation, serialization, clock
   source/       discovery, key manifest, native SQLCipher bindings, read-only reader
   adapters/     per-build interpretation: schema, messages, replies, identity
   attachments/  resource mapping, file/image resolution, decoding, caches

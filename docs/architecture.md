@@ -47,6 +47,7 @@ orchestrate:
 | --- | --- |
 | `core/config.py` | Frozen `Config`; owner-only, symlink-rejecting, `O_NOFOLLOW`, size-bounded, atomic (temp + rename + fsync under `flock`) private-state I/O. Rejects state inside the repository (`state_inside_repository`); the guard runs in `create_config` and only means something for a source checkout. |
 | `core/errors.py` | `BridgeError(code)`. Public output is a code, never source material. |
+| `core/next_action.py` | The fixed `next_action` vocabulary and the table that maps each error code to one action (see [mcp.md](mcp.md#next-action)). |
 | `core/limits.py` | Public query-contract limits (values in [mcp.md](mcp.md#limits)). Other bounds live next to the code that uses them. |
 | `core/validate.py` | Shared strict input validators raising a caller-chosen `BridgeError` code. |
 | `core/serialize.py` | The single compact JSON encoding for archive storage and MCP text. |
@@ -57,7 +58,7 @@ orchestrate:
 The intended layering (module-level imports follow it):
 
 ```
-foundation = core/ (config, errors, clock, validate, serialize, limits)
+foundation = core/ (config, errors, next_action, clock, validate, serialize, limits)
   ← source ← adapters ← archive ⇄ search ← mcp
                       ← attachments (also imported by search, mcp, proof)
   source ← setup
@@ -113,7 +114,7 @@ holder leaves no stale lock.
 | --- | --- | --- |
 | `.lock` | `core.config.state_lock`: registry, key-manifest and identity-secret read-modify-write (`discover`, `publish_verified_manifest`, identity creation) | Blocks until free |
 | `.archive-import.lock` | `archive.importer.import_lock`: `archive-refresh`, watcher refreshes, `search-index` | Fails at once with `archive_refresh_in_progress` |
-| `.archive-watcher.lock` | `archive.watcher.run_exclusive`: one watcher per state directory across `serve` sessions | Waits and retries every 30 s; takes over when the holder exits |
+| `.archive-watcher.lock` | `archive.watcher.run_exclusive`: one watcher per state directory across `serve` sessions. `archive.watcher.watcher_running` probes it with a shared non-blocking lock for `restart_server` and never creates it | Waits and retries every 30 s; takes over when the holder exits |
 | `.setup.lock` | `setup.lock.setup_lock`: `setup run` and `setup recover` | Fails at once with `setup_busy`. A separate `setup/active.json` check returns `setup_recovery_required` while an earlier plan is unrecovered |
 
 ## Key contracts

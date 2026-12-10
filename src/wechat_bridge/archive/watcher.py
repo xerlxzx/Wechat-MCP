@@ -61,6 +61,31 @@ def _try_watcher_lock(config):
     return fd
 
 
+def watcher_running(config):
+    """True when some process holds the watcher lock, False when none does, None when unknown.
+
+    Probes with a shared non-blocking flock and releases it at once. It never
+    creates the lock file, and it cannot tell a stopped `serve` from no `serve`.
+    """
+    try:
+        fd = os.open(config.state_dir / '.archive-watcher.lock', os.O_RDWR | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return None
+    else:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(fd)
+
+
 class ArchiveWatcher:
     """Poll the source fingerprint and refresh the archive after a debounce or on a fixed interval.
 

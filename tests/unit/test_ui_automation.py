@@ -169,7 +169,7 @@ def test_cli_toggle_and_disabled_reveal(tmp_path, capsys):
     assert main(state + ["ui-automation", "status"]) == 0
     assert json.loads(capsys.readouterr().out) == {"ui_automation": {"enabled": False}}
     assert main(state + ["reveal", message_id]) == 2
-    assert json.loads(capsys.readouterr().out) == {"error": "ui_automation_disabled"}
+    assert json.loads(capsys.readouterr().out) == {"error": "ui_automation_disabled", "next_action": "ask_user"}
     assert main(state + ["ui-automation", "on"]) == 0
     assert json.loads(capsys.readouterr().out) == {"ui_automation": {"enabled": True}}
     assert main(state + ["ui-automation", "off"]) == 0

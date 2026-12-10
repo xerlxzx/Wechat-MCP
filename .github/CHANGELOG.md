@@ -63,6 +63,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   `ui_automation_unverified`, `ui_automation_timeout`,
   `ui_automation_unavailable`, `ui_automation_failed`,
   `conversation_name_unavailable`.
+- A `next_action` field in `doctor`, `archive-status`, a failed
+  `archive-refresh`, every CLI error, the `status` tool and every MCP tool
+  error. It is one word from a fixed list, such as `run_discover`,
+  `ask_user_consent_for_setup`, `run_archive_refresh` or `restart_server`.
+  Each error code maps to one word in `core/next_action.py`, and unknown codes
+  get `stop_and_report`. No word runs key capture. See `docs/mcp.md`.
+- `status` and `archive-status` return `restart_server` when the archive is
+  ready but no archive watcher runs, for example after the first
+  `archive-refresh`.
 - Each CLI subcommand has a one-line description in `--help`.
 
 ### Changed
