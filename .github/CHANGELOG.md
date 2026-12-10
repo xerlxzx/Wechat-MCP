@@ -6,6 +6,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
 ### Added
 
 - Provisional support for WeChat 4.2.0 build 270348. Its required tables and
@@ -213,6 +215,7 @@ Known limitations).
 - The bridge supports the tested WeChat line and fails closed on other builds
   with `unsupported_build`.
 
-[Unreleased]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/xerlxzx/Wechat-MCP/releases/tag/v0.1.1
