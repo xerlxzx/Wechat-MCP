@@ -83,12 +83,11 @@ def error_action(code: str, state_dir: Path, command: str | None = None) -> str:
 
 
 def keys_verified_action(cfg) -> str:
-    """After verify-keys succeeds: refresh the archive unless one exists and is current."""
-    from .archive.importer import archive_status
+    """After verify-keys succeeds: the tools read live at once, so only the environment can still block."""
     try:
-        return status_action(doctor(cfg.state_dir), archive_status(cfg), key_error=None, watcher_running=None)
+        return live_status_action(doctor(cfg.state_dir), key_error=None, source_error=None)
     except Exception:
-        return "run_archive_refresh"
+        return "none"
 
 
 def setup_outcome_action(status: str, recovery_status: str, state_dir: Path) -> str:
