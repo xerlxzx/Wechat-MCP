@@ -84,16 +84,18 @@ use the matching commands below. Tell me the result of each step in one line.
    `uv sync --locked`. Success: exit code 0.
 3. Check: run `uv run wechat-bridge doctor`, then
    `uv run wechat-bridge discover` (it creates the configuration file that
-   every later command needs). Success: doctor shows `"sqlcipher_available": true`, and discover
-   exits 0 with `"issues": []`. If discover prints
-   `account_selection_required` (more than one account), stop and tell me.
-   The version rule: setup runs only on WeChat 4.1.15 builds 270102 and
-   270135. 4.2.0 build 270348 works only with keys saved before the update.
-   Other 4.x builds run provisionally while the database layout matches. On a
-   new install on any other build, stop here and tell me.
+   every later command needs). Success: doctor shows
+   `"sqlcipher_available": true`, and discover exits 0 with `"issues": []`.
+   If discover prints `account_selection_required` (more than one account),
+   stop and tell me. The version rule: setup runs only on WeChat 4.1.15
+   builds 270102 and 270135. 4.2.0 build 270348 works only with keys saved
+   before the update. Other 4.x builds run provisionally while the database
+   layout matches.
 4. Keys: run `uv run wechat-bridge verify-keys`. Success: `"ready": true` and
-   exit code 0. Then skip step 5. `{"error": "setup_required"}` means that no
-   keys exist yet.
+   exit code 0. Then skip step 5. An error `setup_required` means that no keys
+   exist yet. If its `next_action` is `wait_for_project_update`, this is a new
+   install on a build that setup refuses: stop here and tell me. If it is
+   `ask_user_consent_for_setup`, go to step 5.
 5. STOP and ask me for explicit confirmation before you do anything else
    here. Tell me this: "Key capture makes a copy of WeChat.app, signs the
    copy with a local signature, runs that copy under Apple's debugger for up
@@ -301,7 +303,7 @@ is `true`. Look at these fields:
   went. The bridge reads each database's schema and does not check every page.
 
 `"ready": false` with exit code `2` means a required database has no verified
-key. If the command prints `{"error": "setup_required"}`, no key file exists yet.
+key. If the command prints the error `setup_required`, no key file exists yet.
 Repeat step 5. If `ready` is `false`, read `issues` and see
 [Troubleshooting](#troubleshooting).
 
@@ -520,7 +522,7 @@ WeChat.
 [docs/troubleshooting.md](docs/troubleshooting.md) covers more codes. To remove the
 bridge, see [docs/uninstall.md](docs/uninstall.md).
 
-The CLI prints errors as `{"error": "<code>"}`. A `status` value appears in the
+The CLI prints errors as `{"error": "<code>", "next_action": "<action>"}`. A `status` value appears in the
 JSON that `setup run` prints. `verify-keys` prints `ready` and exits with `2`
 when it is not `true`.
 

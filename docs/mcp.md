@@ -217,9 +217,10 @@ list and the table that maps each error code to one action are in
 
 `doctor` sees only the environment. When nothing is missing it returns
 `run_verify_keys`. On a WeChat build that setup refuses, any action that would
-lead to key capture becomes `wait_for_project_update`. `archive-status` checks
-the watcher lock without taking it, so it cannot tell a `serve` without a
-watcher from no `serve` at all. In both cases it returns `restart_server`.
+lead to key capture becomes `wait_for_project_update`. To check for a watcher,
+`archive-status` takes a shared lock on `.archive-watcher.lock` for a moment
+and releases it at once. This cannot tell a `serve` without a watcher from no
+`serve` at all. In both cases it returns `restart_server`.
 
 ## Errors and trust
 

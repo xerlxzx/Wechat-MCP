@@ -106,7 +106,10 @@ Run every command from the repository root.
    uv run wechat-bridge verify-keys
    ```
 
-   With no `keys.json` it prints `{"error": "setup_required"}` and exits 2.
+   With no `keys.json` it prints
+   `{"error": "setup_required", "next_action": "ask_user_consent_for_setup"}`
+   and exits 2. On a build that setup refuses, `next_action` is
+   `wait_for_project_update`: stop and report.
    If it prints `"ready": true` and exits 0, stop here and go to
    [After setup](#after-setup).
 
@@ -240,7 +243,7 @@ H-1.
 
 ## Failure codes and actions
 
-Codes print as `{"error": "<code>"}` (exit 2) when a check fails before
+Codes print as `{"error": "<code>", "next_action": "<action>"}` (exit 2) when a check fails before
 capture starts. Once `setup run` has started copying, a failure appears as a
 `status` value instead, and recovery then runs automatically. Both forms exit 2.
 
