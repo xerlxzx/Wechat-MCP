@@ -113,6 +113,44 @@ def test_system_notice_search_scans_newest_first(tmp_path, monkeypatch):
     assert {i["type"] for i in items} == {"system"}
 
 
+def system_case(tmp_path, monkeypatch):
+    """A live case with a member-prefixed notice and two pats (subtype in the high bits and without)."""
+    from tests.support.samples import pat
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    pat_types = ((62 << 32) | 49, 49)
+    rows = ",".join(f"({8 + i},{1008 + i},{t},2,{1700000600 + 100 * i},x'{('fictional-bob:' + chr(10) + pat()).encode().hex()}',0)"
+                    for i, t in enumerate(pat_types))
+    write(cfg, "message/message_0.db", f"INSERT INTO {TABLE}({COLUMNS}) VALUES {rows},"
+          "(10,1010,10000,NULL,1700000800,'fictional-alice:\nfictional-alice patted the group notice board',0)")
+    return repository
+
+
+def test_system_type_returns_notices_and_both_pat_forms_and_nothing_else(tmp_path, monkeypatch):
+    repository = system_case(tmp_path, monkeypatch)
+    group = conversation(repository, "group")
+    items, _ = pages(repository.get_messages, group, type="system", limit=1)
+    assert [(i["source_type"], i["text"]) for i in items] == [
+        (str((62 << 32) | 49), '"Alice" patted "Bob"'), ("49", '"Alice" patted "Bob"'),
+        ("10000", "fictional-alice patted the group notice board")]
+    assert [i["sender_id"] is None for i in items] == [False, False, True]
+    found, _ = pages(repository.search_messages, "patted", type="system", limit=2)
+    assert [i["source_type"] for i in found] == ["10000", "49", str((62 << 32) | 49)]
+    for other in ("file", "reply"):
+        assert all(i["type"] == other for i in repository.get_messages(group, type=other)["items"])
+    assert "wxid_" not in json.dumps(items + found)
+
+
+def test_system_type_prefilter_keeps_only_notice_and_pat_rows():
+    import sqlite3
+    from wechat_bridge.adapters.wechat_4_1 import RAW_TYPE_SQL
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE t(local_type INTEGER)")
+    db.executemany("INSERT INTO t VALUES (?)", [(v,) for v in (1, 3, 10000, 49, (62 << 32) | 49, (6 << 32) | 49,
+                                                               (57 << 32) | 49, (63 << 32) | 49, 10002)])
+    kept = [r[0] for r in db.execute(f"SELECT local_type FROM t WHERE {RAW_TYPE_SQL['system']} ORDER BY rowid")]
+    assert kept == [10000, 49, (62 << 32) | 49]
+
+
 def soft_deadline_case(tmp_path, monkeypatch):
     """A live case with extra search candidates, one of them stale in the text index."""
     cfg, repository = live_case(tmp_path, monkeypatch)

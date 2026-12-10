@@ -830,7 +830,7 @@ class LiveRepository:
         """Literal substring search with conversation, sender, time and type filters; ranked, cursor-paginated.
 
         Candidates come from WeChat's own text index. type='system' scans the message tables instead and
-        returns system notices newest first. Raises text_index_unavailable when the index cannot be read.
+        returns system notices and pats newest first. Raises text_index_unavailable when the index cannot be read.
         """
         return self._messages(query, **filters)
 
