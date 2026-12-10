@@ -74,9 +74,9 @@ the directory and clean it up by hand.
   keys verify and recovery completes. Delete them by hand if they remain.
 - **`decoded/`.** A decoded-image cache that earlier versions wrote. Version
   0.1.1 removed the cache, so the folder is safe to delete.
-- **`send/` and `send-helper/`.** The send log, block list and compiled send
-  helper, present only if you used sending. The log holds times and
-  conversation IDs, never message text.
+- The `send/` and `send-helper/` folders hold the send log, the block list and
+  the compiled send helper. They exist only if you used sending. The log holds
+  times and conversation IDs, never message text.
 
 ### Folders outside the state directory
 

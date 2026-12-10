@@ -259,8 +259,11 @@ A send that went out returns
 `sent` means the chat window shows the message. It does not prove delivery.
 When the bridge cannot tell, it returns `"state": "unconfirmed"` with
 `"blocked": true` and `"next_action": "ask_user"`. Every refusal is an error
-with a code from the table below. The bridge never retries a send, and no send
-code maps to `retry_later`.
+with a code from [Send codes](#send-codes), or a code from reading the
+databases for the recipient, such as `invalid_id`, `conversation_not_found` or
+`source_busy`. Those reading codes arrive before WeChat is touched, so nothing
+was sent. The bridge never retries a send, and no code in the send table maps
+to `retry_later`.
 
 The bridge checks in this order and stops at the first failure:
 
