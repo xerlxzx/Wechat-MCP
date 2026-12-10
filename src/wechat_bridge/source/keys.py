@@ -2,16 +2,21 @@
 
 Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
 """
+from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 import hashlib
 import hmac
+import os
 from pathlib import Path, PurePosixPath
 import re
+import threading
 
 from ..core.clock import now_utc
 from ..core.config import Config, read_private_json, write_private_json, state_lock
 from ..core.errors import BridgeError
-from .discovery import Inventory
+from .discovery import Inventory, source_path
 from .reader import open_source
 
 @dataclass(frozen=True)
@@ -116,26 +121,107 @@ def load_manifest(path: Path) -> KeyManifest:
         raise BridgeError("invalid_key_manifest") from None
 
 
+# Reader codes that say a key does not open its database; they clear the verification cache.
+KEY_ERRORS = frozenset(("key_or_format_mismatch", "unsupported_cipher_version", "invalid_cipher_configuration"))
+
+
+class VerificationCache:
+    """In-memory record of keys that opened their database file, so a repeat open can skip the check.
+
+    An entry is keyed by the file's relative path, header salt, inode, size and mtime, and holds a digest of
+    the key, its profile and its database ID. Any change to one of those misses, so the key is verified
+    again. At most `limit` entries are kept (least recently used first out). Nothing is written to disk.
+    """
+
+    def __init__(self, limit: int = 256):
+        self.limit = limit
+        self._entries = OrderedDict()
+        self._lock = threading.Lock()
+
+    def __len__(self):
+        return len(self._entries)
+
+    @staticmethod
+    def file_key(db, config: Config):
+        """(path, salt, inode, size, mtime) of one database file, or None when it cannot be read."""
+        try:
+            info = os.stat(source_path(db, config), follow_symlinks=False)
+        except (BridgeError, OSError):
+            return None
+        return (db.relative_path, db.salt_hex, info.st_ino, info.st_size, info.st_mtime_ns)
+
+    @staticmethod
+    def _proof(entry):
+        return (hashlib.sha256(entry.raw_key).digest(), entry.profile, entry.database_id)
+
+    def hit(self, file_key, entry) -> bool:
+        with self._lock:
+            proof = self._entries.get(file_key)
+            if proof is None or proof != self._proof(entry):
+                return False
+            self._entries.move_to_end(file_key)
+            return True
+
+    def put(self, file_key, entry) -> None:
+        with self._lock:
+            self._entries[file_key] = self._proof(entry)
+            self._entries.move_to_end(file_key)
+            while len(self._entries) > self.limit:
+                self._entries.popitem(last=False)
+
+    def drop(self, relative_path: str) -> None:
+        """Forget every entry of one database path."""
+        with self._lock:
+            for key in [k for k in self._entries if k[0] == relative_path]:
+                del self._entries[key]
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+
+_verification_cache: ContextVar = ContextVar("wechat_bridge_verification_cache", default=None)
+
+
+@contextmanager
+def use_verification_cache(cache: VerificationCache):
+    """verify_keys inside this block skips files that `cache` holds as verified and records new successes."""
+    token = _verification_cache.set(cache)
+    try:
+        yield cache
+    finally:
+        _verification_cache.reset(token)
+
+
 def verify_keys(inventory: Inventory, candidates: KeyManifest, config: Config) -> Coverage:
     """Open each discovered database read-only with its candidate key and record a status.
 
     A reader failure maps to a status (source_busy and query_timeout map to busy); only
     BridgeError is caught, so other errors propagate. call_timeout always propagates.
+    Inside use_verification_cache, a file whose salt, inode, size and mtime match an earlier
+    success with the same key is not opened again; a failure drops that path's entries.
     """
+    cache = _verification_cache.get()
     entries = {entry.identity: entry for entry in candidates.entries}
     results, verified = [], []
     for db in inventory.databases:
         candidate = entries.get((db.account_id, db.relative_path, db.salt_hex))
         status = "replaced" if db.replaced else "missing_key"
         if candidate is not None:
+            file_key = cache.file_key(db, config) if cache is not None else None
             try:
-                with open_source(db, candidate.raw_key, config=config, profile=candidate.profile):
-                    pass
+                if file_key is None or not cache.hit(file_key, candidate):
+                    with open_source(db, candidate.raw_key, config=config, profile=candidate.profile):
+                        pass
+                    if file_key is not None:
+                        cache.put(file_key, candidate)
                 # Same path and salt but another ID: the registry rotated this
                 # incarnation. It stays unready until publication restores the key's ID.
                 status = "verified" if candidate.database_id == db.database_id else "replaced"
                 verified.append(replace(candidate, verified_at=now_utc()))
             except BridgeError as error:
+                if cache is not None:
+                    cache.drop(db.relative_path)
                 if error.code == "call_timeout":
                     raise
                 # A lock or a slow open is transient: busy, never a key problem.

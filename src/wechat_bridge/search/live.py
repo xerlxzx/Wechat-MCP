@@ -31,6 +31,7 @@ from ..core.clock import now_utc
 from ..core.config import Config
 from ..core.errors import BridgeError
 from ..core.limits import DEFAULT_RECORDS, MAX_CONTEXT_NEIGHBORS
+from ..source.keys import KEY_ERRORS, VerificationCache, use_verification_cache
 from .cursor import binding, decode_live_cursor, encode_live_cursor
 from .query import CONTENT_TRUST, MAX_QUERY_BYTES, attachment_availability, public_record, query_text, timestamp, valid_id, valid_limit
 from .tokenize import normalize, source_offset
@@ -163,6 +164,8 @@ class LiveRepository:
         self._key = load_identity_key(config)
         self._lock = threading.Lock()
         self._caches = {}
+        # Key verification results per database file, reused across calls (source/keys.py).
+        self._verified = VerificationCache()
         self._hmac = {'account': None, 'contact': {}, 'conversation': {}}
 
     # ---- adapter and caches ---------------------------------------------------------------------------------
@@ -171,7 +174,13 @@ class LiveRepository:
     def _source(self):
         """A fresh adapter for one call, under the repository lock; its readers close when the call ends."""
         with self._lock:
-            adapter = self._factory(self.config)
+            try:
+                with use_verification_cache(self._verified):
+                    adapter = self._factory(self.config)
+            except BridgeError as error:
+                if error.code in KEY_ERRORS:
+                    self._verified.clear()
+                raise
             try:
                 identities = getattr(adapter, 'identities', None)
                 if identities is not None:
@@ -180,6 +189,11 @@ class LiveRepository:
                         self._hmac = {'account': (identities.account_id, identities._key), 'contact': {}, 'conversation': {}}
                     identities._contact_ids, identities._conversation_ids = self._hmac['contact'], self._hmac['conversation']
                 yield adapter
+            except BridgeError as error:
+                # A key that stopped opening its database must be verified again on the next call.
+                if error.code in KEY_ERRORS:
+                    self._verified.clear()
+                raise
             finally:
                 close = getattr(adapter, 'close', None)
                 if close is not None:
