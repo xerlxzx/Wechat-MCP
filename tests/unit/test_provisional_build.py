@@ -155,3 +155,25 @@ def test_partial_schema_is_refused_even_when_recorded(tmp_path, monkeypatch):
     installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
     with pytest.raises(BridgeError, match="unsupported_build"):
         open_adapter(cfg)
+
+
+def test_transient_failure_on_unlisted_build_keeps_its_code(tmp_path, monkeypatch):
+    from wechat_bridge.adapters import wechat_4_1
+    cfg = baseline_case(tmp_path)
+    installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
+
+    def changed(_config):
+        raise BridgeError("source_changed")
+    monkeypatch.setattr(wechat_4_1, "discover", changed)
+    with pytest.raises(BridgeError, match="source_changed"):
+        wechat_4_1.open_adapter(cfg)
+
+
+def test_key_coverage_gap_on_unlisted_build_is_refused(tmp_path, monkeypatch):
+    from wechat_bridge.adapters import wechat_4_1
+    cfg = baseline_case(tmp_path)
+    installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
+    from types import SimpleNamespace
+    monkeypatch.setattr(wechat_4_1, "verify_keys", lambda *a, **k: SimpleNamespace(ready=False))
+    with pytest.raises(BridgeError, match="unsupported_build"):
+        wechat_4_1.open_adapter(cfg)

@@ -39,6 +39,11 @@ SUPPORTED_BUILDS = frozenset(SUPPORTED_RELEASES)
 PROVISIONAL_VERSION = re.compile(r"4\.[0-9]{1,4}\.[0-9]{1,4}")
 PROVISIONAL_BUILD = re.compile(r"[0-9]{1,12}")
 PROVISIONAL_SUFFIX = "+provisional"
+# On the provisional path these codes become unsupported_build: they point to
+# setup or to a schema mismatch, and an unlisted build must never lead to setup.
+# Other codes (source_changed, for example) pass through so a transient failure
+# keeps its ordinary retry.
+PROVISIONAL_REFUSALS = frozenset({"setup_required", "key_coverage_incomplete", "unsupported_schema"})
 INTERPRETED_TABLES = {"contact/contact.db": frozenset(("contact", "chat_room", "chatroom_member")),
                       "session/session.db": frozenset(("SessionTable",)),
                       "message/message_resource.db": frozenset(("ChatName2Id", "MessageResourceInfo", "MessageResourceDetail")),
@@ -157,8 +162,8 @@ def open_adapter(config: Config, *, build: str | None = None):
     """Discover, verify the saved keys and return a bound adapter; never runs setup or touches WeChat.
 
     An installed build missing from SUPPORTED_RELEASES is tried provisionally (see
-    PROVISIONAL_VERSION); every failure on that path raises unsupported_build, so an
-    unlisted build never leads to setup. An explicit build argument is allowlist-only.
+    PROVISIONAL_VERSION); setup and schema failures on that path raise
+    unsupported_build (PROVISIONAL_REFUSALS), so an unlisted build never leads to setup. An explicit build argument is allowlist-only.
     Raises setup_required, key_coverage_incomplete, unsupported_build or source_version_unavailable.
     """
     if build is not None:
@@ -180,8 +185,10 @@ def open_adapter(config: Config, *, build: str | None = None):
     recorded = _recorded_shapes(config)
     try:
         return _open_adapter(config, build, provisional_version=version, recorded=recorded)
-    except BridgeError:
-        raise BridgeError("unsupported_build") from None
+    except BridgeError as error:
+        if error.code in PROVISIONAL_REFUSALS:
+            raise BridgeError("unsupported_build") from None
+        raise
 
 
 def _open_adapter(config: Config, build: str, *, provisional_version: str | None = None, recorded: set | None = None):

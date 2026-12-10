@@ -17,8 +17,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 - An installed WeChat 4.x build that is not on the supported list now runs
   provisionally when its interpreted schema matches the schema recorded by the
   last successful open, so an auto-update with an unchanged schema no longer
-  stops refreshes. Any other unlisted build, and every failure on that path,
-  is refused with `unsupported_build`. A provisional adapter version ends with
+  stops refreshes. Any other unlisted build is refused with
+  `unsupported_build`, and so are missing keys and schema mismatches on that
+  path; transient failures keep their own code. A provisional adapter version ends with
   `+provisional`.
 
 ## [0.1.2] - 2026-10-24

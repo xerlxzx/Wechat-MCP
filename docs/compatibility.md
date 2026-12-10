@@ -55,8 +55,10 @@ records a build as accepted:
   shape (columns, declared types, primary key, rowid alias) that already
   appears in the recorded schemas. New message shards with known shapes pass.
 
-Any failure on this path, including missing keys, is `unsupported_build`, so
-an unlisted build never leads to setup. An accepted build reports its real
+On this path, missing keys, incomplete key coverage and any schema mismatch
+are reported as `unsupported_build`, so an unlisted build never leads to setup.
+Transient failures such as `source_changed` keep their own code and retry as
+usual. An accepted build reports its real
 version and build, and its adapter version ends with `+provisional`, for
 example in `inspect-schema` output and proof reports.
 
