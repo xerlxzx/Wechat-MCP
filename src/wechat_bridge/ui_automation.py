@@ -87,8 +87,8 @@ BACKGROUND_SCRIPT = (
     'if (count of fields) > 1 then return "search_field_ambiguous"',
     'set target to item 1 of fields',
     # A field that already holds text could be a draft: refuse rather than overwrite or confirm it.
-    'tell application "System Events" to set before to (value of target as text)',
-    'if before is not "" and before is not "missing value" then return "search_field_not_empty"',
+    'tell application "System Events" to set existing to (value of target as text)',
+    'if existing is not "" and existing is not "missing value" then return "search_field_not_empty"',
     # Results that existed before the search (for example message bubbles) are never candidates.
     'set budget to 600',
     'set baseline to my signatures(my collect(win, "result", chatName, 0, false))',

@@ -139,10 +139,11 @@ def test_a_name_that_looks_like_an_option_stays_data():
     assert _run(script, hostile, subprocess.run) == hostile
 
 
-def test_script_compiles(tmp_path):
-    from wechat_bridge.ui_automation import FOCUS_SCRIPT as SCRIPT
+@pytest.mark.parametrize("name", ["FOCUS_SCRIPT", "BACKGROUND_SCRIPT", "PROBE_SCRIPT"])
+def test_script_compiles(tmp_path, name):
+    from wechat_bridge import ui_automation
     command = ["/usr/bin/osacompile", "-o", str(tmp_path / "reveal.scpt")]
-    for line in SCRIPT:
+    for line in getattr(ui_automation, name):
         command += ["-e", line]
     result = subprocess.run(command, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
