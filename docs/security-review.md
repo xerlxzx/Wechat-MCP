@@ -182,9 +182,9 @@ source databases offline.
 **Status:** Partially resolved. Each recovery result of `setup run` and
 `setup recover` now deletes `captured.json`, `captured.new` and
 `candidates.json`, whatever the capture status, and reports
-`key_copies_removed`. The `WeChat.disabled` app copy remains as a recovery
-artifact. Older setups may still hold the key copies until `setup recover`
-runs for the plan. `master_secrets.json` is a new asset
+`key_copies_removed`. Recovery also deletes the app copy, and `setup recover`
+deletes a `WeChat.disabled` copy that an older version left. Older setups may
+still hold the key copies until `setup recover` runs for the plan. `master_secrets.json` is a new asset
 of the same kind: it opens future databases too.
 `README.md` and `SECURITY.md` document the backup exposure and tell users to
 exclude the state directory from backups. Tracked in
@@ -194,8 +194,8 @@ exclude the state directory from backups. Tracked in
 `proofs/*.json`, `setup/<plan>/{captured,candidates}.json`, `decoded/`.
 
 **Mitigation:** (a) delete the key copies on every recovery result, keeping
-only `keys.json` and `master_secrets.json` (done; the disabled app copy
-remains); (b) set the
+only `keys.json` and `master_secrets.json`, and delete the app copy at
+recovery (done); (b) set the
 backup-exclusion attribute on the state directory when it is created (`NSURL`
 `isExcludedFromBackup`, equivalent `xattr com.apple.metadata:com_apple_backup_excludeItem`);
 (c) document that FileVault is required (done in `README.md` and
