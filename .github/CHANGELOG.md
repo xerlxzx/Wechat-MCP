@@ -22,6 +22,21 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   path; transient failures keep their own code. A provisional adapter version ends with
   `+provisional`.
 
+### Changed
+
+- Image key material now loads only for V1 and V2 `.dat` images. A plain or
+  XOR-masked image now decodes even when `image-material.json` is broken or
+  unsafe; before, `get_attachment` failed with `invalid_image_material` or a
+  related code for every image.
+- Faster archive refreshes and searches, with the same results and the same
+  archive schema. Source message tables are paged by row ID, so a large chat
+  no longer costs time quadratic in its size. A refresh keeps one reader open
+  per source database and one archive write connection, and reads contacts,
+  group members and file hardlinks once. Opening the archive no longer takes
+  the write lock, so read tools keep working while a refresh publishes. A
+  search reads a row-ID range instead of the generation and kind index tokens,
+  and a search with many candidates ranks them in two phases.
+
 ## [0.1.2] - 2026-10-24
 
 ### Fixed
