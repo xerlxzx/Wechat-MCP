@@ -93,11 +93,9 @@ class _Budgeted:
 
 class ToolService:
     """Query and attachment operations behind the MCP tools; read-only, bounded, redacted status."""
-    def __init__(self, config: Config, *, watcher_running=None, call_seconds=budget.CALL_SECONDS,
+    def __init__(self, config: Config, *, call_seconds=budget.CALL_SECONDS,
                  sleep=time.sleep, jitter=lambda: random.uniform(0.5, 1.5)):
-        # watcher_running is kept for callers of the archive era; live status does not use it.
         self.config = config
-        self._watcher_running = watcher_running
         self._call_seconds, self._sleep, self._jitter = call_seconds, sleep, jitter
         # Verified digests, so each page of a paged read does not hash the whole file again.
         self._digests = DigestCache(32)
@@ -184,9 +182,13 @@ class ToolService:
         if unreadable and action == 'none':
             # The other shards are readable; verify-keys can add the missing keys (or says what else to do).
             action = error_action('key_coverage_incomplete')
+        legacy_archive = self._legacy_archive()
+        if legacy_archive and action == 'none':
+            # Optional cleanup: the plaintext copy that v0.2.0 wrote; only the person can delete it, in a terminal.
+            action = 'run_archive_remove'
         return _flag(live, unreadable) | {'unreadable_shard_count': unreadable,'source': 'local_mac_history', 'read_only': True, 'reading': 'live',
                        'source_error': source_error, 'source_error_reason': reason,
-                       'legacy_archive_present': self._legacy_archive(),
+                       'legacy_archive_present': legacy_archive,
                        'next_action': action, 'environment': environment,
                        'saved_key_count': count, 'saved_key_error': key_error,
                        'source_acceptance': acceptance,
@@ -232,12 +234,11 @@ class ToolService:
         return cdn.download(self.config, attachment_id, output_dir=output_dir,
                             source=lambda config, attachment_id: self.queries.message_payload(attachment_id))
 
-    def attachment(self, attachment_id: str, *, representation: str = 'auto', max_bytes: int = DEFAULT_CONTENT_BYTES, generation: int | None = None, offset: int | None = None) -> tuple:
+    def attachment(self, attachment_id: str, *, representation: str = 'auto', max_bytes: int = DEFAULT_CONTENT_BYTES, offset: int | None = None) -> tuple:
         """Return (metadata, bytes or None) for one attachment, at most max_bytes.
 
         With offset, source bytes are read from that position, so a file larger
         than max_bytes arrives in parts: follow next_offset until it is None.
-        generation is accepted and ignored: the reference is read live.
         Raises invalid_content_limit, invalid_representation, unsupported_representation,
         invalid_offset or content_too_large.
         """

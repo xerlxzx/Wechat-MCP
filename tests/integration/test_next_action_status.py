@@ -1,93 +1,68 @@
-"""next_action in status and archive output; live status needs no archive and no watcher."""
+"""next_action in status; live status needs no archive, and an old archive only adds optional cleanup."""
 import asyncio
-import json
 
 from mcp import Client
 
-from tests.integration.test_mcp_service import archive_case, service_case
+from tests.integration.test_mcp_service import service_case
 from tests.unit.test_next_action import ENVIRONMENT
 
 
-def test_live_status_needs_no_archive_and_no_watcher(tmp_path, monkeypatch):
-    from wechat_bridge.core.errors import BridgeError
+async def _status(server):
+    async with Client(server) as client:
+        return (await client.call_tool('status', {})).structured_content
+
+
+def legacy_archive(cfg):
+    """A placeholder where v0.2.0 kept its archive; the bridge only checks that the file exists."""
+    path = cfg.state_dir / 'archive.sqlite3'
+    path.write_bytes(b'synthetic placeholder')
+    return path
+
+
+def test_live_status_needs_no_archive(tmp_path, monkeypatch):
     from wechat_bridge.mcp.server import create_server
     monkeypatch.setattr('wechat_bridge.cli.doctor', lambda state_dir: ENVIRONMENT)
     case, _ = service_case(tmp_path)
+    result = asyncio.run(_status(create_server(case.config)))
+    assert result['next_action'] == 'none' and result['ready_for_local_queries'] is True
+    assert result['reading'] == 'live' and result['source_error'] is None
+    assert result['legacy_archive_present'] is False
+    assert sorted(p.name for p in case.config.state_dir.iterdir() if 'archive' in p.name) == []
 
-    async def status(server):
-        async with Client(server) as client:
-            return (await client.call_tool('status', {})).structured_content
 
-    for watch in (False, True):
-        result = asyncio.run(status(create_server(case.config, watch=watch)))
-        assert result['next_action'] == 'none' and result['ready_for_local_queries'] is True
-        assert result['reading'] == 'live' and result['source_error'] is None
-        assert result['legacy_archive_present'] is False
-    # Without an archive, serve starts no watcher and creates no archive file.
-    assert not (case.config.state_dir / 'archive.sqlite3').exists()
-    archived, _ = archive_case(tmp_path / 'archived')
-    archive = archived.config.state_dir / 'archive.sqlite3'
+def test_an_old_archive_points_to_archive_remove_and_is_left_alone(tmp_path, monkeypatch):
+    from wechat_bridge.mcp.server import create_server
+    monkeypatch.setattr('wechat_bridge.cli.doctor', lambda state_dir: ENVIRONMENT)
+    case, _ = service_case(tmp_path)
+    archive = legacy_archive(case.config)
     before = archive.stat()
-    for watch in (False, True):
-        result = asyncio.run(status(create_server(archived.config, watch=watch)))
-        assert result['legacy_archive_present'] is True and result['next_action'] == 'none'
-    # serve leaves an existing archive alone: no watcher lock, no import, no write.
-    assert not (archived.config.state_dir / '.archive-watcher.lock').exists()
+    result = asyncio.run(_status(create_server(case.config)))
+    assert result['legacy_archive_present'] is True and result['next_action'] == 'run_archive_remove'
+    assert result['ready_for_local_queries'] is True
     after = archive.stat()
     assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
+    assert sorted(p.name for p in case.config.state_dir.iterdir() if 'archive' in p.name) == ['archive.sqlite3']
 
 
-def test_mcp_package_never_imports_the_archive():
-    import ast
+def test_the_archive_code_is_gone():
     from pathlib import Path
-    import wechat_bridge.mcp as mcp_package
-    for path in Path(mcp_package.__file__).parent.rglob('*.py'):
-        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
-            if isinstance(node, ast.ImportFrom):
-                names = [node.module or ''] + [alias.name for alias in node.names]
-            elif isinstance(node, ast.Import):
-                names = [alias.name for alias in node.names]
-            else:
-                continue
-            assert not any(name == 'archive' or name.startswith('archive.') or '.archive' in name
-                           for name in names), path.name
+    import wechat_bridge
+    package = Path(wechat_bridge.__file__).parent
+    # A __pycache__ folder can outlive a checkout; only source files count.
+    assert not list((package / 'archive').glob('*.py'))
+    assert not (package / 'search/repository.py').exists() and not (package / 'search/index.py').exists()
 
 
-def test_archive_status_cli_never_asks_for_a_restart(tmp_path, capsys, monkeypatch):
-    from wechat_bridge.cli import main
-    monkeypatch.setattr('wechat_bridge.cli.doctor', lambda state_dir: ENVIRONMENT)
-    case, _ = archive_case(tmp_path)
-    assert main(['--state-dir', str(case.config.state_dir), 'archive-status']) == 0
-    result = json.loads(capsys.readouterr().out)
-    assert (result['next_action'], result['no_longer_updated']) == ('none', True)
-    assert not (case.config.state_dir / '.archive-watcher.lock').exists()
-
-
-def test_failed_archive_refresh_carries_next_action(tmp_path, capsys, monkeypatch):
-    from wechat_bridge.cli import main
-    case, _ = service_case(tmp_path)
-    monkeypatch.setattr('wechat_bridge.archive.importer.refresh_archive',
-                        lambda config: {'status': 'failed', 'error': 'source_changed'})
-    assert main(['--state-dir', str(case.config.state_dir), 'archive-refresh']) == 2
-    assert json.loads(capsys.readouterr().out) == {'status': 'failed', 'error': 'source_changed',
-                                                   'next_action': 'retry_later'}
-
-
-def test_status_and_archive_status_agree_when_only_the_keys_are_missing(tmp_path, capsys, monkeypatch):
-    from wechat_bridge.cli import main
+def test_a_blocking_step_wins_over_the_optional_archive_cleanup(tmp_path, monkeypatch):
     from wechat_bridge.mcp.server import create_server
     monkeypatch.setattr('wechat_bridge.cli.doctor', lambda state_dir: ENVIRONMENT)
-    case, _ = archive_case(tmp_path)
+    case, _ = service_case(tmp_path)
+    legacy_archive(case.config)
     (case.config.state_dir / 'keys.json').unlink()
-
-    async def status():
-        async with Client(create_server(case.config, watch=False)) as client:
-            return (await client.call_tool('status', {})).structured_content
-    result = asyncio.run(status())
+    result = asyncio.run(_status(create_server(case.config)))
     assert result['next_action'] == 'ask_user_consent_for_setup'
     assert result['saved_key_error'] == 'invalid_private_state'  # The reported field is unchanged.
-    assert main(['--state-dir', str(case.config.state_dir), 'archive-status']) == 0
-    assert json.loads(capsys.readouterr().out)['next_action'] == 'ask_user_consent_for_setup'
+    assert result['legacy_archive_present'] is True
     monkeypatch.setattr('wechat_bridge.cli.doctor',
                         lambda state_dir: ENVIRONMENT | {'wechat_version': '4.2.0', 'wechat_build': '270348'})
-    assert asyncio.run(status())['next_action'] == 'wait_for_project_update'
+    assert asyncio.run(_status(create_server(case.config)))['next_action'] == 'wait_for_project_update'

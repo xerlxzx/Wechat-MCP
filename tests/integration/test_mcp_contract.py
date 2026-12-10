@@ -35,6 +35,7 @@ def call(tmp_path, calls, monkeypatch=None):
     ('get_context', {'message_id': 'message_' + ZERO, 'before': 101}),
     ('get_context', {'message_id': 'message_' + ZERO, 'before': -1}),
     ('get_context', {'message_id': 'message_' + ZERO, 'generation': 0}),
+    ('get_attachment', {'attachment_id': 'attachment_' + ZERO, 'generation': 1}),
     ('get_attachment', {'attachment_id': 'attachment_' + ZERO, 'max_bytes': 8 * 1024 * 1024 + 1}),
     ('get_attachment', {'attachment_id': 'attachment_' + 'A' * 64}),
     ('status', {'unexpected': 1}),

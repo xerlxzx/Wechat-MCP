@@ -349,39 +349,33 @@ def test_reason_is_allow_listed_and_public():
         BridgeError("unsupported_build", reason="message_0.db")
 
 
-def test_refresh_reports_and_keeps_refusal_reason(tmp_path):
-    from wechat_bridge.archive.importer import refresh_archive, archive_status
+def test_status_reports_the_refusal_reason(tmp_path, monkeypatch):
+    from wechat_bridge.mcp import service
 
     def refused(_cfg):
         raise BridgeError("unsupported_build", reason="schema_changed")
-    cfg = account_case(tmp_path)
-    result = refresh_archive(cfg, adapter_factory=refused)
-    assert (result["status"], result["error"], result["reason"]) == ("failed", "unsupported_build", "schema_changed")
-    status = archive_status(cfg)
-    assert (status["last_refresh_error"], status["last_refresh_reason"]) == ("unsupported_build", "schema_changed")
+    monkeypatch.setattr(service, "_open_adapter", refused)
+    status = service.ToolService(account_case(tmp_path)).status()
+    assert (status["source_error"], status["source_error_reason"]) == ("unsupported_build", "schema_changed")
 
 
-def test_refresh_without_reason_reports_none(tmp_path):
-    from wechat_bridge.archive.importer import refresh_archive, archive_status
+def test_status_without_reason_reports_none(tmp_path, monkeypatch):
+    from wechat_bridge.mcp import service
 
     def changed(_cfg):
         raise BridgeError("source_changed")
-    cfg = account_case(tmp_path)
-    result = refresh_archive(cfg, adapter_factory=changed)
-    assert "reason" not in result
-    assert archive_status(cfg)["last_refresh_reason"] is None
+    monkeypatch.setattr(service, "_open_adapter", changed)
+    status = service.ToolService(account_case(tmp_path), sleep=lambda _: None).status()
+    assert (status["source_error"], status["source_error_reason"]) == ("source_changed", None)
 
 
-def test_archive_status_records_adapter_version(tmp_path, monkeypatch):
+def test_live_status_reports_the_adapter_version(tmp_path, monkeypatch):
     from wechat_bridge.adapters.wechat_4_1 import ADAPTER_VERSION, open_adapter
-    from wechat_bridge.archive.importer import refresh_archive, archive_status
+    from wechat_bridge.search.live import LiveRepository
     cfg = baseline_case(tmp_path)
-    assert refresh_archive(cfg, adapter_factory=lambda c: open_adapter(c, build="270102"))["status"] == "complete"
-    assert archive_status(cfg)["adapter_version"] == ADAPTER_VERSION
+    assert LiveRepository(cfg, adapter_factory=lambda c: open_adapter(c, build="270102")).source_status()["adapter_version"] == ADAPTER_VERSION
     installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
-    assert refresh_archive(cfg)["status"] == "complete"
-    assert archive_status(cfg)["adapter_version"] == ADAPTER_VERSION + "+provisional"
-    assert archive_status(cfg)["last_refresh_reason"] is None
+    assert LiveRepository(cfg).source_status()["adapter_version"] == ADAPTER_VERSION + "+provisional"
 
 
 def test_a_partial_open_leaves_the_recorded_baseline_alone(tmp_path, monkeypatch):

@@ -113,7 +113,7 @@ def test_real_stdio_subprocess_handshake_delivery_and_reconnect(tmp_path):
 def test_metadata_response_budget_and_unready_source_are_safe(tmp_path, monkeypatch):
     from wechat_bridge.mcp.server import create_server
     from wechat_bridge.search.live import LiveRepository
-    from tests.integration.test_importer import import_case
+    from tests.support.accounts import import_case
     case, _ = service_case(tmp_path)
     huge = {'contact_id': 'contact_' + '0' * 64, 'display_name': 'x' * 600000, 'search_text': ''}
     monkeypatch.setattr(LiveRepository, '_contacts', lambda self, adapter: {'records': [huge, huge]})
@@ -133,20 +133,21 @@ def test_metadata_response_budget_and_unready_source_are_safe(tmp_path, monkeypa
 
 
 def test_default_stdio_serve_with_an_archive_closes_cleanly_and_leaves_it_alone(tmp_path):
-    from tests.integration.test_mcp_service import archive_case
-    case, _ = archive_case(tmp_path)  # an archive from an earlier version is present
+    case, _ = service_case(tmp_path)
     archive = case.config.state_dir / 'archive.sqlite3'
+    archive.write_bytes(b'synthetic placeholder')  # where an earlier version kept its archive
     before = archive.stat()
     parameters = StdioServerParameters(command=sys.executable,
         args=['-m', 'wechat_bridge.cli', '--state-dir', str(case.config.state_dir), 'serve'])
     async def scenario():
         async with asyncio.timeout(12):
             async with Client(stdio_client(parameters)) as client:
-                assert (await client.call_tool('status', {})).structured_content['ready_for_local_queries']
+                status = (await client.call_tool('status', {})).structured_content
+                assert status['ready_for_local_queries'] and status['legacy_archive_present']
     asyncio.run(scenario())
     after = archive.stat()
     assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
-    assert not (case.config.state_dir / '.archive-watcher.lock').exists()
+    assert sorted(p.name for p in case.config.state_dir.iterdir() if 'archive' in p.name) == ['archive.sqlite3']
 
 
 def test_resource_failures_keep_safe_codes_without_traceback_or_private_path(tmp_path, monkeypatch, caplog):
@@ -175,10 +176,11 @@ def test_resource_failures_keep_safe_codes_without_traceback_or_private_path(tmp
             (case.config.account_root / 'msg/file/2023-11/test.bin').unlink()
             with pytest.raises(MCPError, match='attachment_not_local'):
                 await client.read_resource(file_uri)
-            # The v0.2.0 URI form with a generation segment still resolves, live.
+            # The v0.2.0 URI form with a generation segment is gone.
             old_form = file_uri.replace('content/', 'content/7/', 1)
-            with pytest.raises(MCPError, match='attachment_not_local'):
+            with pytest.raises(MCPError) as gone:
                 await client.read_resource(old_form)
+            assert 'Traceback' not in str(gone.value)
             with pytest.raises(MCPError, match='attachment_not_found'):
                 await client.read_resource(file_uri.replace(file['attachment_id'], 'attachment_' + '0' * 64))
         assert private_path not in caplog.text

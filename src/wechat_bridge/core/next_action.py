@@ -14,8 +14,7 @@ ACTIONS = frozenset({
     "run_verify_keys",             # Run `wechat-bridge verify-keys` and read `issues`.
     "ask_user_consent_for_setup",  # Key capture is needed: explain it and wait for the person's yes.
     "run_setup_recover",           # Run `wechat-bridge setup recover --plan-id <plan>` for the unrecovered plan.
-    "run_archive_refresh",         # Run `wechat-bridge archive-refresh`.
-    "restart_server",              # Only archive-status: no archive watcher holds the lock; serve no longer starts one.
+    "run_archive_remove",          # Optional, only in status: the person runs `wechat-bridge archive-remove` in a terminal.
     "retry_later",                 # A busy or transient state: wait, then retry once.
     "fix_request",                 # Change the arguments of this call (see docs/mcp.md).
     "ask_user",                    # Only the person can act (permission, sign-in, open WeChat).
@@ -42,18 +41,16 @@ _GROUPS = {
     "run_setup_recover": (
         "setup_recovery_required", "setup_copy_exists", "invalid_setup_copy", "capture_output_exists",
         "manual_restore_required", "copy_cleanup_failed"),
-    "run_archive_refresh": (
-        "archive_not_ready", "search_not_ready", "archive_refresh_failed"),
     "retry_later": (
-        "operation_cancelled", "archive_refresh_in_progress", "setup_busy", "source_busy", "source_changed", "query_timeout",
+        "operation_cancelled", "setup_busy", "source_busy", "source_changed", "query_timeout",
         "call_timeout", "result_too_large",
-        "process_inspection_unknown", "archive_query_failed", "image_decode_timeout", "ui_automation_timeout",
+        "process_inspection_unknown", "image_decode_timeout", "ui_automation_timeout",
         "ui_automation_unavailable", "ui_automation_failed"),
     "fix_request": (
         "invalid_arguments", "invalid_filter", "invalid_query", "invalid_time_range", "invalid_timestamp",
         "invalid_limit", "invalid_context_limit", "invalid_content_limit", "invalid_id", "invalid_parameters",
         "invalid_representation", "unsupported_representation", "invalid_cursor", "cursor_expired",
-        "invalid_generation", "invalid_offset", "content_too_large", "result_limit", "invalid_watch_interval",
+        "invalid_offset", "content_too_large", "result_limit", "command_removed",
         "invalid_proof_selection", "synthetic_selection_not_allowed", "unsupported_attachment_kind",
         "conversation_not_found", "contact_not_found", "message_not_found", "attachment_not_found",
         "group_not_found", "unvalidated_build_mismatch", "cdn_output_refused",
@@ -67,27 +64,27 @@ _GROUPS = {
         "source_not_found", "source_unreadable", "ui_automation_disabled", "ui_automation_permission_missing",
         "wechat_window_unavailable", "ui_automation_unverified", "conversation_name_unavailable",
         "setup_copy_failed", "unvalidated_build_not_confirmed",
+        # archive-remove: only a person at a terminal confirms, and only after a v0.2.0 server stopped.
+        "confirmation_required", "archive_in_use",
         # The experimental CDN download: only the person turns it on, in a terminal.
         "cdn_download_disabled", "cdn_enable_requires_terminal", "cdn_enable_cancelled", "cdn_output_exists"),
     "wait_for_project_update": (
-        "unsupported_build", "setup_build_unvalidated", "unsupported_schema", "unsupported_cipher_version",
-        "unsupported_archive_schema"),
+        "unsupported_build", "setup_build_unvalidated", "unsupported_schema", "unsupported_cipher_version"),
     "stop_and_report": (
         # Setup failures that must not be retried.
         "setup_prerequisites_missing", "capture_failed", "capture_breakpoint_failed", "capture_arch_unsupported",
         "capture_source_symlink", "capture_no_encrypted_pages", "original_signature_changed",
         "setup_sign_failed", "setup_entitlements_mismatch",
-        # Private state, source integrity and archive invariants.
+        # Private state and source integrity.
         "invalid_key_manifest", "invalid_master_secrets", "private_permissions", "unsafe_state_path", "state_unreadable",
-        "state_too_large", "state_write_failed", "state_inside_repository", "unsafe_archive_path",
+        "state_too_large", "state_write_failed", "state_inside_repository",
         "source_symlink", "media_material_symlink",
-        "source_inventory_limit", "source_header_invalid", "source_identity_invalid", "source_shard_missing",
+        "source_inventory_limit", "source_header_invalid", "source_identity_invalid",
         "source_corrupt", "source_query_failed", "operation_denied", "source_table_not_allowed",
         "selected_source_missing_or_replaced", "selected_sample_missing", "selected_identity_conflicting",
-        "message_table_mapping_incomplete", "archive_account_mismatch", "archive_write_failed",
         "coverage_manifest_mismatch", "invalid_cipher_configuration", "invalid_identity_components",
-        "invalid_identity_key", "invalid_identity_kind", "invalid_source_reference", "invalid_record_kind",
-        "invalid_batch", "invalid_payload", "invalid_wire_input", "invalid_text_content", "invalid_text_encoding",
+        "invalid_identity_key", "invalid_identity_kind", "invalid_source_reference",
+        "invalid_payload", "invalid_wire_input", "invalid_text_content", "invalid_text_encoding",
         "adapter_not_bound", "reader_closed", "transaction_closed", "nested_transaction",
         "multiple_or_empty_statements", "schema_limit", "integer_overflow", "group_identity_conflicting",
         # Raised inside the sql reader; adapters/sql.py turns each one into a sql_* code.
@@ -149,24 +146,16 @@ def for_error(code: str, *, setup_allowed: bool | None = None, reason: str | Non
 
 
 def for_state(*, requirements_met: bool = True, configured: bool = True, key_error: str | None = None,
-              setup_allowed: bool | None = None, archive_ready: bool | None = None,
-              refresh_error: str | None = None, source_error: str | None = None, stale: bool = False,
-              watcher_running: bool | None = None) -> str:
-    """The first blocking step, in pipeline order: requirements, config, keys, archive, watcher.
+              setup_allowed: bool | None = None, source_error: str | None = None) -> str:
+    """The first blocking step, in pipeline order: requirements, config, keys, then the source open.
 
-    None means unknown and never blocks. Shared by doctor, archive-status and the status tool.
+    None means unknown and never blocks. Shared by doctor, verify-keys and the status tool.
     """
     if not requirements_met:
         return "install_requirements"
     if not configured:
         return "run_discover"
-    for code in (key_error, refresh_error, source_error):
+    for code in (key_error, source_error):
         if code:
             return for_error(code, setup_allowed=setup_allowed)
-    if archive_ready is False:
-        return "run_archive_refresh"
-    if archive_ready and watcher_running is False:
-        return "restart_server"
-    if stale and watcher_running is not True:
-        return "run_archive_refresh"
     return "none"

@@ -1,4 +1,4 @@
-"""Validation and redaction shared by the archive and live query paths."""
+"""Validation and redaction for the live query path."""
 from datetime import UTC, datetime
 import re
 
@@ -68,7 +68,7 @@ def public_record(record):
 
 
 def attachment_availability(record):
-    """Availability derived from the archived mapping alone; mirrors AVAILABILITY_SQL.
+    """Availability derived from the attachment mapping alone.
 
     Never reports a verified state: bytes are checked only at resolve time.
     """

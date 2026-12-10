@@ -1,7 +1,6 @@
 """Paged attachment reads, the missing-attachments list, WXGF through the service, and decoder status."""
 import pytest
 
-from tests.integration.test_importer import factory
 from tests.integration.test_mcp_service import attachment_id, service_case
 from tests.support.wxgf import SIZE, wxgf
 from wechat_bridge.core.errors import BridgeError
@@ -49,13 +48,11 @@ def test_offset_is_for_source_bytes_only(tmp_path):
 
 
 def missing_case(tmp_path, *, remove_image=False):
-    from wechat_bridge.archive.importer import refresh_archive
     from wechat_bridge.mcp.service import ToolService
     case, _ = service_case(tmp_path)
     (case.config.account_root / 'msg/file/2023-11/test.bin').unlink()
     if remove_image:
         case.image_path.unlink()
-    refresh_archive(case.config, adapter_factory=factory)
     return case, ToolService(case.config)
 
 
@@ -96,7 +93,6 @@ def test_missing_attachments_validate_filters(tmp_path):
 
 def test_wxgf_original_is_delivered_as_decoded_jpeg(tmp_path):
     from tests.support.encrypted import Engine
-    from wechat_bridge.archive.importer import refresh_archive
     from wechat_bridge.attachments.wxgf import DECODER_VERSION
     from wechat_bridge.mcp.service import ToolService
     case, _ = service_case(tmp_path)
@@ -104,7 +100,6 @@ def test_wxgf_original_is_delivered_as_decoded_jpeg(tmp_path):
     with Engine(case.config.account_root / 'db_storage/message/message_resource.db') as writer:
         writer.run(f'UPDATE MessageResourceDetail SET size={len(encoded)} WHERE resource_id=3')
     case.image_path.write_bytes(encoded)
-    refresh_archive(case.config, adapter_factory=factory)
     service = ToolService(case.config)
     metadata, data = service.attachment(attachment_id(service, 'image'))
     assert data.startswith(b'\xff\xd8') and metadata['mime_type'] == 'image/jpeg'
@@ -114,7 +109,6 @@ def test_wxgf_original_is_delivered_as_decoded_jpeg(tmp_path):
 
 def test_wxgf_without_decoder_reports_its_code(tmp_path, monkeypatch):
     from tests.support.encrypted import Engine
-    from wechat_bridge.archive.importer import refresh_archive
     from wechat_bridge.attachments import wxgf as module
     from wechat_bridge.mcp.service import ToolService
     monkeypatch.setattr(module, '_pillow_heif', lambda: None)
@@ -124,7 +118,6 @@ def test_wxgf_without_decoder_reports_its_code(tmp_path, monkeypatch):
     with Engine(case.config.account_root / 'db_storage/message/message_resource.db') as writer:
         writer.run(f'UPDATE MessageResourceDetail SET size={len(encoded)} WHERE resource_id=3')
     case.image_path.write_bytes(encoded)
-    refresh_archive(case.config, adapter_factory=factory)
     service = ToolService(case.config)
     metadata, data = service.attachment(attachment_id(service, 'image'))
     assert data is None and metadata['diagnostic_code'] == 'wxgf_decoder_unavailable'

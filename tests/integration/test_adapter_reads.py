@@ -125,25 +125,6 @@ def counting_open(monkeypatch):
     return opened, readers
 
 
-def test_refresh_opens_each_source_database_a_bounded_number_of_times(tmp_path, monkeypatch):
-    from wechat_bridge.adapters.wechat_4_1 import open_adapter
-    from wechat_bridge.archive.importer import refresh_archive
-    from tests.support.samples import QUOTE
-    cfg = account_case(tmp_path, changes={
-        "message/message_0.db": INSERT + ",".join(f"({i},{100 + i},1,1,{1700000000 + i},'Text {i}',0)" for i in range(1, 300)),
-        "message/message_1.db": f"{INSERT}(1,1,{(57 << 32) | 49},1,1700000500,x'{QUOTE.hex()}',0),(2,2,{(57 << 32) | 49},1,1700000501,x'{QUOTE.hex()}',0)"})
-    with Engine(cfg.account_root / "db_storage/message/message_0.db") as writer:
-        writer.run(f"INSERT INTO {TABLE}(local_id,server_id,local_type,real_sender_id,create_time,message_content,WCDB_CT_message_content) VALUES(400,400,3,1,1700000400,'<msg><img/></msg>',0),(401,401,3,1,1700000401,'<msg><img/></msg>',0)")
-    opened, readers = counting_open(monkeypatch)
-    result = refresh_archive(cfg, adapter_factory=lambda c: open_adapter(c, build="270102"))
-    assert result["status"] == "complete"
-    # One open for the schema check in open_adapter, then one cached reader per database.
-    assert opened and max(opened.values()) <= 2, opened
-    # The attachment and reply paths ran on cached readers.
-    assert opened["message/message_resource.db"] == 2 and opened["message/message_1.db"] == 2, opened
-    assert not [r for r in readers if r.ptr], "the importer closes the adapter"
-
-
 def test_close_is_idempotent_and_a_later_read_reopens(tmp_path, monkeypatch):
     from wechat_bridge.adapters.wechat_4_1 import open_adapter
     cfg = account_case(tmp_path)

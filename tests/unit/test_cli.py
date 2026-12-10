@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 
 def test_missing_manifest_returns_setup_required(tmp_path, source_root, capsys):
     from wechat_bridge.core.config import create_config
@@ -22,52 +24,20 @@ def test_inspect_schema_prints_aggregates_only(tmp_path, capsys):
     assert str(cfg.account_root) not in output
 
 
-def test_archive_cli_refresh_and_status_are_redacted(tmp_path, capsys):
-    from tests.integration.test_importer import import_case
+@pytest.mark.parametrize("command", [["archive-refresh"], ["archive-status"], ["search-index"], ["archive-watch"],
+                                     ["archive-watch", "--debounce-seconds", "1", "--reconcile-seconds", "60"]])
+def test_removed_archive_commands_print_command_removed(tmp_path, capsys, command):
     from wechat_bridge.cli import main
-    cfg = import_case(tmp_path)
-    args = ['--state-dir', str(cfg.state_dir)]
-    assert main(args + ['archive-status']) == 2
-    assert json.loads(capsys.readouterr().out)['ready_for_local_queries'] is False
-    assert main(args + ['archive-refresh']) == 0
-    output = capsys.readouterr().out
-    assert json.loads(output)['counts']['messages'] == 3
-    assert 'missing_conversation_ids' not in output
-    for private in ('fictional', '发票', 'Msg_', str(cfg.account_root), 'source_fingerprint'):
-        assert private not in output
-    assert main(args + ['archive-status']) == 0
-    status = json.loads(capsys.readouterr().out)
-    assert status['ready_for_local_queries']
-    assert not status['stale']
-
-
-def test_archive_cli_failure_preserves_prior_generation(tmp_path, capsys):
-    from tests.integration.test_importer import import_case
-    from wechat_bridge.cli import main
-    cfg = import_case(tmp_path); args = ['--state-dir', str(cfg.state_dir)]
-    assert main(args + ['archive-refresh']) == 0
-    first = json.loads(capsys.readouterr().out)
-    (cfg.state_dir / 'keys.json').unlink()
-    assert main(args + ['archive-refresh']) == 2
-    failed = json.loads(capsys.readouterr().out)
-    assert failed['status'] == 'failed'
-    assert failed['active_generation'] == first['active_generation']
-
-
-def test_archive_watch_cancellation_is_redacted(tmp_path, capsys, monkeypatch):
-    from tests.integration.test_importer import import_case, factory
-    from wechat_bridge.archive.importer import refresh_archive
-    from wechat_bridge.cli import main
-    cfg = import_case(tmp_path); refresh_archive(cfg, adapter_factory=factory)
-    def interrupt(*args):
-        raise KeyboardInterrupt
-    monkeypatch.setattr('wechat_bridge.archive.watcher.ArchiveWatcher.run', interrupt)
-    assert main(['--state-dir', str(cfg.state_dir), 'archive-watch']) == 130
-    assert json.loads(capsys.readouterr().out) == {'error': 'operation_cancelled', 'next_action': 'retry_later'}
+    state = tmp_path / "state"
+    assert main(["--state-dir", str(state)] + command) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert (result["error"], result["next_action"]) == ("command_removed", "fix_request")
+    assert result["hint"].startswith("Removed in v0.3.0") and "\n" not in result["hint"]
+    assert not state.exists()
 
 
 def test_search_cli_is_explicit_private_content_with_limit_validation(tmp_path, capsys):
-    from tests.integration.test_importer import import_case
+    from tests.support.accounts import import_case
     from tests.support.live import add_text_index
     from wechat_bridge.cli import main
     cfg = add_text_index(import_case(tmp_path)); args = ['--state-dir', str(cfg.state_dir)]
@@ -85,9 +55,14 @@ def test_serve_without_config_starts_degraded_and_prints_nothing(tmp_path, capsy
                         lambda config, **kwargs: started.update(config=config, **kwargs))
     state = tmp_path.resolve() / 'missing'
     assert main(['--state-dir', str(state), 'serve']) == 0
-    assert started == {'config': None, 'state_dir': state, 'watch': True, 'enable_send': False}
+    assert started == {'config': None, 'state_dir': state, 'enable_send': False}
     output = capsys.readouterr()
     assert output.out == '' and output.err == ''
+    # The v0.2.0 flag is accepted and ignored, so an old client configuration still starts the server.
+    started.clear()
+    assert main(['--state-dir', str(state), 'serve', '--no-watch']) == 0
+    assert started == {'config': None, 'state_dir': state, 'enable_send': False}
+    assert capsys.readouterr().out == ''
 
 
 def test_server_startup_failure_never_prints_nonprotocol_stdout(tmp_path, capsys, monkeypatch):
@@ -144,7 +119,7 @@ def _stub_verify(monkeypatch, ready):
 
 
 def test_verify_keys_success_needs_no_archive(tmp_path, capsys, monkeypatch):
-    from tests.integration.test_importer import import_case
+    from tests.support.accounts import import_case
     from tests.unit.test_next_action import ENVIRONMENT
     from wechat_bridge.cli import main
     cfg = import_case(tmp_path)

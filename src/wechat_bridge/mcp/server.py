@@ -24,7 +24,6 @@ MAX_METADATA_WIRE = 1048576
 MAX_BINARY_WIRE = 12582912
 RecordLimit = Annotated[int, Field(strict=True, ge=1, le=MAX_RECORDS)]
 Neighbors = Annotated[int, Field(strict=True, ge=0, le=MAX_CONTEXT_NEIGHBORS)]
-Generation = Annotated[int, Field(strict=True, ge=1, le=(1 << 63) - 1)]
 ContentLimit = Annotated[int, Field(strict=True, ge=1, le=MAX_CONTENT_BYTES)]
 Offset = Annotated[int, Field(strict=True, ge=0, le=(1 << 63) - 1)]
 SearchQuery = Annotated[str, Field(strict=True, min_length=1, max_length=MAX_QUERY_CHARACTERS)]
@@ -99,13 +98,13 @@ class _LazyService:
     config.json is read again on each call, so finishing setup in the same session
     takes effect without a restart.
     """
-    def __init__(self, config, state_dir, watcher_running):
-        self._state_dir, self._watcher_running = state_dir, watcher_running
-        self._service = ToolService(config, watcher_running=watcher_running) if config is not None else None
+    def __init__(self, config, state_dir):
+        self._state_dir = state_dir
+        self._service = ToolService(config) if config is not None else None
 
     def get(self):
         if self._service is None:
-            self._service = ToolService(load_config(self._state_dir), watcher_running=self._watcher_running)
+            self._service = ToolService(load_config(self._state_dir))
         return self._service
 
     def __getattr__(self, name):
@@ -130,9 +129,9 @@ def _invoke(callback):
         return _error('internal_error')
 
 
-def _attachment(service, attachment_id, representation, max_bytes, generation, offset=None):
+def _attachment(service, attachment_id, representation, max_bytes, offset=None):
     try:
-        metadata, data = service.attachment(attachment_id, representation=representation, max_bytes=max_bytes, generation=generation, offset=offset)
+        metadata, data = service.attachment(attachment_id, representation=representation, max_bytes=max_bytes, offset=offset)
         reply = _metadata(metadata)
         if data is None:
             return reply
@@ -157,12 +156,12 @@ def create_server(config, *, watch=True, state_dir=None, enable_send=False, send
     enable_send=True also registers send_message (send/tool.py); without it the send package is never imported.
 
     Unknown tool arguments are rejected with invalid_arguments. watch is accepted and
-    ignored: serve starts no archive watcher. With config=None (setup incomplete) the
+    ignored (a keyword of the v0.2.0 archive watcher). With config=None (setup incomplete) the
     same tools exist: status reports the blocking code and next_action, and every
     other tool returns that code.
     """
     state_dir = config.state_dir if config is not None else state_dir
-    service = _LazyService(config, state_dir, None)
+    service = _LazyService(config, state_dir)
     allowed_arguments = {}
 
     # Rejects unknown arguments before the SDK validates, so errors never echo caller input.
@@ -188,7 +187,7 @@ def create_server(config, *, watch=True, state_dir=None, enable_send=False, send
     @asynccontextmanager
     async def lifespan(server):
         # No background thread: every tool reads WeChat's databases at call time, and an archive
-        # from an earlier version is left alone.
+        # from an earlier version is left alone (only `wechat-bridge archive-remove` deletes it).
         yield service
 
     server = MCPServer('wechat_bridge', version=_version(), log_level='WARNING', lifespan=lifespan, middleware=[strict_arguments],
@@ -245,9 +244,9 @@ def create_server(config, *, watch=True, state_dir=None, enable_send=False, send
                        type=type, limit=limit, cursor=cursor))
 
     @tool
-    def get_context(message_id: MessageId, before: Neighbors = 10, after: Neighbors = 10, generation: Generation | None = None) -> CallToolResult:
-        """Selected message plus at most100 combined neighbors; generation is accepted and ignored."""
-        return _invoke(lambda: service.queries.get_context(message_id, before=before, after=after, generation=generation))
+    def get_context(message_id: MessageId, before: Neighbors = 10, after: Neighbors = 10) -> CallToolResult:
+        """Selected message plus at most100 combined neighbors."""
+        return _invoke(lambda: service.queries.get_context(message_id, before=before, after=after))
 
     @tool
     def list_attachments(message_id: MessageId | None = None, kind: str | None = None, representation: str | None = None,
@@ -264,9 +263,9 @@ def create_server(config, *, watch=True, state_dir=None, enable_send=False, send
 
     @tool
     def get_attachment(attachment_id: AttachmentId, representation: str = 'auto', max_bytes: ContentLimit = DEFAULT_CONTENT_BYTES,
-                       generation: Generation | None = None, offset: Offset | None = None) -> CallToolResult:
+                       offset: Offset | None = None) -> CallToolResult:
         """Deliver verified file/source bytes or supported decoded image; default1MiB/max8MiB. Auto decodes images (WXGF too, when a decoder exists); source remains separately labeled. Thumbnails remain thumbnails. For larger source files pass offset=0, then each next_offset until it is null."""
-        return _attachment(service, attachment_id, representation, max_bytes, generation, offset)
+        return _attachment(service, attachment_id, representation, max_bytes, offset)
 
     @tool
     def sql(query: SqlQuery, database: DatabasePath | None = None, conversation_id: ConversationId | None = None,
@@ -307,11 +306,6 @@ def create_server(config, *, watch=True, state_dir=None, enable_send=False, send
     def attachment_resource(attachment_id: str, representation: str) -> bytes:
         return read_attachment(attachment_id, representation)
 
-    # The v0.2.0 form with a generation segment still resolves; the segment is ignored.
-    @server.resource('wechat-attachment://content/{generation}/{attachment_id}/{representation}', mime_type='application/octet-stream')
-    def generation_attachment_resource(generation: str, attachment_id: str, representation: str) -> bytes:
-        return read_attachment(attachment_id, representation)
-
     if enable_send:
         # Imported only here, so a default server never loads the send package (tests/unit/test_send_layering.py).
         from ..send.tool import register_send
@@ -323,6 +317,6 @@ def create_server(config, *, watch=True, state_dir=None, enable_send=False, send
     return server
 
 
-def serve(config, *, watch=True, state_dir=None, enable_send=False):
+def serve(config, *, state_dir=None, enable_send=False):
     """Run the server on stdio until the client disconnects; config=None runs it degraded."""
-    create_server(config, watch=watch, state_dir=state_dir, enable_send=enable_send).run(transport='stdio')
+    create_server(config, state_dir=state_dir, enable_send=enable_send).run(transport='stdio')

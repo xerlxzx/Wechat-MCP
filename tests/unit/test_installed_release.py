@@ -91,18 +91,3 @@ def test_status_tool_survives_a_malformed_plist(tmp_path, monkeypatch, content):
     status = ToolService(cfg).status()
     assert status["environment"]["wechat_version"] is None
     assert status["next_action"] == "install_requirements"
-
-
-@pytest.mark.parametrize("content", DOCTOR_MALFORMED)
-def test_cli_archive_commands_report_source_version_unavailable(tmp_path, monkeypatch, capsys, content):
-    import json
-    from tests.integration.test_importer import import_case
-    from wechat_bridge.cli import main
-    cfg = import_case(tmp_path)
-    point_installed_plist(monkeypatch, write_plist(tmp_path, content))
-    args = ["--state-dir", str(cfg.state_dir)]
-    assert main(args + ["archive-refresh"]) == 2
-    failed = json.loads(capsys.readouterr().out)
-    assert (failed["error"], failed["next_action"]) == ("source_version_unavailable", "install_requirements")
-    assert main(args + ["archive-status"]) == 2
-    assert json.loads(capsys.readouterr().out)["next_action"] == "install_requirements"

@@ -70,7 +70,7 @@ def file_signature(adapter, relatives):
 
 
 def plain(record):
-    """The record as JSON carries it (tuples become lists), so in-process results equal the wire and the archive."""
+    """The record as JSON carries it (tuples become lists), so in-process results equal the wire."""
     return json.loads(json.dumps(record, ensure_ascii=False))
 
 
@@ -870,8 +870,8 @@ class LiveRepository:
         self._rounds.pop('ids', None)
         raise BridgeError('message_not_found')
 
-    def get_context(self, message_id: str, *, before: int = 10, after: int = 10, generation=None) -> dict:
-        """One message plus at most MAX_CONTEXT_NEIGHBORS neighbors in its conversation; generation is ignored."""
+    def get_context(self, message_id: str, *, before: int = 10, after: int = 10) -> dict:
+        """One message plus at most MAX_CONTEXT_NEIGHBORS neighbors in its conversation."""
         valid_id(message_id, 'message')
         if any(type(n) is not int or n < 0 for n in (before, after)) or before + after > MAX_CONTEXT_NEIGHBORS:
             raise BridgeError('invalid_context_limit')
@@ -1075,8 +1075,8 @@ class LiveRepository:
             return hit
         raise BridgeError('attachment_not_found')
 
-    def attachment_ref(self, attachment_id: str, *, generation=None) -> AttachmentRef:
-        """The current AttachmentRef for one attachment ID, recomputed from its message; generation is ignored.
+    def attachment_ref(self, attachment_id: str) -> AttachmentRef:
+        """The current AttachmentRef for one attachment ID, recomputed from its message.
 
         Rebuilds the candidate index once before attachment_not_found.
         """

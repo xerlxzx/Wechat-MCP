@@ -61,7 +61,7 @@ def doctor_action(environment: dict, state_dir: Path) -> str:
 
 
 def live_status_action(environment: dict, *, key_error: str | None, source_error: str | None) -> str:
-    """Next step for the status tool and archive-status on the live path: requirements, keys, then the source open."""
+    """Next step for the status tool: requirements, keys, then the source open."""
     return for_state(requirements_met=_requirements_met(environment), configured=True, key_error=key_error,
                      setup_allowed=setup_allowed(environment), source_error=source_error)
 
@@ -116,6 +116,16 @@ def confirm_unvalidated_build(build: str) -> None:
         raise BridgeError("unvalidated_build_not_confirmed")
 
 
+# The v0.2.0 archive commands; each prints command_removed with a one-line hint during v0.3.x.
+REMOVED_COMMANDS = {
+    "archive-refresh": "Removed in v0.3.0: the tools read WeChat's databases at call time. "
+                       "Run `wechat-bridge archive-remove` to delete the old archive copy.",
+    "archive-status": "Removed in v0.3.0: use the status tool or `wechat-bridge doctor`.",
+    "archive-watch": "Removed in v0.3.0: the tools read WeChat's databases at call time, so nothing needs watching.",
+    "search-index": "Removed in v0.3.0: search_messages reads WeChat's own text index.",
+}
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Argument parser; every subcommand carries a one-line help text."""
     parser = argparse.ArgumentParser(prog="wechat-bridge", description="Local bridge to Mac WeChat history; read-only unless sending or the CDN download is turned on.")
@@ -125,9 +135,13 @@ def build_parser() -> argparse.ArgumentParser:
     subs.add_parser("doctor", help="check Python, SQLCipher, the WeChat build and configuration")
     subs.add_parser("discover", help="select the account and create config.json; reads no messages")
     subs.add_parser("inspect-schema", help="validate the required column mappings of the installed build")
-    subs.add_parser("archive-refresh", help="import the history into a new archive generation")
-    subs.add_parser("archive-status", help="show archive coverage, freshness and the next step")
-    subs.add_parser("search-index", help="build the search index for the existing archive")
+    for name in REMOVED_COMMANDS:
+        # Old flags still parse, so the command_removed result prints instead of a usage error.
+        removed = subs.add_parser(name, help="removed in v0.3.0; prints command_removed")
+        if name == "archive-watch":
+            removed.add_argument("--debounce-seconds", type=float, help=argparse.SUPPRESS)
+            removed.add_argument("--reconcile-seconds", type=float, help=argparse.SUPPRESS)
+    subs.add_parser("archive-remove", help="delete the old v0.2.0 archive copy of your history (terminal, typed delete)")
     search = subs.add_parser("search", help="print matching message excerpts")
     search.add_argument("query")
     search.add_argument("--limit", type=int, default=DEFAULT_RECORDS)
@@ -137,12 +151,9 @@ def build_parser() -> argparse.ArgumentParser:
     sql.add_argument("--conversation-id", help="run once per message shard of this chat; {msg} names its table")
     sql.add_argument("--raw", action="store_true", help="keep binary values (as hex) and WCDB_CT_ columns")
     serve = subs.add_parser("serve", help="run the MCP server over stdio")
-    serve.add_argument("--no-watch", action="store_true")
+    serve.add_argument("--no-watch", action="store_true", help=argparse.SUPPRESS)  # v0.2.0 flag; accepted and ignored
     serve.add_argument("--enable-send", action="store_true",
                        help="also register the text-only send_message tool (drives the WeChat app; see docs/mcp.md)")
-    watch = subs.add_parser("archive-watch", help="watch the databases and refresh the archive on changes")
-    watch.add_argument("--debounce-seconds", type=float, default=1.0)
-    watch.add_argument("--reconcile-seconds", type=float, default=60.0)
     prove = subs.add_parser("prove", help="run the source-acceptance proof (maintainer tool)")
     prove.add_argument("--selection", type=Path, required=True)
     verify = subs.add_parser("verify-keys", help="check saved keys against each database")
@@ -257,7 +268,7 @@ def main(argv: list[str] | None = None) -> int:
                 config = load_config(args.state_dir)
             except BridgeError:
                 config = None  # Degraded: every tool reports the blocking code until setup completes.
-            serve(config, state_dir=args.state_dir, watch=not args.no_watch, enable_send=args.enable_send)
+            serve(config, state_dir=args.state_dir, enable_send=args.enable_send)
             return 0
         elif args.command == "send-message":
             result = send_message_command(args)
@@ -265,15 +276,16 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if result["state"] == "sent" else EXIT_UNCONFIRMED
         elif args.command == "send-unblock":
             result = send_unblock_command(args)
-        elif args.command == "search-index":
-            from .archive.store import Archive
-            from .archive.importer import import_lock
-            from .search.index import ensure_index
-            cfg = load_config(args.state_dir)
-            archive = Archive(cfg)
-            with import_lock(cfg):
-                ensure_index(archive)
-            result = {"status": "indexed", "active_generation": archive.status()["active_generation"]}
+        elif args.command in REMOVED_COMMANDS:
+            print(json.dumps({"error": "command_removed", "next_action": for_error("command_removed"),
+                              "hint": REMOVED_COMMANDS[args.command]}))
+            return 2
+        elif args.command == "archive-remove":
+            from .legacy_archive import remove_legacy_archive
+            result = remove_legacy_archive(args.state_dir)
+            if result["status"] == "partly_removed":
+                print(json.dumps(result | {"next_action": "stop_and_report"}))
+                return 2
         elif args.command == "search":
             from .core.budget import call_budget
             from .search.live import LiveRepository
@@ -285,34 +297,6 @@ def main(argv: list[str] | None = None) -> int:
             with call_budget():
                 result = LiveRepository(load_config(args.state_dir)).sql(args.query, database=args.database,
                                                                          conversation_id=args.conversation_id, raw=args.raw)
-        elif args.command == "archive-refresh":
-            from .archive.importer import refresh_archive
-            result = refresh_archive(load_config(args.state_dir))
-            if result["status"] != "complete":
-                result["next_action"] = error_action(result["error"], args.state_dir)
-            print(json.dumps(result))
-            return 0 if result["status"] == "complete" else 2
-        elif args.command == "archive-status":
-            from .archive.importer import archive_status
-            cfg = load_config(args.state_dir)
-            result = archive_status(cfg)
-            # Nothing updates the archive any more and no tool reads it: only the live path can need a step.
-            result["no_longer_updated"] = True
-            result["next_action"] = live_status_action(doctor(cfg.state_dir), key_error=saved_key_error(cfg.state_dir),
-                                                       source_error=None)
-            print(json.dumps(result))
-            return 0 if result["ready_for_local_queries"] else 2
-        elif args.command == "archive-watch":
-            import threading
-            from .archive.watcher import ArchiveWatcher
-            watcher = ArchiveWatcher(load_config(args.state_dir), debounce_seconds=args.debounce_seconds,
-                                     reconcile_seconds=args.reconcile_seconds)
-            stop = threading.Event()
-            try:
-                watcher.run(stop)
-            finally:
-                stop.set()
-            return 0
         elif args.command == "inspect-schema":
             from .adapters.wechat_4_1 import open_adapter
             adapter = open_adapter(load_config(args.state_dir))

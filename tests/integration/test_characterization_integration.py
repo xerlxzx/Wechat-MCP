@@ -2,13 +2,12 @@
 import-lock permission gate before the behavior-preserving refactor. Added in Commit 0.
 """
 import asyncio
-import os
 
 import pytest
 
 from mcp import Client
 
-from tests.integration.test_importer import import_case, factory
+from tests.support.accounts import import_case, factory
 from tests.integration.test_mcp_service import service_case
 from wechat_bridge.core.errors import BridgeError
 
@@ -50,15 +49,6 @@ def test_tool_input_schema_bounds_are_pinned(tmp_path):
     sql = schemas['sql']['properties']
     assert set(sql) == {'query', 'database', 'conversation_id', 'raw'} and sql['query']['maxLength'] == 65536
     assert schemas['sql']['required'] == ['query'] and sql['raw']['default'] is False
-
-
-def test_import_lock_rejects_group_readable_lock_file(tmp_path):
-    from wechat_bridge.archive.importer import refresh_archive
-    cfg = import_case(tmp_path)
-    assert refresh_archive(cfg, adapter_factory=factory)['status'] == 'complete'
-    os.chmod(cfg.state_dir / '.archive-import.lock', 0o644)
-    with pytest.raises(BridgeError, match='private_permissions'):
-        refresh_archive(cfg, adapter_factory=factory)
 
 
 @pytest.mark.parametrize('bad', [True, 0, 201, 1.0])
