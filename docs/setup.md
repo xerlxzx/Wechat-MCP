@@ -237,7 +237,16 @@ capture starts. Once `setup run` has started copying, a failure appears as a
 | `status: partial_coverage` | `setup run` | Some required databases lack a verified key. Existing keys stay. Run `verify-keys`, then `setup prepare` and `setup run` once more. If it repeats, stop and report. |
 | `status: capture_timeout` | `setup run` | 150 s passed with no keys. Ask the person to confirm any login prompt in the WeChat window. Prepare and run again. |
 | `status: capture_process_ended` | `setup run` | The copy exited or crashed before it yielded keys. Prepare and run again once. If it repeats, stop and report. |
-| `status: capture_failed` | `setup run` | Capture failed. Existing keys stay. Stop and report. Do not retry in a loop. |
+| `status: debug_launch_failed` | `setup run` | LLDB could not start the signed copy. Existing keys stay. Prepare and run again once. If it repeats, stop and report. |
+| `status: capture_launch_target_invalid` | `setup run` | LLDB could not load the copy's executable. Existing keys stay. Prepare and run again once. If it repeats, stop and report. |
+| `status: capture_breakpoint_failed` | `setup run` | LLDB could not set the key breakpoint in the copy. Existing keys stay. Stop and report. Do not retry. |
+| `status: capture_arch_unsupported` | `setup run` | The copy did not run as arm64. Capture supports arm64 only. Stop and report. Do not retry. |
+| `status: capture_owned_identity_unavailable` | `setup run` | The helper could not confirm that the launched process is the copy. Existing keys stay. Prepare and run again once. If it repeats, stop and report. |
+| `status: capture_resume_failed` | `setup run` | LLDB could not resume the copy after a breakpoint. Existing keys stay. Prepare and run again once. If it repeats, stop and report. |
+| `status: capture_source_symlink` | `setup run` | A path under `db_storage` is a symbolic link. Capture refuses it. Stop and report. Do not retry. |
+| `status: capture_no_encrypted_pages` | `setup run` | `db_storage` holds no encrypted database to check keys against. Run `discover` and check the account. Stop and report. |
+| `status: capture_output_exists` | `setup run` | The plan directory already holds a capture file. Run `setup recover` for that plan, then `prepare` again. |
+| `status: capture_failed` | `setup run` | Capture failed for an unknown reason. Existing keys stay. Stop and report. Do not retry in a loop. |
 | `status: source_changed` | `setup run` | The databases changed during capture (WeChat wrote data). Prepare and run again. |
 | `recovery_status: manual_restore_required` | `setup run`, `recover` | The temporary client could not be proved owned or did not exit. Ask the person to quit the temporary WeChat window normally, then run `setup recover`. |
 | `recovery_status: original_signature_changed` | `setup run`, `recover` | The installed app changed during setup. The installed client is not launched automatically. Ask the person to open WeChat themselves. Stop and report; do not retry setup. |

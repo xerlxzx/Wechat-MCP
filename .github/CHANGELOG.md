@@ -22,6 +22,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   path; transient failures keep their own code. A provisional adapter version
   ends with `+provisional`.
 
+### Changed
+
+- `setup run` now reports a specific status for each known LLDB capture
+  failure, such as `capture_breakpoint_failed` or `capture_source_symlink`,
+  in place of `capture_failed`. `capture_failed` remains for unknown causes.
+  See the failure table in `docs/setup.md`.
+
 ## [0.1.2] - 2026-10-24
 
 ### Fixed

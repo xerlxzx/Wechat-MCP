@@ -9,6 +9,11 @@ import time
 
 from ..core.config import read_private_json, reject_symlinks
 from ..core.errors import BridgeError
+from .lldb_capture import EXIT_CODES
+
+# Only these fixed codes leave the helper; any other exit status is capture_failed.
+CAPTURE_EXIT_STATUS = {3: "capture_timeout", 4: "capture_process_ended",
+                       **{exit_code: code for code, exit_code in EXIT_CODES.items()}}
 
 
 def command(args, *, timeout=30, env=None):
@@ -90,7 +95,8 @@ class SystemBackend:
     def capture(self, plan):
         """Run the LLDB helper against the copy with a 180 s ceiling.
 
-        Raises capture_timeout, capture_process_ended or capture_failed.
+        Raises capture_timeout, capture_process_ended, a cause code from
+        CAPTURE_EXIT_STATUS, or capture_failed for any other exit status.
         """
         self.preflight()
         helper = Path(__file__).with_name("lldb_capture.py")
@@ -112,8 +118,7 @@ class SystemBackend:
                 if isinstance(error, KeyboardInterrupt): raise
                 raise BridgeError("capture_timeout") from None
         if code != 0:
-            status = {3: "capture_timeout", 4: "capture_process_ended"}.get(code, "capture_failed")
-            raise BridgeError(status)
+            raise BridgeError(CAPTURE_EXIT_STATUS.get(code, "capture_failed"))
 
     def stop_owned(self, plan):
         """Gracefully stop only the process this plan started; False means not confirmed stopped."""
