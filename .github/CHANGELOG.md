@@ -53,8 +53,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   verified search field, presses Return, and sends no other input. When a
   check fails it stops with `ui_automation_unverified` and a fixed `reason`
   (`not_frontmost`, `search_field_not_found`, `search_field_not_verified`,
-  `search_value_not_set`, `search_field_ambiguous`, `result_ambiguous` or
-  `no_ax_action`). The default `background` path (`ui-automation on --mode
+  `search_value_not_set`, `search_field_ambiguous`, `search_field_not_empty`,
+  `result_ambiguous` or `no_ax_action`). The default `background` path (`ui-automation on --mode
   background|focus`) sends no keystrokes and never brings WeChat forward: it
   sets the search field and opens the match through Accessibility actions,
   and stops with `wechat_window_unavailable` (reason

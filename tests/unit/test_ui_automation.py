@@ -74,6 +74,14 @@ def test_background_path_never_activates_wechat_or_sends_keys(tmp_path):
     assert text.index('is not chatName then return "search_value_not_set"') < text.index('perform action "AXConfirm"')
     assert text.index('if (count of rows) > 1 then return "result_ambiguous"') < text.index('perform action "AXPress"')
     assert "return (my labels(k)) contains {wanted}" in text
+    # The field is chosen by its name labels only, never by its current text, and must start empty.
+    field_check = text[text.index('if kind is "field" then'):text.index('# A result must sit') if '# A result must sit' in text else text.index('if not inList')]
+    assert "my names(k)" in field_check and "my labels(k)" not in field_check and "AXComboBox" not in field_check
+    assert text.index('return "search_field_not_empty"') < text.index("set value of target to chatName")
+    # Results: inside a list, exact case, and never one that existed before the search.
+    assert "if not inList then return false" in text and "considering case" in text
+    assert text.index("set baseline to") < text.index("set value of target to chatName")
+    assert "if baseline does not contain {my signature(contents of r)}" in text
     case, message_id = enabled_case(tmp_path, "background")
     for outcome, action in (("ok_confirm", "confirm"), ("ok_press", "press")):
         runner = Runner(outcome)
@@ -87,6 +95,7 @@ def test_background_path_never_activates_wechat_or_sends_keys(tmp_path):
 @pytest.mark.parametrize("outcome,expected", [
     ("window_not_on_current_space", {"error": "wechat_window_unavailable", "reason": "window_not_on_current_space"}),
     ("search_field_ambiguous", {"error": "ui_automation_unverified", "reason": "search_field_ambiguous"}),
+    ("search_field_not_empty", {"error": "ui_automation_unverified", "reason": "search_field_not_empty"}),
     ("result_ambiguous", {"error": "ui_automation_unverified", "reason": "result_ambiguous"}),
     ("no_ax_action", {"error": "ui_automation_unverified", "reason": "no_ax_action"}),
     ("search_field_not_found", {"error": "ui_automation_unverified", "reason": "search_field_not_found"}),

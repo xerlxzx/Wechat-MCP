@@ -151,7 +151,10 @@ Security > Accessibility). It has two paths:
   search field in the Accessibility tree of a WeChat window on the current
   Space, sets the conversation name, checks the value, then opens the match
   with an Accessibility action: `AXConfirm` on the field, or `AXPress` on the
-  one result whose label equals the name. A WeChat window on another Space or
+  one result whose label equals the name. The field is chosen only by its
+  placeholder, description or title (never by its text) and must be empty. A
+  result must sit in a list, match the name exactly (case included) and be
+  new since the search started, so a message bubble is never pressed. A WeChat window on another Space or
   minimized is not reachable: the helper stops with
   `wechat_window_unavailable` and reason `window_not_on_current_space`.
 - `focus` brings WeChat to the front, presses Cmd+F, checks that the focused
