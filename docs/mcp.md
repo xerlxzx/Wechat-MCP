@@ -656,7 +656,7 @@ list and the table that maps each error code to one action are in
 `run_verify_keys`. On a WeChat build that setup refuses, any action that would
 lead to key capture becomes `wait_for_project_update`. `archive-status` still
 checks `.archive-watcher.lock` for a watcher. `serve` no longer starts one, so
-for a ready archive it returns `restart_server`.
+for a ready archive it returns `restart_server` unless `archive-watch` runs.
 
 `verify-keys`, `setup prepare`, `setup run` and `setup recover` also print
 `next_action` in their JSON output, with the same words:
