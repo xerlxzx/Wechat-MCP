@@ -236,13 +236,19 @@ def main(argv: list[str] | None = None) -> int:
             from .ui_automation import reveal
             result = reveal(load_config(args.state_dir), args.message_id)
         elif args.command == "verify-keys":
-            from .source.keys import load_manifest, verify_keys, publish_verified_manifest
+            from .source.keys import (DERIVABLE_STATUSES, load_manifest, load_master_secrets,
+                                      publish_verified_manifest, verify_keys, verify_with_master_secrets)
             cfg = load_config(args.state_dir)
             manifest_path = args.manifest or cfg.state_dir / "keys.json"
             if not manifest_path.exists():
                 raise BridgeError("setup_required")
             manifest = load_manifest(manifest_path)
-            coverage = verify_keys(discover(cfg), manifest, cfg)
+            inventory = discover(cfg)
+            coverage = verify_keys(inventory, manifest, cfg)
+            if any(status in DERIVABLE_STATUSES for status in coverage.statuses()):
+                # A stored master secret derives keys for new salts; the MCP server never loads it.
+                manifest, coverage = verify_with_master_secrets(inventory, manifest, coverage,
+                                                                load_master_secrets(cfg), cfg)
             publish_verified_manifest(manifest, coverage, cfg)
             result = coverage.public_dict()
             result["next_action"] = (keys_verified_action(cfg) if coverage.ready

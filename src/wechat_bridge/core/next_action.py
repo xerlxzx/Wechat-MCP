@@ -65,7 +65,7 @@ _GROUPS = {
         "setup_prerequisites_missing", "capture_failed", "capture_breakpoint_failed", "capture_arch_unsupported",
         "capture_source_symlink", "capture_no_encrypted_pages", "original_signature_changed",
         # Private state, source integrity and archive invariants.
-        "invalid_key_manifest", "private_permissions", "unsafe_state_path", "state_unreadable",
+        "invalid_key_manifest", "invalid_master_secrets", "private_permissions", "unsafe_state_path", "state_unreadable",
         "state_too_large", "state_write_failed", "state_inside_repository", "unsafe_archive_path",
         "source_symlink", "media_material_symlink",
         "source_inventory_limit", "source_header_invalid", "source_identity_invalid", "source_shard_missing",

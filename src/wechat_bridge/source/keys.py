@@ -1,5 +1,9 @@
-"""Exact per-database keys; verified coverage never implies full-page integrity."""
+"""Exact per-database keys; verified coverage never implies full-page integrity.
+
+Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
+"""
 from dataclasses import dataclass, field, replace
+import hashlib
 import hmac
 from pathlib import Path, PurePosixPath
 import re
@@ -177,3 +181,116 @@ def publish_verified_manifest(manifest: KeyManifest, coverage: Coverage, config:
         write_private_json(path, KeyManifest(tuple(merged.values())).private_dict())
         if registry is not None:
             write_private_json(registry_path, registry)
+
+
+# A master secret is the passphrase WeChat passes to SQLCipher. Each database key is
+# PBKDF2-SHA512(secret, the database's salt, 256000 rounds), so the secret also opens
+# databases WeChat rebuilds or creates later. It sits beside keys.json under the same
+# private-state protection. Only the CLI loads it; it is never logged, exported or returned.
+MASTER_SECRETS_FILE = "master_secrets.json"
+SECRET_MAX_BYTES = 256  # the capture helper reads at most 256 bytes of each PBKDF input
+# Statuses a derived key can fix. "unreadable" and "unsupported" are not key problems.
+DERIVABLE_STATUSES = ("missing_key", "replaced", "key_or_format_mismatch")
+
+
+def load_master_secrets(config: Config) -> dict[str, bytes]:
+    """Account ID to master secret from master_secrets.json; empty when the file does not exist.
+
+    Raises invalid_master_secrets or private-state errors.
+    """
+    path = config.state_dir / MASTER_SECRETS_FILE
+    if not path.exists() and not path.is_symlink():
+        return {}
+    data = read_private_json(path)
+    try:
+        rows = data["secrets"]
+        if data.get("version") != 1 or not isinstance(rows, dict):
+            raise ValueError
+        secrets = {}
+        for account_id, secret_hex in rows.items():
+            if not isinstance(account_id, str) or not account_id or not isinstance(secret_hex, str):
+                raise ValueError
+            secret = bytes.fromhex(secret_hex)
+            if not 0 < len(secret) <= SECRET_MAX_BYTES:
+                raise ValueError
+            secrets[account_id] = secret
+        return secrets
+    except (KeyError, TypeError, ValueError):
+        raise BridgeError("invalid_master_secrets") from None
+
+
+def save_master_secret(config: Config, account_id: str, secret: bytes) -> None:
+    """Store the secret for one account under the state lock; other accounts' secrets stay.
+
+    A file with an invalid format is replaced, because the new secret has just been
+    confirmed against real databases. Raises private-state errors.
+    """
+    if not isinstance(account_id, str) or not account_id or not 0 < len(secret) <= SECRET_MAX_BYTES:
+        raise BridgeError("invalid_master_secrets")
+    with state_lock(config):
+        try:
+            secrets = load_master_secrets(config)
+        except BridgeError as error:
+            if error.code != "invalid_master_secrets":
+                raise
+            secrets = {}
+        secrets[account_id] = secret
+        write_private_json(config.state_dir / MASTER_SECRETS_FILE,
+                           {"version": 1, "secrets": {a: s.hex() for a, s in secrets.items()}})
+
+
+def derive_entry(db, secret: bytes) -> KeyEntry:
+    """The key SQLCipher computes from the secret and this database's salt (256000 rounds, CPU-heavy)."""
+    key = hashlib.pbkdf2_hmac("sha512", secret, bytes.fromhex(db.salt_hex), 256000, 32)
+    return KeyEntry(db.account_id, db.relative_path, db.database_id, db.salt_hex, key)
+
+
+def verify_with_master_secrets(inventory: Inventory, manifest: KeyManifest, coverage: Coverage,
+                               secrets: dict[str, bytes], config: Config) -> tuple[KeyManifest, Coverage]:
+    """Derive keys for databases the stored keys do not open, then verify them like any candidate.
+
+    Runs for any missing_key, replaced or key_or_format_mismatch status, also when the
+    required databases are ready. Only the CLI calls this: derivation costs 256000 PBKDF2
+    rounds per database, and the secret must not load into the MCP process. A database
+    with another passphrase stays unverified, so a rotated passphrase needs a new capture.
+    Returns the inputs unchanged when nothing needed a derived key. Never removes an entry:
+    publish_verified_manifest merges only verified entries into keys.json.
+    """
+    merged = {e.identity: e for e in manifest.entries}
+    derived = False
+    for db, item in zip(inventory.databases, coverage.databases):
+        secret = secrets.get(db.account_id)
+        if secret is None or item.status not in DERIVABLE_STATUSES:
+            continue
+        existing = merged.get((db.account_id, db.relative_path, db.salt_hex))
+        if existing is not None and item.status == "replaced":
+            # Same path and salt: the stored key opens it, and a rotated ID stays unready
+            # until publication restores the key's ID. A derived key would change nothing.
+            continue
+        entry = derive_entry(db, secret)
+        if existing is not None:
+            entry = replace(entry, database_id=existing.database_id)
+        merged[entry.identity] = entry
+        derived = True
+    if not derived:
+        return manifest, coverage
+    manifest = KeyManifest(tuple(merged.values()))
+    return manifest, verify_keys(inventory, manifest, config)
+
+
+def confirm_master_secret(inventory: Inventory, candidates: list[bytes],
+                          config: Config) -> tuple[str, bytes] | None:
+    """The first candidate that opens at least two discovered databases of one account.
+
+    Returns (account ID, secret), or None. One database proves nothing about a shared
+    passphrase, so a secret that opens only one database is not stored.
+    """
+    accounts = sorted({db.account_id for db in inventory.databases})
+    for secret in candidates:
+        for account_id in accounts:
+            manifest = KeyManifest(tuple(derive_entry(db, secret) for db in inventory.databases
+                                         if db.account_id == account_id))
+            coverage = verify_keys(inventory, manifest, config)
+            if sum(item.status == "verified" for item in coverage.databases) >= 2:
+                return account_id, secret
+    return None
