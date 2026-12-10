@@ -359,6 +359,25 @@ def test_one_mebibyte_adversarial_values_decode_fast(build):
     assert message.text is None and "payload_too_large" in message.diagnostic_codes
 
 
+def test_stacked_prefixes_and_many_links_stay_linear():
+    from wechat_bridge.adapters.messages import _link_labels
+    stacked = None
+
+    def run():
+        nonlocal stacked
+        stacked = _notice("wxid_x:\n" * 130000 + "x")
+    assert _elapsed(run) < 0.5
+    assert (stacked.text, stacked.diagnostic_codes) == (None, ("payload_too_large",))
+    links = '<_wc_custom_link_ href="a">l</_wc_custom_link_>' * 20000
+    labels = None
+
+    def scan():
+        nonlocal labels
+        labels = _link_labels(links)
+    assert _elapsed(scan) < 0.5
+    assert labels == "l" * 20000
+
+
 def decode_message_pat(title):
     from wechat_bridge.adapters.messages import decode_message
     return decode_message(row(pat(title).encode(), local_type=PAT_TYPE), source(), identities(False))

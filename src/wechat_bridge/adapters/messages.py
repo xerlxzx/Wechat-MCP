@@ -91,6 +91,8 @@ def parse_xml(data: bytes):
 MAX_NOTICE_TEXT = 4096
 # Longest member nickname read from a template.
 MAX_NICKNAME = 256
+# Most leading "name:\n" lines removed from a group notice; a bound keeps stacked prefixes linear.
+MAX_NOTICE_PREFIXES = 3
 # Longest attribute section of an in-notice action link.
 MAX_LINK_ATTRIBUTES = 1024
 # A template placeholder is $name$; a link name is a word.
@@ -233,11 +235,12 @@ def _is_username(head: str, username: str | None, shard_usernames) -> bool:
 def notice_text(text: str, kind: str, username: str | None, shard_usernames=()) -> str:
     """Readable text of a local_type 10000 notice body.
 
-    In a group, leading "name:\\n" lines that name a source username are removed. An XML body is read by
-    system_text; XML behind any other prefix raises unsupported_system_prefix; plain text goes through readable.
+    In a group, at most MAX_NOTICE_PREFIXES leading "name:\\n" lines that name a source username are removed. An
+    XML body is read by system_text; XML behind any other prefix raises unsupported_system_prefix; plain text goes
+    through readable.
     """
     body = text.lstrip(LEADING)
-    while kind == "group":
+    for _ in range(MAX_NOTICE_PREFIXES if kind == "group" else 0):
         head, sep, rest = body.partition(":\n")
         if not sep or not _is_username(head, username, shard_usernames):
             break

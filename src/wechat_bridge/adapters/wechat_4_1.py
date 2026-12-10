@@ -944,7 +944,7 @@ class Wechat41Adapter:
     @staticmethod
     def _notice_prefix_usernames(tx, rows):
         """Name2Id usernames of this shard that open a system notice as a "name:\\n" prefix."""
-        from .messages import LEADING, MAX_NOTICE_TEXT, decode_payload, payload_text
+        from .messages import LEADING, MAX_NOTICE_PREFIXES, MAX_NOTICE_TEXT, decode_payload, payload_text
         prefixes = set()
         for row in rows:
             if row["local_type"] == 10000:
@@ -952,8 +952,8 @@ class Wechat41Adapter:
                     body = payload_text(decode_payload(row["message_content"], row["WCDB_CT_message_content"]))
                 except BridgeError:
                     continue
-                # The decoder strips "name:\n" lines one after another, so look up the first few heads.
-                for _ in range(3):
+                # The decoder strips up to MAX_NOTICE_PREFIXES "name:\n" lines one after another.
+                for _ in range(MAX_NOTICE_PREFIXES):
                     head, sep, body = body.lstrip(LEADING).partition(":\n")
                     if not sep or not head or len(head) > MAX_NOTICE_TEXT:
                         break
