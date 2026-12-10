@@ -74,6 +74,23 @@ def error_action(code: str, state_dir: Path, command: str | None = None) -> str:
     return action
 
 
+def keys_verified_action(cfg) -> str:
+    """After verify-keys succeeds: refresh the archive unless one exists and is current."""
+    from .archive.importer import archive_status
+    try:
+        return status_action(doctor(cfg.state_dir), archive_status(cfg), key_error=None, watcher_running=None)
+    except Exception:
+        return "run_archive_refresh"
+
+
+def setup_outcome_action(status: str, recovery_status: str, state_dir: Path) -> str:
+    """Action for a setup run: recovery trouble first, then the capture status, else run_verify_keys."""
+    for code in (recovery_status, status):
+        if code not in ("verified", "recovered", "not_needed"):
+            return error_action(code, state_dir)
+    return "run_verify_keys"
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Argument parser; every subcommand carries a one-line help text."""
     parser = argparse.ArgumentParser(prog="wechat-bridge", description="Local, read-only bridge to Mac WeChat history.")
@@ -186,6 +203,7 @@ def main(argv: list[str] | None = None) -> int:
             cfg = load_config(args.state_dir)
             if args.setup_command == "prepare":
                 result = prepare_setup(cfg, discover(cfg)).public_dict()
+                result["next_action"] = "ask_user_consent_for_setup"  # Never a command that runs capture.
             else:
                 plan = load_setup(cfg, args.plan_id)
                 if args.setup_command == "run":
@@ -193,10 +211,14 @@ def main(argv: list[str] | None = None) -> int:
                     outcome = run_capture(plan)
                     result = {"status": outcome.status, "recovery_status": outcome.recovery_status,
                               "key_copies_removed": outcome.key_copies_removed}
+                    result["next_action"] = setup_outcome_action(outcome.status, outcome.recovery_status, args.state_dir)
                 else:
                     from .setup.recovery import recover_setup
                     outcome = recover_setup(plan)
                     result = {"status": outcome.status, "key_copies_removed": outcome.key_copies_removed}
+                    result["next_action"] = (doctor_action(doctor(args.state_dir), args.state_dir)
+                                             if outcome.status == "recovered"
+                                             else setup_outcome_action(outcome.status, "recovered", args.state_dir))
                 print(json.dumps(result))
                 return 0 if result["status"] in ("verified", "recovered") and result.get("recovery_status", "recovered") == "recovered" else 2
         elif args.command == "ui-automation":
@@ -220,7 +242,10 @@ def main(argv: list[str] | None = None) -> int:
             manifest = load_manifest(manifest_path)
             coverage = verify_keys(discover(cfg), manifest, cfg)
             publish_verified_manifest(manifest, coverage, cfg)
-            print(json.dumps(coverage.public_dict()))
+            result = coverage.public_dict()
+            result["next_action"] = (keys_verified_action(cfg) if coverage.ready
+                                     else error_action("partial_coverage", args.state_dir))
+            print(json.dumps(result))
             return 0 if coverage.ready else 2
         else:
             result = discover(create_config(args.state_dir)).public_dict()

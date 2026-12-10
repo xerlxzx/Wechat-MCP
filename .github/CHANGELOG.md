@@ -75,7 +75,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   `ui_automation_unverified`, `ui_automation_timeout`,
   `ui_automation_unavailable`, `ui_automation_failed`,
   `conversation_name_unavailable`.
-- A `next_action` field in `doctor`, `archive-status`, a failed
+- A `next_action` field in `doctor`, `archive-status`, `verify-keys`,
+  `setup prepare`, `setup run`, `setup recover`, a failed
   `archive-refresh`, every CLI error, the `status` tool and every MCP tool
   error. It is one word from a fixed list, such as `run_discover`,
   `ask_user_consent_for_setup`, `run_archive_refresh` or `restart_server`.
