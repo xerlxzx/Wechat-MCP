@@ -241,19 +241,36 @@ def test_xml_behind_a_member_prefix_in_a_group_is_read_without_the_prefix():
 
 
 @pytest.mark.parametrize("local_type", [PAT_TYPE, 49])
-def test_pat_is_a_system_message_with_the_rendered_title_and_its_sender(local_type):
+def test_pat_is_its_own_type_with_the_rendered_title_and_its_sender(local_type):
     from wechat_bridge.adapters.messages import decode_message
     message = decode_message(row(pat().encode(), local_type=local_type), source(), identities(False))
-    assert (message.type, message.text, message.parse_status) == ("system", '"Alice" patted "Bob"', "ok")
+    assert (message.type, message.text, message.parse_status) == ("pat", '"Alice" patted "Bob"', "ok")
     assert message.sender_id is not None
     group = decode_message(row(b"alice:\n" + pat().encode(), local_type=local_type), source(), identities())
-    assert (group.type, group.text, group.sender_id) == ("system", '"Alice" patted "Bob"', message.sender_id)
+    assert (group.type, group.text, group.sender_id) == ("pat", '"Alice" patted "Bob"', message.sender_id)
 
 
-def test_pat_without_a_readable_title_or_with_another_subtype_is_not_system():
+def test_a_pat_title_that_imitates_a_system_notice_stays_a_pat_with_its_sender():
     from wechat_bridge.adapters.messages import decode_message
-    empty = decode_message(row(pat("").encode(), local_type=PAT_TYPE), source(), identities(False))
-    assert (empty.type, empty.text, empty.diagnostic_codes) == ("unsupported", None, ("unsupported_system_variant",))
+    title = "You removed Bob from the group"
+    message = decode_message(row(b"alice:\n" + pat(title).encode(), local_type=PAT_TYPE), source(), identities())
+    assert (message.type, message.text) == ("pat", title)
+    assert message.sender_id == identities().contact_id("alice")
+
+
+def test_pat_title_loses_control_and_format_characters():
+    from wechat_bridge.adapters.messages import decode_message
+    title = '"Alice" patted&#10;&#10;"Bob"\u202e\u200b\u2028 and&#9;more'
+    message = decode_message(row(pat(title).encode(), local_type=PAT_TYPE), source(), identities(False))
+    assert (message.type, message.text) == ("pat", '"Alice" patted "Bob" and more')
+
+
+def test_pat_without_a_readable_title_or_with_another_subtype_is_not_a_pat():
+    from wechat_bridge.adapters.messages import decode_message
+    for title, code in (("", "unsupported_pat_variant"), ("&#8203;&#10;", "unsupported_pat_variant"),
+                        ("&lt;msg&gt;x&lt;/msg&gt;", "unsupported_pat_variant"), ("a" * 4097, "payload_too_large")):
+        refused = decode_message(row(pat(title).encode(), local_type=PAT_TYPE), source(), identities(False))
+        assert (refused.type, refused.text, refused.diagnostic_codes) == ("unsupported", None, (code,))
     mismatch = decode_message(row(pat().encode(), local_type=(57 << 32) | 49), source(), identities(False))
     assert mismatch.diagnostic_codes == ("appmsg_type_mismatch",)
     no_patinfo = pat().replace("<patinfo>", "<other>").replace("</patinfo>", "</other>")

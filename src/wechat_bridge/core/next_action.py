@@ -108,7 +108,7 @@ _GROUPS = {
         "cdn_write_failed",
         # System notices and pats the bridge cannot read as text: the message stays with text null.
         "unsupported_system_message", "unsupported_system_type", "unsupported_system_template",
-        "unsupported_system_variant", "unsupported_system_prefix"),
+        "unsupported_system_variant", "unsupported_system_prefix", "unsupported_pat_variant"),
 }
 
 # The send path (send/). No send code maps to retry_later: a send is never retried automatically.

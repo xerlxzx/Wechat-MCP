@@ -6,6 +6,7 @@ import compression.zstd as zstd
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import re
+import unicodedata
 import xml.etree.ElementTree as ET
 
 from ..core.errors import BridgeError
@@ -224,6 +225,28 @@ def system_text(data: bytes) -> str:
     raise BridgeError("unsupported_system_type")
 
 
+def pat_text(title: str | None) -> str:
+    """One line of pat text from the appmsg title, which WeChat renders and a member can extend with a pat suffix.
+
+    The text is member-written in part, so it is never typed as a system notice. Control, format and line or
+    paragraph separator characters become spaces or are dropped, and runs of spaces collapse. Raises
+    payload_too_large past MAX_NOTICE_TEXT characters and unsupported_pat_variant for an empty value or one that
+    holds markup.
+    """
+    value = _bounded(title)
+    cleaned = []
+    for char in value:
+        category = unicodedata.category(char)
+        if category in ("Cc", "Zl", "Zp"):
+            cleaned.append(" ")
+        elif category != "Cf":
+            cleaned.append(char)
+    value = " ".join("".join(cleaned).split())
+    if not value or _looks_like_element(value) or ENVELOPE.search(value) or LEFTOVER_LINK.search(value):
+        raise BridgeError("unsupported_pat_variant")
+    return value
+
+
 def _is_username(head: str, username: str | None, shard_usernames) -> bool:
     """True when a "head:\\n" line names a source username: the conversation's own, a shard's, or one by shape."""
     if head == username or head in shard_usernames:
@@ -316,8 +339,9 @@ def decode_message(row, source, identities) -> Message:
                 if reply is None or reply.resolution_status == "unsupported":
                     codes.append("reply_variant_unsupported")
             elif subtype == "62" and app.find("patinfo") is not None:
-                # A pat: WeChat renders who patted whom into the title; patinfo holds only usernames.
-                message = replace(message, type="system", text=readable(app.findtext("title")))
+                # A pat: its own type with the member who sent it, never "system", because a member can
+                # write part of the title. patinfo holds only usernames, so the rendered title is the text.
+                message = replace(message, type="pat", text=pat_text(app.findtext("title")))
             elif subtype == "6":
                 message = replace(message, type="file", text=app.findtext("title") or None)
             else:

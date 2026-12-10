@@ -75,10 +75,11 @@ TIME_SORT = f"(CASE WHEN {TIME_VALID} THEN create_time ELSE 0 END)"
 # value; the sentinel is assigned in Python to rows of the separate invalid-time stream, never written in SQL.
 NO_TIME = -(1 << 63)
 # Source types each decoded message type can come from: a superset, decoding decides the final type.
-# A system message is a notice (10000) or a pat: type 49 with subtype 62 in the high 32 bits, or with no subtype
-# (decoding refuses any other subtype as appmsg_type_mismatch, so no other type 49 row can become a pat).
-SYSTEM_TYPE_SQL = f"local_type IN (10000,49,{(62 << 32) | 49})"
-RAW_TYPE_SQL = {"text": "local_type=1", "system": SYSTEM_TYPE_SQL, "image": "(local_type & 4294967295)=3",
+# A pat is type 49 with subtype 62 in the high 32 bits, or with no subtype (decoding refuses any other subtype
+# as appmsg_type_mismatch, so no other type 49 row can become a pat). Only a notice (10000) is a system message.
+PAT_TYPE_SQL = f"local_type IN (49,{(62 << 32) | 49})"
+RAW_TYPE_SQL = {"text": "local_type=1", "system": "local_type=10000", "pat": PAT_TYPE_SQL,
+                "image": "(local_type & 4294967295)=3",
                 "file": "(local_type & 4294967295)=49", "reply": "(local_type & 4294967295)=49",
                 "voice": "(local_type & 4294967295)=34", "video": "(local_type & 4294967295)=43"}
 # Messages that can decode to an image or a file: any type 3, and type 49 with subtype 6 or no subtype.
