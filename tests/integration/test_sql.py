@@ -30,8 +30,10 @@ def database_bytes(cfg):
 
 
 def run(cfg, query, **target):
-    from wechat_bridge.adapters.sql import sql_call
-    return sql_call(cfg, query, **target)
+    from wechat_bridge.core.budget import call_budget
+    from wechat_bridge.search.live import LiveRepository
+    with call_budget():
+        return LiveRepository(cfg).sql(query, **target)
 
 
 def conversation(cfg):
@@ -269,3 +271,29 @@ def test_cli_prints_rows_and_refusals_with_next_action(account, capsys):
     assert json.loads(capsys.readouterr().out) == {"error": "sql_attach_denied", "next_action": "fix_request"}
     assert main(args + ["SELECT 1"]) == 2
     assert json.loads(capsys.readouterr().out) == {"error": "sql_target_required", "next_action": "fix_request"}
+
+
+def test_sql_reuses_the_live_layer_without_a_conversation_scan(account, monkeypatch):
+    """Each call takes the live layer's adapter; the conversation comes from its cached index."""
+    from wechat_bridge.adapters import wechat_4_1
+    from wechat_bridge.search.live import LiveRepository
+    chat = conversation(account)
+    opened, scans = [], []
+
+    def factory(cfg):
+        adapter = wechat_4_1.open_adapter(cfg)
+        opened.append(adapter)
+        return adapter
+    real = wechat_4_1.Wechat41Adapter.conversations
+    monkeypatch.setattr(wechat_4_1.Wechat41Adapter, "conversations", lambda self: scans.append(1) or real(self))
+    repository = LiveRepository(account, adapter_factory=factory)
+    repository.list_conversations()
+    schemas = account.state_dir / "adapter-schemas.json"
+    written = schemas.stat().st_mtime_ns
+    query = "SELECT local_id FROM {msg} ORDER BY local_id"
+    first = repository.sql(query, conversation_id=chat)
+    second = repository.sql(query, conversation_id=chat)
+    assert first == second and first["results"]
+    assert len(opened) == 3 and len(scans) == 1  # One scan for list_conversations, none for sql.
+    assert schemas.stat().st_mtime_ns == written
+    assert all(not adapter._readers for adapter in opened)  # The call closed its readers.

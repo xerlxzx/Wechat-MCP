@@ -2,6 +2,8 @@
 
 Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
 
+The live layer (search/live.py, LiveRepository.sql) passes in the adapter of the
+call, so the keys are the ones that call verified and no conversation scan runs.
 The statement runs on its own SourceReader, so the reader's authorizer, query_only
 connection and progress deadline apply. This module adds a read-only statement
 check, a few more read functions, a value length limit, one budget for the whole
@@ -221,10 +223,3 @@ def run_sql(adapter, query, *, database=None, conversation_id=None, raw=False):
         results.append(_shape(relative, table, rows, raw))
     return {"raw": raw, "results": results}
 
-
-def sql_call(config, query, *, database=None, conversation_id=None, raw=False, adapter_factory=None):
-    """run_sql on a newly opened adapter, closed again before return; the CLI and MCP entry point."""
-    if adapter_factory is None:
-        from .wechat_4_1 import open_adapter as adapter_factory
-    with adapter_factory(config) as adapter:
-        return run_sql(adapter, query, database=database, conversation_id=conversation_id, raw=raw)

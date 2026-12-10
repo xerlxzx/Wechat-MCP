@@ -43,9 +43,9 @@ direction, see [architecture.md](architecture.md).
  WeChat media files (never written)
 ```
 
-Steps 1 to 5 run at import time (`archive-refresh`, or the `serve` watcher).
-Steps 6 and 7 run at query time and never touch the source databases. The
-`sql` tool is the one exception: it reads the source databases directly.
+Steps 1 to 5 run at import time (`archive-refresh`, or the `serve` watcher)
+and fill the legacy archive, which no tool reads. Every MCP tool, `sql`
+included, reads the source databases at call time through `search/live.py`.
 
 ## Step by step
 
@@ -163,7 +163,7 @@ Steps 6 and 7 run at query time and never touch the source databases. The
 | WeChat databases | Opened read-only; no write, no DDL, no `ATTACH` | Flags, `query_only`, authorizer in `source/reader.py`; for `sql` also the read-only statement check in `adapters/sql.py` |
 | WeChat media | Read through no-follow descriptors; never modified | `attachments/resolver.py` |
 | Private state | Owner-only, symlink-rejecting, atomic writes | `core/config.py` |
-| Query time | No decrypt, no import, no source read, except the `sql` tool | `search/` reads the archive only; `sql` opens its own reader for each call |
+| Query time | Read-only source reads at call time inside the call budget; no import and no write | `search/live.py`; `sql` runs on the same adapter as the other tools |
 | MCP surface | Read-only unless sending or the CDN download is on; `sql` runs one read-only statement and can read any row; no shell or arbitrary path. The experimental `download_from_cdn` writes a new file and reaches the network only after the person turned it on in a terminal. `send_message` exists only with `serve --enable-send` | `mcp/server.py` tool set, `attachments/cdn.py` |
 
 Setup is the one exception to "never touches WeChat". It launches a signed

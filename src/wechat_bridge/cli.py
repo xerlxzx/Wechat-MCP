@@ -285,9 +285,11 @@ def main(argv: list[str] | None = None) -> int:
             with call_budget():
                 result = LiveRepository(load_config(args.state_dir)).search_messages(args.query, limit=args.limit)
         elif args.command == "sql":
-            from .adapters.sql import sql_call
-            result = sql_call(load_config(args.state_dir), args.query, database=args.database,
-                              conversation_id=args.conversation_id, raw=args.raw)
+            from .core.budget import call_budget
+            from .search.live import LiveRepository
+            with call_budget():
+                result = LiveRepository(load_config(args.state_dir)).sql(args.query, database=args.database,
+                                                                         conversation_id=args.conversation_id, raw=args.raw)
         elif args.command == "archive-refresh":
             from .archive.importer import refresh_archive
             result = refresh_archive(load_config(args.state_dir))

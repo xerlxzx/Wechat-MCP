@@ -893,6 +893,20 @@ class LiveRepository:
             finally:
                 self._keep_hardlinks(adapter, hardlinks)
 
+    # ---- sql ----------------------------------------------------------------------------------------------------
+
+    def sql(self, query: str, *, database: str | None = None, conversation_id: str | None = None, raw: bool = False) -> dict:
+        """One caller-written read-only statement (adapters/sql.py) on this call's adapter and its verified keys.
+
+        A conversation_id resolves through the cached conversation index, so no call scans every conversation.
+        Raises the sql_* codes, conversation_not_found and the source read codes.
+        """
+        from ..adapters.sql import run_sql
+        with self._source() as adapter:
+            if conversation_id is not None:
+                self._people(adapter)  # Sets adapter._conversations, which adapter.conversation() then reads.
+            return run_sql(adapter, query, database=database, conversation_id=conversation_id, raw=raw)
+
     # ---- status -------------------------------------------------------------------------------------------------
 
     def source_status(self) -> dict:
