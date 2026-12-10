@@ -51,6 +51,19 @@ def process_identity(pid):
         raise BridgeError("process_inspection_unknown") from None
 
 
+# Variables the LLDB helper keeps from the caller. The helper's environment is
+# also the trial WeChat's environment, because LLDB passes it on at launch.
+HELPER_ENVIRONMENT = ("HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "__CF_USER_TEXT_ENCODING", "DEVELOPER_DIR")
+
+
+def helper_environment(lldb_python):
+    """A minimal environment for the LLDB helper: no caller PYTHON* or DYLD_* variables."""
+    env = {name: os.environ[name] for name in HELPER_ENVIRONMENT if name in os.environ}
+    env.update({name: value for name, value in os.environ.items() if name.startswith("LC_")})
+    env.update(PATH="/usr/bin:/bin:/usr/sbin:/sbin", PYTHONPATH=lldb_python)
+    return env
+
+
 class SystemBackend:
     """Subprocess operations for setup on macOS; only the signed copy is ever modified."""
     app = Path("/Applications/WeChat.app")
@@ -58,8 +71,7 @@ class SystemBackend:
     def preflight(self):
         """Report LLDB and platform readiness (arm64 macOS, not root)."""
         self.lldb_python = command(["/usr/bin/lldb", "-P"])[0].decode().strip()
-        env = dict(os.environ, PYTHONPATH=self.lldb_python)
-        command(["/usr/bin/python3", "-c", "import lldb"], env=env)
+        command(["/usr/bin/python3", "-c", "import lldb"], env=helper_environment(self.lldb_python))
         return {"lldb_ready": True, "platform_ready": platform.system() == "Darwin"
                 and platform.machine() == "arm64" and os.geteuid() != 0}
 
@@ -100,15 +112,22 @@ class SystemBackend:
         """
         self.preflight()
         helper = Path(__file__).with_name("lldb_capture.py")
-        env = dict(os.environ, PYTHONPATH=self.lldb_python)
+        env = helper_environment(self.lldb_python)
+        # The account path goes on stdin so it never shows in the process list.
+        db_root = str(plan.config.account_root / "db_storage")
         args = ["/usr/bin/python3", str(helper), "--exe", str(plan.copy_path / "Contents/MacOS/WeChat"),
-                "--db-root", str(plan.config.account_root / "db_storage"),
                 "--out", str(plan.directory / "captured.json"), "--owned", str(plan.directory / "owned.json"),
                 "--timeout", "150"]
         fd = os.open(plan.directory / "capture.log", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as log:
-            child = subprocess.Popen(args, stdout=log, stderr=log, env=env, start_new_session=True)
+            child = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=log, stderr=log, env=env,
+                                     start_new_session=True)
             try:
+                try:
+                    with child.stdin:
+                        child.stdin.write(db_root.encode() + b"\n")
+                except BrokenPipeError:
+                    pass  # The helper already ended; its exit status says why.
                 code = child.wait(timeout=240)
             except (KeyboardInterrupt, subprocess.TimeoutExpired) as error:
                 child.send_signal(signal.SIGINT)

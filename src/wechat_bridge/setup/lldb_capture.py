@@ -15,6 +15,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import sys
 import time
 import subprocess
 
@@ -134,15 +135,19 @@ def main():
     import lldb
     ap = argparse.ArgumentParser()
     ap.add_argument('--exe', required=True)
-    ap.add_argument('--db-root', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--owned', required=True)
     ap.add_argument('--timeout', type=int, default=150)
     args = ap.parse_args()
+    # The database root names the account folder, so it arrives on stdin, not in
+    # argv, where any local process could read it from the process list.
+    db_root = sys.stdin.readline().rstrip('\n')
+    if not db_root:
+        raise ValueError('no database root on stdin')
     if Path(args.out).exists():
         raise CaptureFailure('capture_output_exists')
     exe = Path(args.exe).resolve(strict=True)
-    root = Path(args.db_root).resolve(strict=True)
+    root = Path(db_root).resolve(strict=True)
     rows = []
     for p in sorted(root.rglob('*.db')):
         if any(part.is_symlink() for part in (p, *p.parents)):

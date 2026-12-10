@@ -1,4 +1,5 @@
 import ast
+import io
 import json
 import os
 from pathlib import Path
@@ -24,15 +25,54 @@ CAUSE_EXITS = [
 ]
 
 
+class FakeStdin(io.BytesIO):
+    def close(self):
+        self.sent = self.getvalue()
+        super().close()
+
+
 def run_backend_capture(tmp_path, monkeypatch, exit_code):
     backend = SystemBackend()
     backend.lldb_python = ""
     monkeypatch.setattr(backend, "preflight", lambda: None)
-    monkeypatch.setattr("wechat_bridge.setup.system.subprocess.Popen",
-                        lambda *args, **kwargs: SimpleNamespace(wait=lambda **kw: exit_code))
+    launched = {}
+
+    def popen(args, **kwargs):
+        launched.update(args=args, env=kwargs["env"], stdin=FakeStdin())
+        return SimpleNamespace(stdin=launched["stdin"], wait=lambda **kw: exit_code)
+    monkeypatch.setattr("wechat_bridge.setup.system.subprocess.Popen", popen)
     plan = SimpleNamespace(directory=tmp_path, copy_path=tmp_path / "trial.app",
-                           config=SimpleNamespace(account_root=tmp_path / "account"))
-    backend.capture(plan)
+                           config=SimpleNamespace(account_root=tmp_path / "account_folder"))
+    try:
+        backend.capture(plan)
+    finally:
+        run_backend_capture.launched = launched
+
+
+def test_helper_gets_a_minimal_environment_and_the_account_path_on_stdin(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTHONSTARTUP", "/planted.py")
+    monkeypatch.setenv("DYLD_INSERT_LIBRARIES", "/planted.dylib")
+    monkeypatch.setenv("UNRELATED_SECRET", "x")
+    monkeypatch.setenv("HOME", "/home-for-test")
+    run_backend_capture(tmp_path, monkeypatch, 0)
+    launched = run_backend_capture.launched
+    assert not {"PYTHONSTARTUP", "DYLD_INSERT_LIBRARIES", "UNRELATED_SECRET"} & set(launched["env"])
+    assert launched["env"]["HOME"] == "/home-for-test"
+    assert launched["env"]["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin" and "PYTHONPATH" in launched["env"]
+    assert not any("account_folder" in arg for arg in launched["args"]) and "--db-root" not in launched["args"]
+    assert launched["stdin"].sent == str(tmp_path / "account_folder" / "db_storage").encode() + b"\n"
+
+
+def test_helper_without_a_database_root_on_stdin_fails_closed(tmp_path):
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    (stub / "lldb.py").write_text("")
+    result = subprocess.run([sys.executable, str(HELPER), "--exe", str(tmp_path / "missing"),
+                             "--out", str(tmp_path / "captured.json"), "--owned", str(tmp_path / "owned.json")],
+                            env=dict(os.environ, PYTHONPATH=str(stub)), cwd=tmp_path, input="",
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 2
+    assert [json.loads(line)["error"] for line in result.stdout.splitlines()] == ["capture_failed"]
 
 
 @pytest.mark.parametrize("exit_code, expected", [
@@ -79,11 +119,10 @@ def run_helper(tmp_path, *, out=None, exe=None, root=None):
     (stub / "lldb.py").write_text("")
     result = subprocess.run([
         sys.executable, str(HELPER), "--exe", str(exe or tmp_path / "missing"),
-        "--db-root", str(root or tmp_path / "missing-root"),
         "--out", str(out or tmp_path / "state" / "captured.json"),
         "--owned", str(tmp_path / "state" / "owned.json"), "--timeout", "10",
     ], env=dict(os.environ, PYTHONPATH=str(stub)), cwd=tmp_path,
-        capture_output=True, text=True, timeout=30)
+        input=str(root or tmp_path / "missing-root") + "\n", capture_output=True, text=True, timeout=30)
     return result.returncode, [json.loads(line) for line in result.stdout.splitlines()]
 
 

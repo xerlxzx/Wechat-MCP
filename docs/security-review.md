@@ -56,7 +56,7 @@ limitation meanwhile.
 | P-3 | Low | Leakage | Aggregates and per-database byte sizes from the maintainer's real archive in a research manifest | Resolved |
 | H-1 | Medium | Data handling | Plaintext keys, archive and media at rest; extra key copies never removed; backup exposure | Known limitation, tracked |
 | H-2 | Low | Data handling | Decoded-image cache is write-only, unbounded and plaintext | Resolved: the cache write was removed |
-| H-3 | Low | Secret handling | Setup helper inherits the full environment and exposes the account path in argv | Known limitation, tracked |
+| H-3 | Low | Secret handling | Setup helper inherits the full environment and exposes the account path in argv | Resolved: minimal environment; the account path goes on stdin |
 | H-4 | Low | Supply chain | Native library path is trusted without pinning; dependency CVE status unverified | Known limitation, tracked |
 | H-5 | Low | Injection | Retrieved text carries no per-item trust marker (indirect prompt injection) | Known limitation, tracked |
 | H-6 | Low | Data exposure | CLI prints raw tracebacks for non-`BridgeError` failures | Resolved: the CLI prints `internal_error` for unexpected exceptions |
@@ -246,7 +246,8 @@ documents `decoded/` and must change with it.
 
 **Title:** The LLDB helper runs with the caller's full environment and the account path in argv.
 
-**Status:** Known limitation, tracked in [issue #4](https://github.com/xerlxzx/Wechat-MCP/issues/4).
+**Status:** Resolved ([issue #4](https://github.com/xerlxzx/Wechat-MCP/issues/4)). The helper and the `import lldb`
+preflight get a minimal environment, and the account path reaches the helper on stdin.
 
 **Severity:** Low
 

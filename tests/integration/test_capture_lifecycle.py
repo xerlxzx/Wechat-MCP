@@ -11,7 +11,7 @@ import pytest
 
 from tests.support.encrypted import create_database
 from wechat_bridge.setup import lldb_capture
-from wechat_bridge.setup.system import process_identity
+from wechat_bridge.setup.system import helper_environment, process_identity
 
 
 @pytest.mark.parametrize("exit_code", [0, 255])
@@ -48,11 +48,11 @@ def run_probe(tmp_path, body, *, root=None, headers=""):
     lldb_python = subprocess.check_output(["/usr/bin/lldb", "-P"], text=True).strip()
     result = subprocess.run([
         "/usr/bin/python3", str(Path(lldb_capture.__file__)),
-        "--exe", str(executable), "--db-root", str(root),
+        "--exe", str(executable),
         "--out", str(directory / "captured.json"),
         "--owned", str(directory / "owned.json"), "--timeout", "10",
-    ], env=dict(os.environ, PYTHONPATH=lldb_python),
-        capture_output=True, text=True, timeout=45)
+    ], env=helper_environment(lldb_python),
+        input=str(root) + "\n", capture_output=True, text=True, timeout=45)
     events = [json.loads(line) for line in result.stdout.splitlines()]
     return result, events, directory
 
@@ -100,13 +100,15 @@ def test_native_capture_hands_over_nothing_once_setup_run_has_gone(tmp_path):
     # The wrapper starts the helper the way setup run does, then exits at once.
     wrapper.write_text(
         "import subprocess, sys\n"
-        "log = open(sys.argv[1], 'wb')\n"
-        "subprocess.Popen(sys.argv[2:], stdout=log, stderr=log, start_new_session=True)\n")
-    subprocess.run([sys.executable, str(wrapper), str(log), "/usr/bin/python3", str(Path(lldb_capture.__file__)),
-                    "--exe", str(executable), "--db-root", str(root),
+        "log = open(sys.argv[2], 'wb')\n"
+        "child = subprocess.Popen(sys.argv[3:], stdin=subprocess.PIPE, stdout=log, stderr=log,\n"
+        "                         start_new_session=True)\n"
+        "child.stdin.write(sys.argv[1].encode() + b'\\n'); child.stdin.close()\n")
+    subprocess.run([sys.executable, str(wrapper), str(root), str(log), "/usr/bin/python3",
+                    str(Path(lldb_capture.__file__)), "--exe", str(executable),
                     "--out", str(directory / "captured.json"), "--owned", str(directory / "owned.json"),
                     "--timeout", "20"],
-                   env=dict(os.environ, PYTHONPATH=lldb_python), check=True, timeout=30)
+                   env=helper_environment(lldb_python), check=True, timeout=30)
     deadline = time.monotonic() + 90
     events = []
     while time.monotonic() < deadline:
