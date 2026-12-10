@@ -125,13 +125,25 @@ _SEND_GROUPS = {
         "refused_ui_unavailable", "refused_wrong_chat", "refused_composer_mismatch", "send_helper_untrusted"),
 }
 
-ERROR_ACTIONS = {code: action for groups in (_GROUPS, _SEND_GROUPS) for action, codes in groups.items() for code in codes}
+# Moments (search/moments.py). moments_unavailable: the action for reasons key_missing and unreadable;
+# REASON_ACTIONS holds the others. A missing or unreadable sns.db never blocks another tool.
+_MOMENTS_GROUPS = {
+    "run_verify_keys": ("moments_unavailable",),
+    "fix_request": ("moment_not_found",),
+    # The feed is larger than the in-memory index bound; no step of the caller changes that.
+    "stop_and_report": ("moments_feed_limit",),
+}
+
+ERROR_ACTIONS = {code: action for groups in (_GROUPS, _SEND_GROUPS, _MOMENTS_GROUPS) for action, codes in groups.items() for code in codes}
 
 # (code, reason) pairs whose action differs from the code's own action. Each reason is a REFUSAL_REASONS word.
 REASON_ACTIONS = {
     # WeChat has not created message_fts.db yet; only WeChat itself builds it.
     ("text_index_unavailable", "not_present"): "ask_user",
     ("text_index_unavailable", "unsupported_schema"): "wait_for_project_update",
+    # WeChat creates sns.db once the person opens Moments on this Mac.
+    ("moments_unavailable", "not_present"): "ask_user",
+    ("moments_unavailable", "unsupported_schema"): "wait_for_project_update",
 }
 
 

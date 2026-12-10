@@ -75,6 +75,21 @@ def error_action(code: str, reason: str | None = None) -> str:
     return action
 
 
+def moments_block(status):
+    """The status tool's Moments block from the sns.db binding status; None when the source did not open.
+
+    A missing or unreadable sns.db is reported here and never changes the top-level next_action.
+    """
+    if status is None:
+        return None
+    if status == 'available':
+        return {'available': True, 'error': None, 'reason': None, 'next_action': 'none'}
+    if status == 'busy':
+        return {'available': False, 'error': 'source_busy', 'reason': None, 'next_action': error_action('source_busy')}
+    return {'available': False, 'error': 'moments_unavailable', 'reason': status,
+            'next_action': error_action('moments_unavailable', status)}
+
+
 class _Budgeted:
     """Calls each public method of the repository through the service's budget and retry runner."""
     def __init__(self, target, run):
@@ -190,6 +205,7 @@ class ToolService:
                        'next_action': action, 'environment': environment,
                        'saved_key_count': count, 'saved_key_error': key_error,
                        'source_acceptance': acceptance,
+                       'moments': moments_block(live.get('moments_status')),
                        'limits': {'default_records': DEFAULT_RECORDS, 'maximum_records': MAX_RECORDS,
                                   'context_neighbors': MAX_CONTEXT_NEIGHBORS, 'query_characters': MAX_QUERY_CHARACTERS,
                                   'default_content_bytes': DEFAULT_CONTENT_BYTES,

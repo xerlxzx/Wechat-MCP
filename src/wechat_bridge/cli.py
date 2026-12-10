@@ -408,6 +408,12 @@ def main(argv: list[str] | None = None) -> int:
                     for db, item in zip(inventory.databases, coverage.databases)):
                 # The master secret could not add a key the tools need (the text index or a shard): only a capture can.
                 result["next_action"] = error_action("partial_coverage", args.state_dir)
+            from .adapters.moments import SNS_DB
+            if result["next_action"] == "none" and any(
+                    db.relative_path == SNS_DB and item.status in ("missing_key", "key_or_format_mismatch")
+                    for db, item in zip(inventory.databases, coverage.databases)):
+                # The same for the Moments database: the Moments tools need its key.
+                result["next_action"] = error_action("partial_coverage", args.state_dir)
             print(json.dumps(result))
             return 0 if coverage.ready else 2
         else:

@@ -34,6 +34,7 @@ from ..core.errors import BridgeError
 from ..core.limits import DEFAULT_RECORDS, MAX_CONTEXT_NEIGHBORS
 from ..source.keys import KEY_ERRORS, VerificationCache, use_verification_cache
 from .cursor import binding, decode_live_cursor, encode_live_cursor
+from . import moments as feed
 from .query import CONTENT_TRUST, MAX_QUERY_BYTES, attachment_availability, public_record, query_text, timestamp, valid_id, valid_limit
 from .tokenize import normalize, source_offset
 
@@ -1121,6 +1122,22 @@ class LiveRepository:
             contacts, people = self._people(adapter)
             return people['records'], contacts['records']
 
+    # ---- Moments (search/moments.py) ----------------------------------------------------------------------------
+
+    def list_moments(self, *, author_id: str | None = None, query: str = '', start: str | None = None, end: str | None = None,
+                     limit: int = DEFAULT_RECORDS, cursor: str | None = None) -> dict:
+        """Moments posts newest first; raises moments_unavailable when sns.db cannot be read."""
+        return feed.list_moments(self, author_id=author_id, query=query, start=start, end=end, limit=limit, cursor=cursor)
+
+    def get_moment(self, moment_id: str) -> dict:
+        """One Moments post with its likes and comments; raises moment_not_found or moments_unavailable."""
+        return feed.get_moment(self, moment_id)
+
+    def list_moment_notifications(self, *, moment_id: str | None = None, start: str | None = None, end: str | None = None,
+                                  limit: int = DEFAULT_RECORDS, cursor: str | None = None) -> dict:
+        """The account's Moments notification rows newest first; raises moments_unavailable when sns.db cannot be read."""
+        return feed.list_moment_notifications(self, moment_id=moment_id, start=start, end=end, limit=limit, cursor=cursor)
+
     # ---- sql ----------------------------------------------------------------------------------------------------
 
     def sql(self, query: str, *, database: str | None = None, conversation_id: str | None = None, raw: bool = False) -> dict:
@@ -1147,6 +1164,7 @@ class LiveRepository:
                     'adapter_version': adapter.version, 'adapter_status': adapter.parse_status,
                     'wechat_version': getattr(adapter, 'wechat_version', None),
                     'text_index_status': adapter.bind_text_index(),
+                    'moments_status': feed.status(adapter),
                     'key_coverage': adapter.coverage.public_dict(),
                     'coverage': {'message_tables': len(tables),
                                  'unmapped_message_tables': sum(1 for _, t in tables if t not in people['tables']),
