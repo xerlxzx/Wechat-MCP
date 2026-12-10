@@ -63,6 +63,7 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   `ui_automation_unverified`, `ui_automation_timeout`,
   `ui_automation_unavailable`, `ui_automation_failed`,
   `conversation_name_unavailable`.
+- Each CLI subcommand has a one-line description in `--help`.
 
 ### Changed
 

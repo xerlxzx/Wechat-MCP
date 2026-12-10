@@ -28,42 +28,48 @@ def doctor(state_dir: Path) -> dict:
     return result
 
 
+def build_parser() -> argparse.ArgumentParser:
+    """Argument parser; every subcommand carries a one-line help text."""
+    parser = argparse.ArgumentParser(prog="wechat-bridge", description="Local, read-only bridge to Mac WeChat history.")
+    parser.add_argument("--state-dir", type=Path, default=Path(os.environ.get("WECHAT_BRIDGE_STATE_DIR", DEFAULT_STATE)),
+                        help="private state directory (default: ~/Library/Application Support/WechatBridge)")
+    subs = parser.add_subparsers(dest="command", required=True, metavar="command")
+    subs.add_parser("doctor", help="check Python, SQLCipher, the WeChat build and configuration")
+    subs.add_parser("discover", help="select the account and create config.json; reads no messages")
+    subs.add_parser("inspect-schema", help="validate the required column mappings of the installed build")
+    subs.add_parser("archive-refresh", help="import the history into a new archive generation")
+    subs.add_parser("archive-status", help="show archive coverage and freshness")
+    subs.add_parser("search-index", help="build the search index for the existing archive")
+    search = subs.add_parser("search", help="print matching message excerpts")
+    search.add_argument("query")
+    search.add_argument("--limit", type=int, default=DEFAULT_RECORDS)
+    serve = subs.add_parser("serve", help="run the MCP server over stdio")
+    serve.add_argument("--no-watch", action="store_true")
+    watch = subs.add_parser("archive-watch", help="watch the databases and refresh the archive on changes")
+    watch.add_argument("--debounce-seconds", type=float, default=1.0)
+    watch.add_argument("--reconcile-seconds", type=float, default=60.0)
+    prove = subs.add_parser("prove", help="run the source-acceptance proof (maintainer tool)")
+    prove.add_argument("--selection", type=Path, required=True)
+    verify = subs.add_parser("verify-keys", help="check saved keys against each database")
+    verify.add_argument("--manifest", type=Path)
+    reveal = subs.add_parser("reveal", help="open the conversation of a message in WeChat (helper must be on)")
+    reveal.add_argument("message_id")
+    automation = subs.add_parser("ui-automation", help="turn the optional WeChat-opening helper on or off")
+    automation.add_argument("state", choices=("on", "off", "status"))
+    setup = subs.add_parser("setup", help="one-time key capture and its recovery")
+    setup_subs = setup.add_subparsers(dest="setup_command", required=True, metavar="step")
+    setup_subs.add_parser("prepare", help="write a one-hour setup plan; touches no app")
+    setup_subs.add_parser("run", help="capture and verify keys with the plan (needs consent)").add_argument("--plan-id", required=True)
+    setup_subs.add_parser("recover", help="restore WeChat after an interrupted plan").add_argument("--plan-id", required=True)
+    return parser
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one command and return its exit code: 0 ok, 2 blocked or error, 1 failed proof, 130 interrupted.
 
     Errors print a code only; `serve` writes them to stderr so stdout stays protocol-only.
     """
-    parser = argparse.ArgumentParser(prog="wechat-bridge")
-    parser.add_argument("--state-dir", type=Path, default=Path(os.environ.get("WECHAT_BRIDGE_STATE_DIR", DEFAULT_STATE)))
-    subs = parser.add_subparsers(dest="command", required=True)
-    subs.add_parser("doctor")
-    subs.add_parser("discover")
-    subs.add_parser("inspect-schema")
-    subs.add_parser("archive-refresh")
-    subs.add_parser("archive-status")
-    subs.add_parser("search-index")
-    search = subs.add_parser("search")
-    search.add_argument("query")
-    search.add_argument("--limit", type=int, default=DEFAULT_RECORDS)
-    serve = subs.add_parser("serve")
-    serve.add_argument("--no-watch", action="store_true")
-    watch = subs.add_parser("archive-watch")
-    watch.add_argument("--debounce-seconds", type=float, default=1.0)
-    watch.add_argument("--reconcile-seconds", type=float, default=60.0)
-    prove = subs.add_parser("prove")
-    prove.add_argument("--selection", type=Path, required=True)
-    verify = subs.add_parser("verify-keys")
-    verify.add_argument("--manifest", type=Path)
-    reveal = subs.add_parser("reveal")
-    reveal.add_argument("message_id")
-    automation = subs.add_parser("ui-automation")
-    automation.add_argument("state", choices=("on", "off", "status"))
-    setup = subs.add_parser("setup")
-    setup_subs = setup.add_subparsers(dest="setup_command", required=True)
-    setup_subs.add_parser("prepare")
-    for name in ("run", "recover"):
-        setup_subs.add_parser(name).add_argument("--plan-id", required=True)
-    args = parser.parse_args(argv)
+    args = build_parser().parse_args(argv)
     try:
         if args.command == "doctor":
             result = doctor(args.state_dir)

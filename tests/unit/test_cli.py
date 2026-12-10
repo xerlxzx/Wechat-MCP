@@ -98,3 +98,18 @@ def test_unexpected_exception_prints_redacted_internal_error(tmp_path, capsys, m
     captured = capsys.readouterr()
     assert json.loads(captured.out) == {"error": "internal_error"}
     assert private not in captured.out + captured.err
+
+
+def test_every_cli_subcommand_has_a_help_line():
+    import argparse
+    from wechat_bridge.cli import build_parser
+
+    def check(parser):
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                helps = {choice.dest: choice.help for choice in action._choices_actions}
+                assert set(helps) == set(action.choices)
+                assert all(helps.values()), helps
+                for sub in action.choices.values():
+                    check(sub)
+    check(build_parser())
