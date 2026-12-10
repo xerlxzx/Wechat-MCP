@@ -261,9 +261,11 @@ state folder; a missing or unreadable file means off.
    reserved or other non-global answer refuses the host. The connection goes to
    the checked address only, and TLS checks the certificate against the host
    name. No proxy, cookie, credential or redirect is used.
-5. It reads at most 64 MiB, or the size from the XML plus 16 bytes, within a
-   10 second connect limit, a 30 second read limit and a 120 second total
-   limit.
+5. It reads at most 64 MiB, or the size from the XML plus 16 bytes. Connect
+   has a 10 second limit and each read a 30 second limit. One 120 second
+   total limit covers the whole request: DNS, connect, the TLS handshake, the
+   response headers and the body. Each socket timeout is cut to the time that
+   is left.
 6. It decrypts with AES-128-ECB and PKCS7 padding, then checks the size and
    MD5 from the XML when they are present. A mismatch writes nothing.
 7. It writes the file as a new 0600 file named `<attachment_id>.<extension>`.

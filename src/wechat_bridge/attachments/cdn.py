@@ -15,7 +15,8 @@ When it is on, one download does this:
 4. Resolves the host once and refuses private, loopback, link-local, reserved and
    other non-global answers. The connection goes to that checked address only,
    with TLS verified against the host name, no proxy, no cookies and no redirects.
-5. Reads at most a fixed number of bytes within connect, read and total time limits.
+5. Reads at most a fixed number of bytes. Connect and each read have their own
+   limits, and one total limit covers DNS, connect, TLS, headers and body.
 6. Decrypts with AES-128-ECB and PKCS7 padding, then checks the size and MD5 from
    the XML when they are present.
 7. Writes the result as a new 0600 file. It never overwrites and refuses symlinks.
@@ -27,6 +28,7 @@ import binascii
 from dataclasses import dataclass, field
 import hashlib
 import http.client
+import io
 import ipaddress
 import os
 from pathlib import Path
@@ -35,6 +37,7 @@ import socket
 import ssl
 import stat
 import sys
+import threading
 import time
 import urllib.request
 from glob import escape as glob_escape
@@ -269,18 +272,46 @@ def _address_allowed(text: str) -> bool:
                                       or address.is_multicast or address.is_reserved or address.is_unspecified)
 
 
-def resolve_pinned(host: str, resolver=None) -> str:
+def _remaining(deadline: float, clock) -> float:
+    """Seconds left before the total deadline; raises cdn_request_failed when none are left."""
+    left = deadline - clock()
+    if left <= 0:
+        raise BridgeError("cdn_request_failed")
+    return left
+
+
+def resolve_pinned(host: str, resolver=None, *, timeout: float | None = None) -> str:
     """Resolve host once and return one checked address to pin for the connection.
 
     Every answer must be a global address; one private, loopback, link-local,
     multicast, reserved, unspecified or mapped answer refuses the whole host.
-    Raises cdn_url_refused for a refused answer and cdn_request_failed when DNS fails.
+    With timeout, the lookup runs in a daemon thread and a lookup that is still
+    running after timeout seconds fails. Raises cdn_url_refused for a refused
+    answer and cdn_request_failed when DNS fails or runs out of time.
     """
     resolver = socket.getaddrinfo if resolver is None else resolver
-    try:
-        answers = resolver(host, 443, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
-    except (OSError, UnicodeError):
+    outcome = {}
+
+    def lookup():
+        try:
+            outcome["answers"] = resolver(host, 443, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+        except BaseException as error:  # handed to the caller below
+            outcome["error"] = error
+    if timeout is None:
+        lookup()
+    else:
+        # getaddrinfo has no timeout of its own; a stalled lookup is left behind, never waited for.
+        thread = threading.Thread(target=lookup, name="wechat-bridge-cdn-dns", daemon=True)
+        thread.start()
+        thread.join(timeout)
+        if thread.is_alive():
+            raise BridgeError("cdn_request_failed")
+    error = outcome.get("error")
+    if isinstance(error, (OSError, UnicodeError)):
         raise BridgeError("cdn_request_failed") from None
+    if error is not None:
+        raise error
+    answers = outcome.get("answers") or []
     addresses = [answer[4][0] for answer in answers[:32] if answer and len(answer) > 4 and answer[4]]
     if not addresses:
         raise BridgeError("cdn_request_failed")
@@ -291,17 +322,88 @@ def resolve_pinned(host: str, resolver=None) -> str:
 
 # --- The request --------------------------------------------------------------------------------------------
 
+class _DeadlineSocket:
+    """The TLS socket as http.client sees it: every send and receive first checks the total deadline.
+
+    Each call sets the socket timeout to the smaller of READ_TIMEOUT and the time
+    left, so a server that sends headers or body one byte at a time still stops at
+    the deadline. A spent deadline raises socket.timeout, which fetch maps to
+    cdn_request_failed.
+    """
+    def __init__(self, sock, deadline, clock):
+        self._sock, self._deadline, self._clock = sock, deadline, clock
+        # Like socket.makefile: urllib closes the connection's socket right after the
+        # headers, so the real socket closes only once the response reader is closed too.
+        self._readers, self._close_requested = 0, False
+
+    def _arm(self):
+        left = self._deadline - self._clock()
+        if left <= 0:
+            raise socket.timeout("total time limit")
+        self._sock.settimeout(min(READ_TIMEOUT, left))
+
+    def sendall(self, data):
+        self._arm()
+        return self._sock.sendall(data)
+
+    def recv_into(self, buffer, nbytes=0):
+        self._arm()
+        return self._sock.recv_into(buffer, nbytes)
+
+    def makefile(self, mode="rb", *args, **kwargs):
+        if mode != "rb":
+            raise ValueError("read-only")
+        self._readers += 1
+        return io.BufferedReader(_DeadlineReader(self))
+
+    def _reader_closed(self):
+        self._readers -= 1
+        if self._close_requested and self._readers <= 0:
+            self._sock.close()
+
+    def close(self):
+        self._close_requested = True
+        if self._readers <= 0:
+            self._sock.close()
+
+
+class _DeadlineReader(io.RawIOBase):
+    """Raw reader over _DeadlineSocket; closing it leaves the socket to the connection."""
+    def __init__(self, sock):
+        super().__init__()
+        self._deadline_sock = sock
+
+    def readable(self):
+        return True
+
+    def close(self):
+        if not self.closed:
+            self._deadline_sock._reader_closed()
+        super().close()
+
+    def readinto(self, buffer):
+        return self._deadline_sock.recv_into(buffer)
+
+
 class _PinnedConnection(http.client.HTTPSConnection):
-    """HTTPS connection that dials only the checked address and verifies TLS against the host name."""
-    def __init__(self, host, *, address, connect, **kwargs):
+    """HTTPS connection that dials only the checked address and verifies TLS against the host name.
+
+    Connect, the TLS handshake and every later read and write fit inside the total deadline.
+    """
+    def __init__(self, host, *, address, connect, deadline, clock, **kwargs):
         super().__init__(host, **kwargs)
         self._pinned_address, self._connect = address, connect
+        self._deadline, self._clock = deadline, clock
 
     def connect(self):
-        sock = self._connect((self._pinned_address, 443), CONNECT_TIMEOUT)
+        left = _remaining(self._deadline, self._clock)
+        sock = self._connect((self._pinned_address, 443), min(CONNECT_TIMEOUT, left))
         try:
-            sock.settimeout(READ_TIMEOUT)
-            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+            # One timeout covers the whole handshake call, so it too ends by the deadline.
+            sock.settimeout(min(READ_TIMEOUT, _remaining(self._deadline, self._clock)))
+            tls = self._context.wrap_socket(sock, server_hostname=self.host, do_handshake_on_connect=False)
+            tls.do_handshake()
+            self.sock = _DeadlineSocket(tls, self._deadline, self._clock)
         except BaseException:
             sock.close()
             raise
@@ -309,24 +411,26 @@ class _PinnedConnection(http.client.HTTPSConnection):
 
 class _PinnedHandler(urllib.request.HTTPSHandler):
     """The only handler in the opener: https to one host, through _PinnedConnection."""
-    def __init__(self, host, address, connect, context):
+    def __init__(self, host, address, connect, context, deadline=None, clock=time.monotonic):
         super().__init__(context=context)
         self._host, self._address, self._connect, self._pinned_context = host, address, connect, context
+        self._deadline = clock() + TOTAL_TIMEOUT if deadline is None else deadline
+        self._clock = clock
 
     def https_open(self, request):
         if request.host != self._host or request.has_proxy():
             raise BridgeError("cdn_url_refused")
-        address, connect = self._address, self._connect
+        address, connect, deadline, clock = self._address, self._connect, self._deadline, self._clock
 
         def connection(host, **kwargs):
-            return _PinnedConnection(host, address=address, connect=connect, **kwargs)
+            return _PinnedConnection(host, address=address, connect=connect, deadline=deadline, clock=clock, **kwargs)
         return self.do_open(connection, request, context=self._pinned_context)
 
 
-def _opener(host, address, connect, context):
+def _opener(host, address, connect, context, deadline=None, clock=time.monotonic):
     """An opener with one pinned https handler: no proxy, no redirect, no cookie and no other scheme handler."""
     opener = urllib.request.OpenerDirector()
-    opener.add_handler(_PinnedHandler(host, address, connect, context))
+    opener.add_handler(_PinnedHandler(host, address, connect, context, deadline, clock))
     return opener
 
 
@@ -334,19 +438,22 @@ def fetch(url: str, *, max_bytes: int = MAX_CDN_BYTES, resolver=None, connect=No
           clock=time.monotonic) -> bytes:
     """GET one checked URL through a pinned connection and return at most max_bytes of body.
 
-    Raises cdn_url_refused (URL or DNS answer refused), cdn_too_large (declared or
-    read size above max_bytes) or cdn_request_failed (DNS, connection, TLS, a status
+    One TOTAL_TIMEOUT deadline, taken before DNS, covers DNS, connect, the TLS
+    handshake, the request, the response headers and the body. Raises
+    cdn_url_refused (URL or DNS answer refused), cdn_too_large (declared or read
+    size above max_bytes) or cdn_request_failed (DNS, connection, TLS, a status
     other than 200, a redirect, a content encoding, or a time limit).
     """
     host, url = check_url(url)
-    address = resolve_pinned(host, resolver)
+    deadline = clock() + TOTAL_TIMEOUT
+    address = resolve_pinned(host, resolver, timeout=_remaining(deadline, clock))
+    _remaining(deadline, clock)
     connect = socket.create_connection if connect is None else connect
-    opener = _opener(host, address, connect, context or ssl.create_default_context())
+    opener = _opener(host, address, connect, context or ssl.create_default_context(), deadline, clock)
     request = urllib.request.Request(url, method="GET", headers={
         "User-Agent": USER_AGENT, "Accept-Encoding": "identity", "Connection": "close"})
-    deadline = clock() + TOTAL_TIMEOUT
     try:
-        response = opener.open(request, timeout=READ_TIMEOUT)
+        response = opener.open(request, timeout=min(READ_TIMEOUT, _remaining(deadline, clock)))
         if response is None:
             raise BridgeError("cdn_request_failed")
         with response:
@@ -360,13 +467,12 @@ def fetch(url: str, *, max_bytes: int = MAX_CDN_BYTES, resolver=None, connect=No
                 if int(declared) > max_bytes:
                     raise BridgeError("cdn_too_large")
             chunks, size = [], 0
-            # read1 returns after one socket read, so the total time limit is checked often.
+            # read1 returns after one socket read; _DeadlineSocket also checks the deadline on each read.
             while chunk := response.read1(65536):
                 size += len(chunk)
                 if size > max_bytes:
                     raise BridgeError("cdn_too_large")
-                if clock() > deadline:
-                    raise BridgeError("cdn_request_failed")
+                _remaining(deadline, clock)
                 chunks.append(chunk)
             return b"".join(chunks)
     except BridgeError:

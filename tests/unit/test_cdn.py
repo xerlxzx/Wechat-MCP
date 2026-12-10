@@ -330,8 +330,11 @@ def test_dns_failure_and_empty_answers_are_request_failures():
 
 
 class FakeSocket:
-    def __init__(self, response):
-        self.response, self.sent, self.timeouts, self.closed = response, b"", [], False
+    """A connected socket that serves canned bytes; step limits the bytes per receive, and
+    on_receive runs before each receive (a test uses it to move a fake clock)."""
+    def __init__(self, response, *, step=None, on_receive=None):
+        self.stream, self.step, self.on_receive = io.BytesIO(response), step, on_receive
+        self.sent, self.timeouts, self.closed, self.receives, self.handshakes = b"", [], False, 0, 0
 
     def settimeout(self, value):
         self.timeouts.append(value)
@@ -339,8 +342,19 @@ class FakeSocket:
     def sendall(self, data):
         self.sent += bytes(data)
 
-    def makefile(self, mode, *args, **kwargs):
-        return io.BufferedReader(io.BytesIO(self.response))
+    def recv_into(self, buffer, nbytes=0):
+        if self.closed:
+            raise OSError(9, "synthetic: read after close")
+        self.receives += 1
+        if self.on_receive:
+            self.on_receive(self)
+        size = min(len(buffer), nbytes or len(buffer), self.step or len(buffer))
+        data = self.stream.read(size)
+        buffer[:len(data)] = data
+        return len(data)
+
+    def do_handshake(self):
+        self.handshakes += 1
 
     def close(self):
         self.closed = True
@@ -348,14 +362,15 @@ class FakeSocket:
 
 class Connect:
     """Stand-in for socket.create_connection that serves one canned HTTP response."""
-    def __init__(self, response, raises=None):
+    def __init__(self, response, raises=None, **socket_options):
         self.response, self.raises, self.calls, self.sockets = response, raises, [], []
+        self.socket_options = socket_options
 
     def __call__(self, address, timeout):
         self.calls.append((address, timeout))
         if self.raises:
             raise self.raises
-        sock = FakeSocket(self.response)
+        sock = FakeSocket(self.response, **self.socket_options)
         self.sockets.append(sock)
         return sock
 
@@ -365,7 +380,7 @@ class Context:
     def __init__(self):
         self.names = []
 
-    def wrap_socket(self, sock, server_hostname=None):
+    def wrap_socket(self, sock, server_hostname=None, do_handshake_on_connect=True):
         self.names.append(server_hostname)
         return sock
 
@@ -425,7 +440,7 @@ def test_tls_failure_is_a_request_failure():
     import ssl
 
     class Failing(Context):
-        def wrap_socket(self, sock, server_hostname=None):
+        def wrap_socket(self, sock, server_hostname=None, do_handshake_on_connect=True):
             raise ssl.SSLCertVerificationError("synthetic")
     connect = Connect(http(b"x"))
     assert code_of(lambda: cdn.fetch(URL, resolver=answers(PUBLIC), connect=connect, context=Failing())) == "cdn_request_failed"
@@ -446,11 +461,123 @@ def test_undeclared_body_above_the_cap_is_cut_off():
                                      context=Context())) == "cdn_too_large"
 
 
+class Clock:
+    """A fake monotonic clock that only moves when a test moves it."""
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def drip(clock, seconds):
+    """on_receive hook: each receive takes `seconds`, under the per-read limit but adding up."""
+    def hook(sock):
+        clock.now += seconds
+    return hook
+
+
+def test_total_time_limit_stops_a_server_that_stalls_in_the_header_phase():
+    clock = Clock()
+    # One header byte per receive, 25 s each: no single read passes READ_TIMEOUT (30 s).
+    connect = Connect(http(b"body"), step=1, on_receive=drip(clock, 25))
+    assert code_of(lambda: cdn.fetch(URL, resolver=answers(PUBLIC), connect=connect, context=Context(),
+                                     clock=clock)) == "cdn_request_failed"
+    sock = connect.sockets[0]
+    # The deadline stopped it within the header phase, after about TOTAL_TIMEOUT / 25 receives.
+    assert sock.receives == cdn.TOTAL_TIMEOUT // 25 + 1
+    assert clock.now - 1000.0 <= cdn.TOTAL_TIMEOUT + 25
+    # Every socket timeout fits in the time that was left, and never passes READ_TIMEOUT.
+    assert all(0 < t <= cdn.READ_TIMEOUT for t in sock.timeouts)
+    assert sock.timeouts[-1] <= cdn.TOTAL_TIMEOUT - 25 * (sock.receives - 1)
+
+
 def test_total_time_limit_stops_a_slow_body():
-    ticks = iter([0, 1, cdn.TOTAL_TIMEOUT + 1, cdn.TOTAL_TIMEOUT + 2])
-    chunked = http(b"4\r\nabcd\r\n4\r\nefgh\r\n4\r\nijkl\r\n0\r\n\r\n", headers={"Transfer-Encoding": "chunked"})
-    assert code_of(lambda: cdn.fetch(URL, resolver=answers(PUBLIC), connect=Connect(chunked), context=Context(),
-                                     clock=lambda: next(ticks))) == "cdn_request_failed"
+    clock = Clock()
+    body = b"x" * 400
+    response = http(body)
+    header_size = len(response) - len(body)
+
+    def slow_body(sock):
+        if sock.stream.tell() >= header_size:
+            clock.now += 25
+    connect = Connect(response, step=8, on_receive=slow_body)
+    assert code_of(lambda: cdn.fetch(URL, resolver=answers(PUBLIC), connect=connect, context=Context(),
+                                     clock=clock)) == "cdn_request_failed"
+    assert clock.now - 1000.0 <= cdn.TOTAL_TIMEOUT + 25
+
+
+def test_dns_that_uses_up_the_time_stops_before_connect():
+    clock = Clock()
+
+    def slow(host, port, **kwargs):
+        clock.now += cdn.TOTAL_TIMEOUT + 1
+        return answers(PUBLIC)(host, port, **kwargs)
+    connect = Connect(http(b"x"))
+    assert code_of(lambda: cdn.fetch(URL, resolver=slow, connect=connect, context=Context(), clock=clock)) == "cdn_request_failed"
+    assert connect.calls == []
+
+
+def test_connect_timeout_is_cut_to_the_time_left():
+    clock = Clock()
+
+    def slow(host, port, **kwargs):
+        clock.now += cdn.TOTAL_TIMEOUT - 4
+        return answers(PUBLIC)(host, port, **kwargs)
+    connect = Connect(http(b"x"))
+    assert cdn.fetch(URL, resolver=slow, connect=connect, context=Context(), clock=clock) == b"x"
+    assert connect.calls == [((PUBLIC, 443), 4)]
+    assert all(t <= 4 for t in connect.sockets[0].timeouts)
+
+
+def test_a_stalled_dns_lookup_is_abandoned_at_the_deadline(monkeypatch):
+    import threading
+    import time
+    monkeypatch.setattr(cdn, "TOTAL_TIMEOUT", 0.2)
+    release = threading.Event()
+
+    def stalled(*args, **kwargs):
+        release.wait(10)
+        return []
+    started = time.monotonic()
+    try:
+        assert code_of(lambda: cdn.fetch(URL, resolver=stalled, connect=Connect(b""), context=Context())) == "cdn_request_failed"
+        assert time.monotonic() - started < 5
+    finally:
+        release.set()
+
+
+def test_body_in_many_receives_outlives_the_early_socket_close_and_then_closes():
+    # urllib closes the connection's socket right after the headers; the reader must keep it open.
+    body = b"x" * 100000
+    connect = Connect(http(body), step=4096)
+    assert cdn.fetch(URL, resolver=answers(PUBLIC), connect=connect, context=Context()) == body
+    sock = connect.sockets[0]
+    assert sock.receives > 20 and sock.closed
+
+
+def test_handshake_runs_with_a_bounded_timeout():
+    connect = Connect(http(b"x"))
+    assert cdn.fetch(URL, resolver=answers(PUBLIC), connect=connect, context=Context()) == b"x"
+    sock = connect.sockets[0]
+    assert sock.handshakes == 1 and 0 < sock.timeouts[0] <= cdn.READ_TIMEOUT
+
+
+def test_download_runs_end_to_end_through_the_real_fetch(config, monkeypatch):
+    """No fetcher stand-in: the real fetch runs with DNS, connect and TLS faked at the socket layer."""
+    import ssl
+    enable(config)
+    connect, context = Connect(http(encrypt(JPEG))), Context()
+    monkeypatch.setattr(socket, "getaddrinfo", answers(PUBLIC))
+    monkeypatch.setattr(socket, "create_connection", connect)
+    monkeypatch.setattr(ssl, "create_default_context", lambda: context)
+    xml = image_xml(md5=hashlib.md5(JPEG).hexdigest(), length=len(JPEG))
+    result = cdn.download(config, ATTACHMENT, source=source_for(xml))
+    path = config.state_dir / cdn.DOWNLOAD_DIR / f"{ATTACHMENT}.jpg"
+    assert path.read_bytes() == JPEG and stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert result["file_name"] == path.name and result["verification_basis"] == "md5_and_size"
+    assert connect.calls == [((PUBLIC, 443), cdn.CONNECT_TIMEOUT)] and context.names == [HOST]
+    assert connect.sockets[0].sent.startswith(b"GET /c2c/download?encrypted_query_param=synthetic-token HTTP/1.1\r\n")
 
 
 def test_download_caps_the_read_at_the_expected_size(config):
