@@ -16,10 +16,12 @@ CONV = 'conversation_' + 'a' * 64
 
 
 class FakeTerminal:
-    def __init__(self, answer=True):
-        self.answer, self.asked = answer, []
+    def __init__(self, answer=True, name='Alice'):
+        self.answer, self.name, self.asked = answer, name, []
     def __enter__(self): return self
     def __exit__(self, *a): pass
+    def ask_recipient(self):
+        self.asked.append(('recipient',)); return self.name
     def confirm_send(self, name, kind, text):
         self.asked.append(('send', name, kind, text)); return self.answer
     def confirm_unblock(self, conversation_id, name):
@@ -36,10 +38,10 @@ def setup(tmp_path, source_root, monkeypatch):
     return config
 
 
-def run(config, monkeypatch, capsys, argv, *, stdin=b'hello\n', answer=True, driver=None):
+def run(config, monkeypatch, capsys, argv, *, stdin=b'hello\n', answer=True, driver=None, name='Alice'):
     import sys
     from wechat_bridge.send import macos
-    tty = FakeTerminal(answer)
+    tty = FakeTerminal(answer, name)
     monkeypatch.setattr(terminal, 'Terminal', lambda: tty)
     fake = driver or Fake()
     fake.prepare = lambda: None
@@ -49,7 +51,7 @@ def run(config, monkeypatch, capsys, argv, *, stdin=b'hello\n', answer=True, dri
     return code, json.loads(capsys.readouterr().out), tty, fake
 
 
-SEND = ['send-message', '--conversation-id', CONV, '--recipient-name', 'Alice']
+SEND = ['send-message', '--conversation-id', CONV]
 
 
 def test_send_message_without_the_switch_refuses_before_anything(setup, monkeypatch, capsys):
@@ -61,7 +63,7 @@ def test_send_message_without_the_switch_refuses_before_anything(setup, monkeypa
 def test_send_message_with_confirmation_sends_and_exits_zero(setup, monkeypatch, capsys):
     code, out, tty, fake = run(setup, monkeypatch, capsys, SEND + ['--enable-send'])
     assert code == 0 and out['state'] == 'sent'
-    assert tty.asked == [('send', 'Alice', 'direct', 'hello')]
+    assert tty.asked == [('recipient',), ('send', 'Alice', 'direct', 'hello')]
     assert 'click' in fake.calls
     assert send_directory(setup).stat().st_mode & 0o777 == 0o700   # the log lives inside the state directory
 
@@ -70,6 +72,13 @@ def test_a_declined_confirmation_sends_nothing(setup, monkeypatch, capsys):
     code, out, tty, fake = run(setup, monkeypatch, capsys, SEND + ['--enable-send'], answer=False)
     assert (code, out['error'], out['next_action']) == (2, 'send_cancelled', 'stop_and_report')
     assert fake.calls == []
+
+
+@pytest.mark.parametrize('typed', ['alice', 'Alice ', '', 'Alice\u200b'])
+def test_a_typed_name_that_differs_sends_nothing(setup, monkeypatch, capsys, typed):
+    code, out, tty, fake = run(setup, monkeypatch, capsys, SEND + ['--enable-send'], name=typed)
+    assert code == 2 and out['error'] in ('refused_recipient_mismatch', 'refused_recipient_name_unsafe')
+    assert tty.asked == [('recipient',)] and fake.calls == []
 
 
 def test_unconfirmed_exits_three_and_blocks_until_unblock(setup, monkeypatch, capsys):
@@ -108,7 +117,7 @@ def test_no_controlling_terminal_refuses(setup, monkeypatch, capsys, tmp_path):
 def test_no_flag_skips_the_confirmation():
     options = {o for a in cli.build_parser()._subparsers._group_actions[0].choices['send-message']._actions
                for o in a.option_strings}
-    assert options == {'-h', '--help', '--conversation-id', '--recipient-name', '--enable-send'}
+    assert options == {'-h', '--help', '--conversation-id', '--enable-send'}   # the recipient name is typed, never an argument
 
 
 @pytest.mark.parametrize('data, expected', [
@@ -136,6 +145,36 @@ def test_terminal_reads_the_answer_from_a_real_pty():
         os.write(master, b'yes\n')
         with terminal.Terminal(os.ttyname(slave)) as tty:
             assert tty.confirm_send('Alice', 'group', 'hi') is False
+    finally:
+        os.close(master); os.close(slave)
+
+
+@pytest.mark.parametrize('typed, expected', [
+    ('Alice\n'.encode(), 'Alice'), ('Alice \n'.encode(), 'Alice '), ('Alice\r\n'.encode(), 'Alice'),
+    ('\u5988\u5988\n'.encode(), '\u5988\u5988'), ('Cafe\u0301\n'.encode(), 'Cafe\u0301'),
+    (('\u5988' * 256 + '\n').encode(), '\u5988' * 256),
+])
+def test_terminal_reads_the_recipient_name_from_a_real_pty(typed, expected):
+    master, slave = os.openpty()
+    try:
+        os.write(master, typed)
+        with terminal.Terminal(os.ttyname(slave)) as tty:
+            assert tty.ask_recipient() == expected
+        assert 'display name' in os.read(master, 4096).decode()
+    finally:
+        os.close(master); os.close(slave)
+
+
+@pytest.mark.parametrize('typed', [b'\xff\xfe\n', ('x' * 20 + '\n').encode()])
+def test_a_typed_name_that_is_too_long_or_not_utf8_is_a_mismatch(typed, monkeypatch):
+    monkeypatch.setattr(terminal, 'MAX_NAME_BYTES', 16)   # a pty line holds at most MAX_CANON bytes, so test a small cap
+    master, slave = os.openpty()
+    try:
+        os.write(master, typed)
+        with terminal.Terminal(os.ttyname(slave)) as tty:
+            with pytest.raises(BridgeError) as info:
+                tty.ask_recipient()
+        assert info.value.code == 'refused_recipient_mismatch'
     finally:
         os.close(master); os.close(slave)
 

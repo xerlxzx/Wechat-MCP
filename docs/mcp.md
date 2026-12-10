@@ -513,7 +513,9 @@ The bridge checks in this order and stops at the first failure:
    the same after NFKC normalization and case folding, with every space,
    control, format and default-ignorable character removed. So `Mom`, `mom`,
    `Mom ` and `Mom` followed by a zero-width space are look-alikes.
-3. For `send-message` only: the person types `send` at the terminal.
+3. For `send-message` only: the person types `send` at the terminal. The
+   person has already typed the recipient name there (see
+   [Terminal commands](#terminal-commands)).
 4. The send lock, the block list and the limits: one send every 3 seconds, 30
    per hour, and the same text to the same chat once in 10 minutes.
 5. Accessibility permission, exactly one running WeChat, and that WeChat holds
@@ -543,10 +545,14 @@ text. The user checks the chat in WeChat, then runs
 
 ### Terminal commands
 
-`echo "text" | wechat-bridge send-message --conversation-id ID --recipient-name NAME --enable-send`
-reads at most 2000 characters of UTF-8 from stdin. It prints the recipient and
-the text on the controlling terminal (`/dev/tty`) and sends only after the
-person types `send`. No flag skips this. Without a controlling terminal it
+`echo "text" | wechat-bridge send-message --conversation-id ID --enable-send`
+reads at most 2000 characters of UTF-8 from stdin. It then asks the person at
+the controlling terminal (`/dev/tty`) to type the chat's full display name.
+The name takes the place of `recipient_name` and must match it exactly, so a
+stray space makes it differ. The name is never a command-line argument, so it
+does not show in the process list or the shell history. The command prints the
+recipient and the text on the terminal and sends only after the person types
+`send`. No flag skips this. Without a controlling terminal it
 refuses with `send_confirmation_unavailable`. A program that drives a terminal
 can still type the answer, so do not let an agent run it in one. Exit codes:
 `0` sent, `3` unconfirmed (do not resend), `2` refused.
@@ -576,7 +582,7 @@ check fails, it builds the helper again.
 | `refused_recipient_unnamed` | The chat has no display name, or its kind is unknown | `ask_user` |
 | `refused_recipient_ambiguous` | Another contact or chat has a look-alike of the name as its display name, remark or nickname (step 2) | `ask_user` |
 | `refused_recipient_name_unsafe` | `recipient_name` or the display name holds a control, format (Cf), bidi control, surrogate, line separator or Hangul filler character. The zero-width joiner is allowed between two emoji | `ask_user` |
-| `refused_recipient_mismatch` | `recipient_name` differs from the display name in any code point | `fix_request` |
+| `refused_recipient_mismatch` | `recipient_name`, or the name typed for `send-message`, differs from the display name in any code point, or the typed name is not UTF-8 or longer than 1024 bytes | `fix_request` |
 | `refused_conversation_blocked` | An earlier send to this chat is unconfirmed | `ask_user` |
 | `throttled`, `duplicate_send` | A limit in step 4 | `stop_and_report` |
 | `refused_busy` | Another send held the lock for 30 seconds | `stop_and_report` |

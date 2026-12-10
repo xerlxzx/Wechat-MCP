@@ -145,7 +145,8 @@ tracks the open hardening items.
 
 Sending is off by default, and a default server never loads the send code.
 `serve --enable-send` registers `send_message`. The `send-message` command
-needs `--enable-send` and a word typed at the controlling terminal.
+needs `--enable-send`, the recipient name typed at the controlling terminal,
+and a word typed there to confirm.
 
 These checks apply to every send: the client's permission prompt, the tool
 description and server instructions, an optional allowlist in `config.json`

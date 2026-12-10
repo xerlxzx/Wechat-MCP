@@ -167,9 +167,9 @@ def build_parser() -> argparse.ArgumentParser:
     automation.add_argument("state", choices=("on", "off", "status", "probe"))
     automation.add_argument("--mode", choices=("background", "focus", "offspace"), default="background")
     automation.add_argument("--offspace", action="store_true", help="probe: read the off-Space window shapes")
-    send = subs.add_parser("send-message", help="send one text message through WeChat; text on stdin; a person confirms at the terminal")
+    send = subs.add_parser("send-message", help="send one text message through WeChat; text on stdin; a person types the "
+                                               "recipient name and confirms at the terminal")
     send.add_argument("--conversation-id", required=True)
-    send.add_argument("--recipient-name", required=True)
     send.add_argument("--enable-send", action="store_true", help="required: the same switch as serve --enable-send")
     unblock = subs.add_parser("send-unblock", help="allow sends to a chat again after an unconfirmed send; a person confirms")
     unblock.add_argument("--conversation-id", required=True)
@@ -202,7 +202,10 @@ def read_message_text(stream) -> str:
 
 
 def send_message_command(args, *, terminal=None, driver=None, stdin=None) -> dict:
-    """send-message: the switch, a person at the terminal, then the same Sender the MCP tool uses."""
+    """send-message: the switch, a person at the terminal, then the same Sender the MCP tool uses.
+
+    The person types the recipient name at the terminal; it is never an argument, so it stays out of the process list.
+    """
     if not args.enable_send:
         raise BridgeError("send_disabled")
     from .send.terminal import Terminal
@@ -213,8 +216,9 @@ def send_message_command(args, *, terminal=None, driver=None, stdin=None) -> dic
             from .send.macos import MacDriver
             driver = MacDriver(cfg)
             driver.prepare()   # build the helper before the person confirms and before the send lock
+        recipient_name = tty.ask_recipient()
         from .send.sender import build_sender
-        return build_sender(cfg, driver, confirm=tty.confirm_send).send(args.conversation_id, args.recipient_name, text)
+        return build_sender(cfg, driver, confirm=tty.confirm_send).send(args.conversation_id, recipient_name, text)
 
 
 def send_unblock_command(args, *, terminal=None, resolve=None) -> dict:

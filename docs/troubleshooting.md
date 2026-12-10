@@ -170,7 +170,7 @@ WeChat.
 | `refused_recipient_ambiguous` | Another contact or chat has the name, or a look-alike of it, as its display name, remark or nickname. A look-alike differs only in case, width, spaces or invisible characters. It may be a contact you never chatted with. | Give one of them a different remark in WeChat, then try again. |
 | `refused_recipient_name_unsafe` | The name holds an invisible or text-reordering character, such as a zero-width space or a bidi control. | Give the contact or group a remark in WeChat with plain characters, then use that name. |
 | `refused_chat_list_not_showing` | WeChat does not show its chat list. The bridge never switches tabs for you. | Open the Chats tab in WeChat, then try again. |
-| `refused_recipient_mismatch` | `recipient_name` differs from the chat's display name. | Use the exact `display_name` from `list_conversations`. |
+| `refused_recipient_mismatch` | `recipient_name`, or the name you typed for `send-message`, differs from the chat's display name. | Use the exact `display_name` from `list_conversations`. |
 | `refused_recipient_not_allowed`, `invalid_send_allowlist` | `send_allowed_conversations` in `config.json` does not hold this chat, or is present but not a list of conversation IDs. The bridge then refuses every send. | Edit `config.json` yourself. Remove the key to allow every chat. |
 | `refused_wrong_account` | The running WeChat is signed in to an account other than the configured one. | Sign in to the configured account in WeChat. |
 | `refused_no_accessibility` | The app that runs the client has no Accessibility permission. | Turn it on in System Settings > Privacy & Security > Accessibility, then start a new session. |

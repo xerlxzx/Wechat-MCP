@@ -566,8 +566,9 @@ bridge then refuses further sends to that chat until you run
 type `unblock`. The bridge never retries a send.
 
 You can also send from a terminal:
-`echo "text" | uv run wechat-bridge send-message --conversation-id ID --recipient-name NAME --enable-send`.
-It shows the recipient and the text, and sends only after you type `send`.
+`echo "text" | uv run wechat-bridge send-message --conversation-id ID --enable-send`.
+It asks you to type the chat's full display name, shows the recipient and the
+text, and sends only after you type `send`.
 [docs/mcp.md](docs/mcp.md#sending-messages-optional) has the limits and every
 refusal code.
 
@@ -700,7 +701,7 @@ The state directory defaults to `~/Library/Application Support/WechatBridge`
 | `search QUERY [--limit N]` | Print matching message excerpts, read live through WeChat's text index |
 | `sql QUERY (--database PATH \| --conversation-id ID) [--raw]` | Run one read-only SQL statement on the source databases and print the raw rows; see [docs/mcp.md](docs/mcp.md#sql) |
 | `serve [--no-watch] [--enable-send]` | Run the MCP server over stdio; `--no-watch` skips the legacy archive watcher; `--enable-send` adds `send_message` (off by default) |
-| `send-message --conversation-id ID --recipient-name NAME --enable-send` | Send one text message from stdin through WeChat after you type `send` in the terminal |
+| `send-message --conversation-id ID --enable-send` | Send one text message from stdin through WeChat after you type the chat's display name and `send` in the terminal |
 | `send-unblock --conversation-id ID` | Allow sends to a chat again after an `unconfirmed` send, after you type `unblock` |
 | `ui-automation on\|off\|status\|probe [--mode background\|focus\|offspace] [--offspace]` | Turn the optional WeChat-opening helper on or off (off by default); `background` and `offspace` never take focus; on WeChat 4.2, or with WeChat on another Space, use `--mode offspace`; `probe` is a read-only diagnostic, and `probe --offspace` reads the windows that the `offspace` path uses |
 | `reveal MESSAGE_ID` | Open the conversation of a message in WeChat; needs the helper on and Accessibility permission |
