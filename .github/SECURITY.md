@@ -219,9 +219,10 @@ against such a process.
   `ui-automation probe --chat` first on a new build.
 - `fetch` marks the chat read in WeChat, because it opens the chat. It leaves
   the chat window open on the WeChat Space.
-- `fetch` and `reveal` never raise or activate WeChat. WeChat or macOS can
-  still bring WeChat to the front after a press. The result then reports
-  `focus_changed` true, and the helper presses nothing more.
+- `fetch` and the `offspace` path of `reveal` never raise or activate WeChat.
+  WeChat or macOS can still bring WeChat to the front after a press. The
+  result then reports `focus_changed` true, and the helper presses nothing
+  more.
 - `fetch` matches the file row by file name. Two files with the same name in
   the loaded messages stop it, but a file with the same name and other content
   can be the one it finds. The live read afterwards checks size and digest
