@@ -11,7 +11,7 @@ from wechat_bridge.core.errors import BridgeError
 from wechat_bridge.send.driver import PressUncertain, UiError, WindowState
 from wechat_bridge.send.log import MAX_PER_HOUR, SendLog, digest
 from wechat_bridge.send.recipient import Recipient
-from wechat_bridge.send.sender import UNCONFIRMED, Sender, ui_refusal
+from wechat_bridge.send.sender import UNCONFIRMED, Sender, check_text, ui_refusal
 
 CONV = 'conversation_' + 'a' * 64
 OTHER = 'conversation_' + 'b' * 64
@@ -100,11 +100,28 @@ def test_sent_direct_and_group_chat_in_order_on_the_checked_process(tmp_path):
     assert sender.send(CONV, 'Team', 'hi')['state'] == 'sent'
 
 
-@pytest.mark.parametrize('text', ['', '   ', 'x' * 2001, 'a\x00b', 'a\rb', 'tab\there', 'del\x7f', 5])
+@pytest.mark.parametrize('text', ['', '   ', 'x' * 2001, 'a\x00b', 'a\rb', 'tab\there', 'del\x7f', 5,
+    'c1\x9b', 'nel\x85',                                                     # C1 controls
+    'a\u202eb', 'a\u202ab', 'a\u2066b', 'a\u2069b', 'a\u200eb', 'a\u200fb', 'a\u061cb',     # bidi controls
+    'a\U000e0001b', 'a\U000e0041b', 'a\U000e007fb',                         # tag characters
+    'a\U000e0100b', 'a\U000e01efb',                                         # variation selectors supplement
+    'a\ue000b', 'a\U000f0000b',                                             # private use (Co)
+    'a\ufdd0b', 'a\uffffb', 'a\U000e0080b',                                 # noncharacters and unassigned (Cn)
+    'a\ud800b', 'a\udfffb',                                                 # lone surrogates
+])
 def test_invalid_text_is_refused_before_any_ui_step(tmp_path, text):
     sender, driver, *_ = build(tmp_path)
     assert code(lambda: sender.send(CONV, 'Alice', text)) == 'invalid_text'
     assert driver.calls == []
+
+
+@pytest.mark.parametrize('text', [
+    '\u4f60\u597d\uff0c\u4e16\u754c', 'hello\nworld', '\u2764\ufe0f', '\u263a\ufe0e',
+    '\U0001f468\u200d\U0001f469\u200d\U0001f467', '\U0001f469\U0001f3fd\u200d\U0001f4bb',
+    '\U0001f3f3\ufe0f\u200d\U0001f308', 'caf\u0065\u0301',
+])
+def test_emoji_joiners_variation_selectors_and_cjk_are_accepted(text):
+    assert check_text(text) == text
 
 
 @pytest.mark.parametrize('kwargs, given, expected', [

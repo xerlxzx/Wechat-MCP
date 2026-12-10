@@ -152,7 +152,7 @@ description and server instructions, an optional allowlist in `config.json`
 that no tool or command writes and that refuses every send when malformed, a
 live recipient check that refuses a name that any other contact or chat uses,
 or a look-alike of it, as its display name, remark or nickname, a refusal of
-names that hold invisible or text-reordering characters, a check that the running WeChat
+names and message text that hold invisible or text-reordering characters, a check that the running WeChat
 holds the configured account, and rate limits. After an unconfirmed send the
 chat stays blocked until a person runs `send-unblock` at a terminal. None of
 this stops a model that follows injected text while the user approves each

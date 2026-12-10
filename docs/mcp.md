@@ -488,7 +488,7 @@ cannot enforce that. There is no confirmation dialog for each send.
 | --- | --- |
 | `conversation_id` | `conversation_<64 hex>` |
 | `recipient_name` | The conversation's full display name, exactly as the bridge reads it |
-| `text` | 1 to 2000 characters; no control character except newline |
+| `text` | 1 to 2000 characters; no control character except newline, and no character that hides or reorders text (see `invalid_text`) |
 
 A send that went out returns
 `{"state": "sent", "evidence": "window_shows_message", "next_action": "none"}`.
@@ -569,7 +569,7 @@ check fails, it builds the helper again.
 | `send_disabled` | `send-message` ran without `--enable-send` | `ask_user` |
 | `send_confirmation_unavailable` | No controlling terminal for the confirmation | `ask_user` |
 | `send_cancelled` | The person did not type the confirmation word | `stop_and_report` |
-| `invalid_text` | Empty, longer than 2000 characters, a control character, or invalid UTF-8 on stdin | `fix_request` |
+| `invalid_text` | Empty, longer than 2000 characters, invalid UTF-8 on stdin, or a character that can hide or reorder text: a control character other than newline, a bidi control (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), a tag character (U+E0000 to U+E007F), a variation selector from U+E0100 to U+E01EF, a private use character, a lone surrogate, or a code point unassigned in the bridge's Unicode data (Python's, Unicode 16.0 for Python 3.14), so a newer emoji is refused. The zero-width joiner and U+FE0E and U+FE0F stay allowed for emoji | `fix_request` |
 | `invalid_send_allowlist` | `send_allowed_conversations` is present but is not a list of conversation IDs | `ask_user` |
 | `refused_recipient_not_allowed` | The list is set and does not hold this chat | `ask_user` |
 | `refused_recipient_unnamed` | The chat has no display name, or its kind is unknown | `ask_user` |
