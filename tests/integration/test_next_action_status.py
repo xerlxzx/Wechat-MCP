@@ -64,7 +64,7 @@ def test_failed_archive_refresh_carries_next_action(tmp_path, capsys, monkeypatc
                         lambda config: {'status': 'failed', 'error': 'source_changed'})
     assert main(['--state-dir', str(case.config.state_dir), 'archive-refresh']) == 2
     assert json.loads(capsys.readouterr().out) == {'status': 'failed', 'error': 'source_changed',
-                                                   'next_action': 'run_archive_refresh'}
+                                                   'next_action': 'retry_later'}
 
 
 def test_status_and_archive_status_agree_when_only_the_keys_are_missing(tmp_path, capsys, monkeypatch):

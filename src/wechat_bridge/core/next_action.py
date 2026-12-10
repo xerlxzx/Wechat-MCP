@@ -41,9 +41,10 @@ _GROUPS = {
         "setup_recovery_required", "setup_copy_exists", "invalid_setup_copy", "capture_output_exists",
         "manual_restore_required"),
     "run_archive_refresh": (
-        "archive_not_ready", "search_not_ready", "source_changed", "archive_refresh_failed"),
+        "archive_not_ready", "search_not_ready", "archive_refresh_failed"),
     "retry_later": (
-        "operation_cancelled", "archive_refresh_in_progress", "setup_busy", "source_busy", "query_timeout", "result_too_large",
+        "operation_cancelled", "archive_refresh_in_progress", "setup_busy", "source_busy", "source_changed", "query_timeout",
+        "call_timeout", "result_too_large",
         "process_inspection_unknown", "archive_query_failed", "image_decode_timeout", "ui_automation_timeout",
         "ui_automation_unavailable", "ui_automation_failed"),
     "fix_request": (

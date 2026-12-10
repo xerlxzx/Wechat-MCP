@@ -115,7 +115,8 @@ def load_manifest(path: Path) -> KeyManifest:
 def verify_keys(inventory: Inventory, candidates: KeyManifest, config: Config) -> Coverage:
     """Open each discovered database read-only with its candidate key and record a status.
 
-    A reader failure maps to a status; only BridgeError is caught, so other errors propagate.
+    A reader failure maps to a status (source_busy and query_timeout map to busy); only
+    BridgeError is caught, so other errors propagate. call_timeout always propagates.
     """
     entries = {entry.identity: entry for entry in candidates.entries}
     results, verified = [], []
@@ -131,7 +132,10 @@ def verify_keys(inventory: Inventory, candidates: KeyManifest, config: Config) -
                 status = "verified" if candidate.database_id == db.database_id else "replaced"
                 verified.append(replace(candidate, verified_at=now_utc()))
             except BridgeError as error:
-                status = {"key_or_format_mismatch": "key_or_format_mismatch",
+                if error.code == "call_timeout":
+                    raise
+                # A lock or a slow open is transient: busy, never a key problem.
+                status = {"key_or_format_mismatch": "key_or_format_mismatch", "source_busy": "busy", "query_timeout": "busy",
                           "source_changed": "replaced", "unsupported_cipher_version": "unsupported"}.get(error.code, "unreadable")
         results.append(DatabaseCoverage(db.database_id, db.required, status))
     return Coverage(tuple(results), inventory.issues, tuple(verified))

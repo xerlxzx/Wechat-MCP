@@ -172,7 +172,7 @@ def open_adapter(config: Config, *, build: str | None = None):
     PROVISIONAL_VERSION); setup and schema failures on that path raise
     unsupported_build with a redacted reason (PROVISIONAL_REFUSALS), so an unlisted
     build never leads to setup. An explicit build argument is allowlist-only.
-    Raises setup_required, key_coverage_incomplete, unsupported_build or source_version_unavailable.
+    Raises setup_required, source_busy, key_coverage_incomplete, unsupported_build or source_version_unavailable.
     """
     if build is not None:
         return _open_adapter(config, build)
@@ -200,6 +200,9 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
     if not path.exists():
         raise BridgeError("setup_required")
     coverage = verify_keys(inventory, load_manifest(path), config)
+    # A locked required database is transient: report it before coverage, never as a key problem.
+    if any(item.required and item.status == "busy" for item in coverage.databases):
+        raise BridgeError("source_busy")
     if not coverage.ready:
         raise BridgeError("key_coverage_incomplete")
     owners = {d.database_id: d.relative_path for d in inventory.databases}
@@ -220,9 +223,26 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
     adapter._keys = entries
     adapter._dbs = {d.relative_path: d for d in inventory.databases if d.required}
     adapter.identities = IdentityLookup(inventory.account_id, load_identity_key(config))
-    write_private_json(config.state_dir / "adapter-schemas.json", {"version": 1, "adapter_version": adapter.version,
-                       "schemas": [s.private_dict() for s in schemas]})
+    _record_schemas(config, {"version": 1, "adapter_version": adapter.version, "schemas": [s.private_dict() for s in schemas]})
     return adapter
+
+
+def _record_schemas(config: Config, value: dict) -> None:
+    """Write adapter-schemas.json only when a schema changed, so a read-only open leaves the file alone.
+
+    observed_at changes on every open and is ignored in the comparison.
+    """
+    path = config.state_dir / "adapter-schemas.json"
+
+    def shape(record):
+        return {k: v for k, v in record.items() if k != "schemas"} | {
+            "schemas": [{k: v for k, v in s.items() if k != "observed_at"} for s in record["schemas"]]}
+    try:
+        if not path.is_symlink() and path.exists() and shape(read_private_json(path)) == shape(json.loads(json.dumps(value))):
+            return
+    except (BridgeError, KeyError, TypeError, AttributeError):
+        pass  # An unreadable or malformed record is replaced; write_private_json raises if the path itself is unsafe.
+    write_private_json(path, value)
 
 
 # Sort keys pack (time valid, time, local_id) into one int so the pass-1 sort
