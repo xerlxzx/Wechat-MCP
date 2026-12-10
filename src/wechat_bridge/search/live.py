@@ -762,30 +762,33 @@ class LiveRepository:
                 continue
             seen.add(identity)
             created = row['create_time'] if valid_time(row['create_time']) else NO_TIME
-            candidates.append(((position + 1, len(text), -created, self._candidate_tag(table, row)), username, table, row))
+            # Only the fields that rank and locate the candidate are kept, not its text.
+            candidates.append(((position + 1, len(text), -created, self._candidate_tag(table, row)), username, table,
+                               row['local_id'], row['local_type'], row['create_time']))
         candidates.sort(key=lambda c: c[0])
         if last:
             cutoff = (last[0], last[1], -last[2], last[3])
             candidates = [c for c in candidates if c[0] > cutoff]
         selected, index, scan_point = [], 0, None
         while index < len(candidates) and len(selected) <= limit:
-            if selected and budget.soft_expired():
+            # Stop after at least one chunk even with no hit yet, so each retry moves the cursor forward.
+            if index and budget.soft_expired():
                 scan_point = candidates[index - 1][0]
                 break
             chunk = candidates[index:index + max(limit + 1 - len(selected), 1)]
             index += len(chunk)
             found = {}
             for username, table in dict.fromkeys((c[1], c[2]) for c in chunk):
-                local_ids = [c[3]['local_id'] for c in chunk if c[2] == table]
+                local_ids = [c[3] for c in chunk if c[2] == table]
                 for schema, _ in adapter.message_tables(username):
                     for local_id, message in adapter.messages_at(schema, table, username, local_ids).items():
                         found.setdefault((table, local_id), []).append(message)
-            for rank, _, table, row in chunk:
+            for rank, _, table, local_id, local_type, create_time in chunk:
                 # The index names no shard: a local_id in several shards narrows by type and time and is
                 # skipped if still ambiguous.
-                messages = found.get((table, row['local_id']), [])
+                messages = found.get((table, local_id), [])
                 if len(messages) > 1:
-                    messages = [m for m in messages if m.source_type == str(row['local_type']) and m.source_timestamp == str(row['create_time'])]
+                    messages = [m for m in messages if m.source_type == str(local_type) and m.source_timestamp == str(create_time)]
                 message = messages[0] if len(messages) == 1 else None
                 if (message is not None and message.text and normalized in normalize(message.text) and accept(message)
                         and len(selected) <= limit):

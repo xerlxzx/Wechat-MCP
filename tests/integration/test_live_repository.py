@@ -422,3 +422,16 @@ def test_a_call_waits_for_the_lock_only_within_its_budget(tmp_path, monkeypatch)
     assert results["first"]["items"]
     # Free again, and outside a budget the lock waits without a limit.
     assert repository.list_contacts()["items"]
+
+
+def test_ranked_search_with_only_stale_candidates_still_pages_forward_near_the_deadline(tmp_path, monkeypatch):
+    from wechat_bridge.search import live
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES"
+          "(3,2003,1,1,1700001000,'gamma one',0),(4,2004,1,1,1700001100,'gamma two',0),(5,2005,1,1,1700001200,'gamma three',0)")
+    sync_text_index(cfg)
+    write(cfg, "message/message_0.db", f"UPDATE {DIRECT_TABLE} SET message_content='delta' WHERE local_id IN (3,4,5)")
+    monkeypatch.setattr(live.budget, "soft_expired", lambda: True)
+    items, results = pages(repository.search_messages, "gamma", limit=1)
+    assert items == [] and len(results) == 2  # chunks of limit + 1 candidates
+    assert all(r["scan_incomplete"] for r in results[:-1]) and results[-1]["next_cursor"] is None
