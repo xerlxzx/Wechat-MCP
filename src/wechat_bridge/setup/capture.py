@@ -20,13 +20,16 @@ class CaptureResult:
     key_copies_removed: bool = False
 
 
-def run_capture(plan: SetupPlan, *, backend=None) -> CaptureResult:
+def run_capture(plan: SetupPlan, *, backend=None, unvalidated_build: str | None = None) -> CaptureResult:
     """Capture and verify keys from a signed copy, then always run recovery, under the setup lock.
 
-    Raises setup_busy, setup_recovery_required, setup_plan_stale, client_exit_required,
-    source_version_unavailable or setup_build_unvalidated.
-    Other failures return as a status code.
+    unvalidated_build must repeat the override the plan was prepared with (None
+    for none). Raises setup_busy, setup_recovery_required, setup_plan_stale,
+    client_exit_required, source_version_unavailable, setup_build_unvalidated or
+    unvalidated_build_mismatch. Other failures return as a status code.
     """
+    if unvalidated_build != plan.unvalidated_build:
+        raise BridgeError("unvalidated_build_mismatch")
     with setup_lock(plan.config):
         check_active_plan(plan)
         return _run_capture(plan, backend=backend)
@@ -43,7 +46,7 @@ def _run_capture(plan: SetupPlan, *, backend=None) -> CaptureResult:
     if backend.is_running(plan.app_path):
         raise BridgeError("client_exit_required")
     # Checked before the active marker, so a refusal leaves nothing to recover.
-    require_validated_build(plan.app_path)
+    require_validated_build(plan.app_path, plan.unvalidated_build)
     # The active marker blocks other plans until recovery clears it.
     write_private_json(plan.config.state_dir / "setup/active.json", {"plan_id": plan.plan_id})
     status, candidate_path = "capture_failed", None

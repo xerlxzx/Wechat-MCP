@@ -18,7 +18,7 @@ BOUNDARY_CODES = {"internal_error", "invalid_arguments", "archive_refresh_failed
                   "contact_not_found", "conversation_not_found", "message_not_found", "attachment_not_found"}
 # Values of `setup run` and `setup recover` that are not BridgeError codes.
 SETUP_STATUSES = {"partial_coverage", "cancelled", "setup_io_failed", "journal_write_failed",
-                  "manual_restore_required", "original_signature_changed"}
+                  "manual_restore_required", "original_signature_changed", "copy_cleanup_failed"}
 
 
 def _strings(node):

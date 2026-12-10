@@ -93,6 +93,30 @@ def setup_outcome_action(status: str, recovery_status: str, state_dir: Path) -> 
     return "run_verify_keys"
 
 
+UNVALIDATED_BUILD_WARNING = (
+    "WeChat build {build} is not validated for setup. Setup copies WeChat, signs only the copy and starts\n"
+    "the copy under LLDB to capture database keys. The copy opens your real account data. The installed\n"
+    "app is not changed. Continue only if you are at this Mac, WeChat is closed, and you want to test\n"
+    "setup on this build.\n")
+
+
+def confirm_unvalidated_build(build: str) -> None:
+    """The person types the build number on a terminal; raises unvalidated_build_not_confirmed.
+
+    The prompt goes to stderr so stdout stays one JSON result. There is no flag that skips it.
+    """
+    if not (sys.stdin.isatty() and sys.stderr.isatty()):
+        raise BridgeError("unvalidated_build_not_confirmed")
+    sys.stderr.write(UNVALIDATED_BUILD_WARNING.format(build=build) + f"Type {build} to continue: ")
+    sys.stderr.flush()
+    try:
+        typed = sys.stdin.readline(64)
+    except (OSError, KeyboardInterrupt, UnicodeDecodeError):
+        raise BridgeError("unvalidated_build_not_confirmed") from None
+    if typed.strip() != build:
+        raise BridgeError("unvalidated_build_not_confirmed")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Argument parser; every subcommand carries a one-line help text."""
     parser = argparse.ArgumentParser(prog="wechat-bridge", description="Local, read-only bridge to Mac WeChat history.")
@@ -124,8 +148,12 @@ def build_parser() -> argparse.ArgumentParser:
     automation.add_argument("--mode", choices=("background", "focus"), default="background")
     setup = subs.add_parser("setup", help="one-time key capture and its recovery")
     setup_subs = setup.add_subparsers(dest="setup_command", required=True, metavar="step")
-    setup_subs.add_parser("prepare", help="write a one-hour setup plan; touches no app")
-    setup_subs.add_parser("run", help="capture and verify keys with the plan (needs consent)").add_argument("--plan-id", required=True)
+    setup_prepare = setup_subs.add_parser("prepare", help="write a one-hour setup plan; touches no app")
+    setup_run = setup_subs.add_parser("run", help="capture and verify keys with the plan (needs consent)")
+    setup_run.add_argument("--plan-id", required=True)
+    for step in (setup_prepare, setup_run):
+        step.add_argument("--allow-unvalidated-build", metavar="BUILD",
+                          help="owner only: run setup once on this unvalidated WeChat 4.x build (see docs/setup.md)")
     setup_subs.add_parser("recover", help="restore WeChat after an interrupted plan").add_argument("--plan-id", required=True)
     return parser
 
@@ -203,14 +231,21 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "setup":
             from .setup.prepare import prepare_setup, load_setup
             cfg = load_config(args.state_dir)
+            # The owner's override for one setup on an unvalidated build; passed on only when given.
+            unvalidated = getattr(args, "allow_unvalidated_build", None)
+            override = {} if unvalidated is None else {"unvalidated_build": unvalidated}
             if args.setup_command == "prepare":
-                result = prepare_setup(cfg, discover(cfg)).public_dict()
+                result = prepare_setup(cfg, discover(cfg), **override).public_dict()
                 result["next_action"] = "ask_user_consent_for_setup"  # Never a command that runs capture.
             else:
                 plan = load_setup(cfg, args.plan_id)
                 if args.setup_command == "run":
                     from .setup.capture import run_capture
-                    outcome = run_capture(plan)
+                    if unvalidated is not None:
+                        if unvalidated != plan.unvalidated_build:
+                            raise BridgeError("unvalidated_build_mismatch")
+                        confirm_unvalidated_build(unvalidated)
+                    outcome = run_capture(plan, **override)
                     result = {"status": outcome.status, "recovery_status": outcome.recovery_status,
                               "key_copies_removed": outcome.key_copies_removed}
                     result["next_action"] = setup_outcome_action(outcome.status, outcome.recovery_status, args.state_dir)

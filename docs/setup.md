@@ -8,7 +8,10 @@ Supported environment: macOS on Apple silicon (arm64). The version rule:
 - Setup runs only on WeChat 4.1.15 builds 270102 and 270135
   (`SETUP_VALIDATED_BUILDS` in `src/wechat_bridge/setup/prepare.py`).
   `setup prepare` and `setup run` refuse every other build with
-  `setup_build_unvalidated`.
+  `setup_build_unvalidated`. The owner can test setup once on another 4.x
+  build with an override (see
+  [Testing setup on an unvalidated build](#testing-setup-on-an-unvalidated-build)).
+  Agents never use it.
 - WeChat 4.2.0 build 270348 works only with keys saved under 4.1.15 before
   the update.
 - Any other 4.x build runs provisionally while its schema matches the schema
@@ -129,11 +132,12 @@ Run every command from the repository root.
    {"plan_id": "<uuid>", "status": "prepared", "expires_at": 1760000000.0,
     "requires_normal_client_exit": true, "may_require_phone_confirmation": true,
     "modifies_installed_application": false, "capture_timeout_seconds": 150,
-    "restore_original": true}
+    "restore_original": true, "unvalidated_build": null}
    ```
 
    `restore_original` is `true` when WeChat was running during
    `setup prepare`. Setup then reopens the original app when it finishes.
+   `unvalidated_build` is `null` unless the owner used the override.
 
 5. Stop and get confirmation. Tell the person what happens next (see
    [What `setup run` does](#what-setup-run-does)), and ask them to quit WeChat
@@ -187,16 +191,23 @@ Run every command from the repository root.
 1. Verifies the plan is unexpired, the installed signature is unchanged, the
    database identities still match, and WeChat is not running.
 2. Copies `/Applications/WeChat.app` into the plan directory as
-   `WeChat-trial.app` and signs that copy ad hoc.
+   `WeChat-trial.app` and signs that copy ad hoc. The new signature keeps the
+   entitlements of the copied app. Without them macOS denies the copy access
+   to the WeChat container, and the copy exits at launch. Setup reads the
+   copy's entitlements before and after signing and stops with
+   `setup_entitlements_mismatch` if they differ. The hardened runtime flags
+   are not kept, so LLDB can start the copy.
 3. Launches only the copy, under Apple LLDB, for up to 150 seconds. The copy
    uses the same account data as the original; it is not an isolated sandbox.
 4. Accepts captured material only when it authenticates a page of a selected
    database, then verifies each candidate with the native read-only SQLCipher
    reader. It publishes only verified keys and merges them into any existing
    `keys.json`.
-5. Closes the copy it started, disables the temporary bundle, verifies the
-   installed signature, and reopens the original app if `restore_original` was
-   `true`.
+5. Closes the copy it started, renames it to `WeChat.disabled`, deletes it,
+   verifies the installed signature, and reopens the original app if
+   `restore_original` was `true`. Recovery deletes the copy after every
+   outcome, because the copy can run under a debugger and opens the account
+   data. It never deletes a copy that may still be running.
 
 Setup never re-signs the installed bundle, changes SIP, uses sudo, stores an
 administrator password, sends messages or drives the UI. Candidate keys, the
@@ -208,8 +219,11 @@ The plan's concrete commands are:
 - `codesign --verify --deep --strict /Applications/WeChat.app`, then
   `codesign -dvvv` for the signature fingerprint.
 - `ditto /Applications/WeChat.app <plan-directory>/WeChat-trial.app`.
-- `codesign --force --deep --sign - <plan-directory>/WeChat-trial.app`, then
-  signature verification of the copy.
+- `codesign -d --entitlements - --xml <plan-directory>/WeChat-trial.app` to
+  read the copy's entitlements.
+- `codesign --force --deep --sign - --preserve-metadata=entitlements <plan-directory>/WeChat-trial.app`,
+  then signature verification of the copy and a second read of its
+  entitlements.
 - `/usr/bin/python3 <checkout>/src/wechat_bridge/setup/lldb_capture.py --exe <copy>/Contents/MacOS/WeChat --db-root <account>/db_storage --out <plan-directory>/captured.json --owned <plan-directory>/owned.json --timeout 150`,
   with `PYTHONPATH` from `/usr/bin/lldb -P`.
 
@@ -236,8 +250,9 @@ stale, a file is a symlink or not a regular file you own, or deletion failed.
 A deletion failure does not fail or roll back setup. `setup recover` retries the
 deletion for a verified plan, and a repeat run is safe.
 
-Setup removes nothing else. `keys.json`, `identity.json`, the archive, the
-`WeChat.disabled` app copy and the other plan files stay in place. Exclude the
+Recovery also deletes the app copy (`WeChat-trial.app` or `WeChat.disabled`).
+Setup removes nothing else. `keys.json`, `identity.json`, the archive and the
+other plan files stay in place. Exclude the
 state directory from backups. Setups that older versions ran may still have
 the two files; delete them by hand after the plan reports `verified` and
 `recovered`. The [security review](security-review.md) tracks this as finding
@@ -256,7 +271,9 @@ automatically. Both forms exit 2.
 | `setup_prerequisites_missing` | `setup prepare` | The Mac is not arm64 or is running as root. Stop and report. |
 | `setup_build_unvalidated` | `setup prepare`, `setup run` | The installed WeChat is not 4.1.15 build 270102 or 270135. Setup capture is not validated on this build, so nothing was copied or launched. Existing keys stay. Do not retry and do not downgrade. Wait for a project update. |
 | `source_version_unavailable` | `setup prepare`, `setup run` | Setup could not read the build from `/Applications/WeChat.app/Contents/Info.plist`. Check that WeChat is installed there, then run `doctor`. If it repeats, stop and report. |
-| `setup_command_failed` | `setup prepare` (error), `setup run` (status) | An Apple tool failed: `/usr/bin/lldb`, `/usr/bin/python3` with `lldb`, `codesign` or `ditto`. Most often the Command Line Tools are missing. Run `xcode-select --install`, then retry from step 4. |
+| `setup_command_failed` | `setup prepare` (error), `setup run` (status) | An Apple tool failed: `/usr/bin/lldb`, `/usr/bin/python3` with `lldb`, or `codesign` on the installed app. Most often the Command Line Tools are missing. Run `xcode-select --install`, then retry from step 4. |
+| `unvalidated_build_mismatch` | `setup prepare`, `setup run` | The `--allow-unvalidated-build` value is not the installed build, the installed version is not 4.x.y, or `setup run` did not repeat the value that `setup prepare` used. Nothing was copied. Check `doctor`, then prepare again with the right value. |
+| `unvalidated_build_not_confirmed` | `setup run` | The override needs the build number typed on a terminal. It was not typed, was wrong, or no terminal was attached. Nothing was copied. Only the owner can run this step. |
 | `invalid_setup_plan` | `setup run`, `setup recover` | The plan id is malformed, missing, or for another app path. Use the exact `plan_id` that `setup prepare` printed, or run `setup prepare` again. |
 | `setup_plan_stale` | `setup run` | The plan expired (one hour), WeChat updated, or the databases changed. Run `setup prepare` again (step 4). |
 | `client_exit_required` | `setup run` (error or status) | WeChat is running. Ask the person to quit it, repeat step 6, rerun `setup run`. |
@@ -264,6 +281,9 @@ automatically. Both forms exit 2.
 | `setup_busy` | `setup run`, `setup recover` | Another setup or recovery process holds the lock. Wait for it to finish. |
 | `setup_recovery_required` | `setup run` | An earlier plan is unrecovered. Run `setup recover --plan-id <that plan>` first. |
 | `setup_copy_exists`, `invalid_setup_copy` | `setup run` (status) | The plan directory already holds a copy. Run `setup recover` for that plan, then `setup prepare` again. |
+| `status: setup_copy_failed` | `setup run` | `ditto` could not copy the app, most often because the disk is full. Recovery deleted any partial copy. Free disk space, then prepare and run again. |
+| `status: setup_sign_failed` | `setup run` | `codesign` could not sign or verify the copy. Recovery deleted the copy, and the installed app is unchanged. Stop and report. Do not retry. |
+| `status: setup_entitlements_mismatch` | `setup run` | The copy's entitlements changed when it was signed, or `codesign` could not read them. Capture did not start. Recovery deleted the copy. Stop and report. Do not retry. |
 | `unsupported_build` | `archive-refresh`, `inspect-schema`, `serve` watcher | See [When to run setup](#when-to-run-setup). Do not retry setup. |
 | `status: partial_coverage` | `setup run` | Some required databases lack a verified key. Existing keys stay. Run `verify-keys`, then `setup prepare` and `setup run` once more. If it repeats, stop and report. |
 | `status: capture_timeout` | `setup run` | 150 s passed with no keys. Ask the person to confirm any login prompt in the WeChat window. Prepare and run again. |
@@ -280,6 +300,7 @@ automatically. Both forms exit 2.
 | `status: capture_failed` | `setup run` | Capture failed for an unknown reason. Existing keys stay. Stop and report. Do not retry in a loop. |
 | `status: source_changed` | `setup run` | The databases changed during capture (WeChat wrote data). Prepare and run again. |
 | `recovery_status: manual_restore_required` | `setup run`, `setup recover` | The temporary client could not be proved owned or did not exit. Ask the person to quit the temporary WeChat window normally, then run `setup recover`. |
+| `recovery_status: copy_cleanup_failed` | `setup run`, `setup recover` | Recovery could not delete the app copy in the plan directory. WeChat was reopened if `restore_original` was `true`. The plan stays open. Run `setup recover --plan-id <id>` again. If it repeats, delete `setup/<plan-id>/WeChat.disabled` by hand. |
 | `recovery_status: original_signature_changed` | `setup run`, `setup recover` | The installed app changed during setup. The installed client is not launched automatically. Ask the person to open WeChat themselves. Stop and report; do not retry setup. |
 
 ## Recovery
@@ -297,6 +318,44 @@ process-inspection error or timeout does not count as proof of exit.
 
 An unrecovered plan blocks new plans (`setup_recovery_required`). The
 `setup/active.json` file in the state directory names the plan that owns setup.
+
+Versions before 0.3.0 kept the disabled copy (`WeChat.disabled`) after
+recovery. Run `setup recover --plan-id <plan-id>` for such a plan to delete it.
+
+## Testing setup on an unvalidated build
+
+This section is for the project owner. It validates setup on a new WeChat 4.x
+build, for example after an automatic update. An agent never runs these
+steps, and no `next_action` points to them.
+
+The override does not add the build to `SETUP_VALIDATED_BUILDS`. After a
+successful test, the build is added there in a separate change, with the
+evidence in [compatibility.md](compatibility.md).
+
+1. Run `uv run wechat-bridge doctor` and note `wechat_version` and
+   `wechat_build`. The version must be 4.x.y.
+2. Prepare a plan with the build number.
+
+   ```sh
+   uv run wechat-bridge setup prepare --allow-unvalidated-build <build>
+   ```
+
+   The printed plan shows `"unvalidated_build": "<build>"`.
+3. Quit WeChat, and confirm with `pgrep -x WeChat` (step 6 of the procedure).
+4. Run the plan in a terminal window, with the same build number.
+
+   ```sh
+   uv run wechat-bridge setup run --plan-id <plan_id> --allow-unvalidated-build <build>
+   ```
+
+   The command prints a warning and asks you to type the build number. Type
+   it and press Return. Any other answer stops with
+   `unvalidated_build_not_confirmed`, and nothing is copied. Without a
+   terminal (for example when an agent runs the command) it always stops.
+5. Run `uv run wechat-bridge verify-keys` and record the result.
+
+If `setup run` fails, record the `status` code and the `recovery_status`.
+Recovery runs and deletes the copy in every case, as in a normal run.
 
 ## After setup
 

@@ -66,9 +66,10 @@ Deleting the directory removes all of these. Read this list only if you keep
 the directory and clean it up by hand.
 
 - **`setup/<plan-id>/WeChat.disabled`.** The ad-hoc-signed copy of WeChat that
-  setup disabled after capture. It is a full app bundle, so it takes real disk
-  space. Setup keeps it as a recovery artifact. Delete it after `setup recover`
-  reports `recovered` for that plan.
+  versions before 0.3.0 kept after capture. It is a full app bundle, so it
+  takes real disk space. Current versions delete it during recovery. Run
+  `setup recover --plan-id <plan-id>` to delete an old one, or delete it by
+  hand after that plan reports `recovered`.
 - **`setup/<plan-id>/captured.json` and `candidates.json`.** Raw key copies
   from setups that older versions ran. Current versions delete both once the
   keys verify and recovery completes. Delete them by hand if they remain.

@@ -11,7 +11,9 @@ and an adapter change.
 
 - Setup (key capture) runs only on WeChat 4.1.15 builds 270102 and 270135
   (`SETUP_VALIDATED_BUILDS` in `src/wechat_bridge/setup/prepare.py`). Setup
-  refuses every other build with `setup_build_unvalidated`.
+  refuses every other build with `setup_build_unvalidated`. The owner's
+  override that tests setup on a new 4.x build does not change this list (see
+  [setup.md](setup.md#testing-setup-on-an-unvalidated-build)).
 - WeChat 4.2.0 build 270348 is on the supported list, but setup is not
   validated on it. It works only with keys saved under 4.1.15 before the
   update.

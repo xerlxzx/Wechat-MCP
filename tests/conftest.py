@@ -1,6 +1,20 @@
 import os
 import pytest
 
+
+def pytest_collection_modifyitems(config, items):
+    """Tests marked lldb start Apple LLDB and run only with WECHAT_BRIDGE_LLDB_TESTS=1.
+
+    They are the one allowed skip in a full run (.github/CONTRIBUTING.md). Run
+    them when setup/ changes and before each release.
+    """
+    if os.environ.get("WECHAT_BRIDGE_LLDB_TESTS") == "1":
+        return
+    skip = pytest.mark.skip(reason="opt-in LLDB test: set WECHAT_BRIDGE_LLDB_TESTS=1")
+    for item in items:
+        if item.get_closest_marker("lldb") is not None:
+            item.add_marker(skip)
+
 @pytest.fixture
 def source_root(tmp_path):
     root = tmp_path / "accounts" / "synthetic-account"

@@ -61,9 +61,10 @@ def _remove_key_copies(plan: SetupPlan) -> bool:
 
 
 def recover_setup(plan: SetupPlan, *, backend=None) -> RecoveryResult:
-    """Stop owned processes, disable the copy and restore the original; safe to repeat.
+    """Stop owned processes, disable and delete the copy, and restore the original; safe to repeat.
 
-    Runs under the setup lock. A running process that cannot be stopped yields manual_restore_required.
+    Runs under the setup lock. A running process that cannot be stopped yields
+    manual_restore_required; a copy that cannot be deleted yields copy_cleanup_failed.
     """
     with setup_lock(plan.config):
         check_active_plan(plan, allow_same=True)
@@ -76,16 +77,26 @@ def _recover_setup(plan: SetupPlan, *, backend=None) -> RecoveryResult:
     journal = read_private_json(plan.directory / "journal.json")
     if journal.get("recovered"):
         clear_active_plan(plan)
-        return RecoveryResult("recovered", _remove_key_copies(plan))
+        key_copies_removed = _remove_key_copies(plan)
+        # Also deletes a disabled copy that a plan recovered by an earlier version left behind.
+        if not backend.remove_copy(plan):
+            return RecoveryResult("copy_cleanup_failed", key_copies_removed)
+        return RecoveryResult("recovered", key_copies_removed)
     if not backend.stop_owned(plan):
         update_journal(plan, stage="manual_restore_required")
         return RecoveryResult("manual_restore_required")
     backend.disable_copy(plan)
+    # The re-signed copy can be debugged and opens the account data, so it never outlives the plan.
+    copy_removed = backend.remove_copy(plan)
     if backend.signature(plan.app_path) != plan.original_signature:
         update_journal(plan, stage="original_signature_changed")
         return RecoveryResult("original_signature_changed")
     if plan.restore_original and not backend.is_running(plan.app_path):
         backend.launch_original(plan.app_path)
+    if not copy_removed:
+        # Not recovered: the active plan stays, so `setup recover` retries the delete.
+        update_journal(plan, stage="copy_cleanup_failed")
+        return RecoveryResult("copy_cleanup_failed")
     update_journal(plan, stage="recovered", recovered=True)
     clear_active_plan(plan)
     return RecoveryResult("recovered", _remove_key_copies(plan))
