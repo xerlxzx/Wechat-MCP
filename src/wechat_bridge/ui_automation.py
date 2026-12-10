@@ -87,7 +87,8 @@ def _run(script, argument: str, runner) -> str:
     for line in script:
         command += ["-e", line]
     try:
-        result = runner(command + [argument], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        # "--" ends option parsing: a name such as "-e ..." stays data and never becomes a script line.
+        result = runner(command + ["--", argument], stdin=subprocess.DEVNULL, capture_output=True, text=True,
                         timeout=OSASCRIPT_TIMEOUT, check=False)
     except subprocess.TimeoutExpired:
         raise BridgeError("ui_automation_timeout") from None
@@ -127,6 +128,8 @@ def reveal(config: Config, message_id: str, *, runner=subprocess.run) -> dict:
         if outcome in UNVERIFIED:
             raise BridgeError("ui_automation_unverified", reason=outcome)
         raise BridgeError(OUTCOMES.get(outcome, "ui_automation_failed"))
-    return {"status": "opened", "conversation_id": message["conversation_id"], "conversation_name": name,
+    # WeChat does not expose its conversation title to Accessibility, so the helper cannot read back
+    # which chat opened; Return opens the top search match, and the user confirms the name.
+    return {"status": "search_submitted", "conversation_id": message["conversation_id"], "conversation_name": name,
             "message_id": message_id, "utc_timestamp": message.get("utc_timestamp"),
-            "next_step": "WeChat shows the conversation. Scroll to the message time and open the file or image to download it."}
+            "next_step": "Check that WeChat opened the conversation with this name; if not, pick it from the search results. Then scroll to the message time and open the file or image to download it."}

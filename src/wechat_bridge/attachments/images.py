@@ -108,7 +108,7 @@ def _validate(raw: bytes, *, max_bytes=MAX_IMAGE_BYTES) -> DecodedImage:
         raise BridgeError("content_too_large")
     if raw.startswith(b"wxgf"):
         # WXGF is re-encoded as JPEG from its single HEVC picture; decoder_version says so.
-        data, width, height = wxgf.decode(raw, max_pixels=MAX_PIXELS)
+        data, width, height = wxgf.decode(raw, max_pixels=MAX_PIXELS, max_raster_bytes=max_bytes)
         if len(data) > max_bytes:
             raise BridgeError("decoded_image_too_large")
         return DecodedImage(data, "JPEG", width, height, wxgf.DECODER_VERSION)

@@ -69,13 +69,20 @@ def test_reveal_opens_the_conversation_and_passes_the_name_as_an_argument(tmp_pa
     case, message_id = enabled_case(tmp_path)
     runner = Runner()
     result = reveal(case.config, message_id, runner=runner)
-    assert result["status"] == "opened" and result["conversation_name"] == "Fictional group"
+    assert result["status"] == "search_submitted" and result["conversation_name"] == "Fictional group"
     (open_command, _), (script_command, options) = runner.calls
     assert open_command == ["/usr/bin/open", "-b", "com.tencent.xinWeChat"]
-    assert script_command[0] == "/usr/bin/osascript" and script_command[-1] == "Fictional group"
+    assert script_command[0] == "/usr/bin/osascript" and script_command[-2:] == ["--", "Fictional group"]
     # The name is never part of the script text, so it cannot inject AppleScript.
     assert all("Fictional group" not in part for part in script_command[:-1])
     assert options["stdin"] is subprocess.DEVNULL and options["timeout"] > 0 and "shell" not in options
+
+
+def test_a_name_that_looks_like_an_option_stays_data():
+    from wechat_bridge.ui_automation import _run
+    hostile = '-e return "injected"'
+    script = ("on run argv", "return item 1 of argv", "end run")
+    assert _run(script, hostile, subprocess.run) == hostile
 
 
 def test_script_compiles(tmp_path):

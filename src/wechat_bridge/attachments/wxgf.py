@@ -22,6 +22,8 @@ JPEG_QUALITY = 95
 FFMPEG_TIMEOUT = 15
 # The first VPS sits after the header and an optional ICC profile; real files place it within the first kilobyte.
 MAX_HEADER_BYTES = 65536
+# HEVC level 6.2 tops out at 8192 x 4320; one side above 16384 is never a real photo.
+MAX_SIDE = 16384
 VPS, SPS, PPS = 32, 33, 34
 FFMPEG_PATHS = ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg")
 
@@ -40,6 +42,7 @@ class HevcStill:
     chroma_bits: int
     width: int
     height: int
+    coded: tuple[int, int]
 
     def annex_b(self) -> bytes:
         """The picture as an Annex B byte stream with four-byte start codes."""
@@ -114,6 +117,10 @@ def _parse_sps(unit: bytes) -> dict:
     if chroma == 3:
         bits.u(1)
     width, height = bits.ue(), bits.ue()
+    # Decoders allocate the coded size, before cropping, so the limits apply to it.
+    coded = (width, height)
+    if not 0 < width <= MAX_SIDE or not 0 < height <= MAX_SIDE:
+        raise BridgeError("image_dimensions_limit")
     if bits.u(1):
         left, right, top, bottom = bits.ue(), bits.ue(), bits.ue(), bits.ue()
         step_x = 1 if chroma in (0, 3) else 2
@@ -124,7 +131,7 @@ def _parse_sps(unit: bytes) -> dict:
     if width < 1 or height < 1 or luma > 16 or chroma_bits > 16:
         raise BridgeError("malformed_image")
     return {"profile_tier_level": profile_tier_level, "sub_layers": sub_layers, "chroma_format": chroma,
-            "luma_bits": luma, "chroma_bits": chroma_bits, "width": width, "height": height}
+            "luma_bits": luma, "chroma_bits": chroma_bits, "width": width, "height": height, "coded": coded}
 
 
 def parse(raw: bytes, *, max_pixels: int) -> HevcStill:
@@ -152,7 +159,7 @@ def parse(raw: bytes, *, max_pixels: int) -> HevcStill:
         # nuh_layer_id other than zero carries an extra layer such as alpha.
         raise BridgeError("unsupported_image_format")
     facts = _parse_sps(sps[0])
-    if facts["width"] * facts["height"] > max_pixels:
+    if facts["coded"][0] * facts["coded"][1] > max_pixels:
         raise BridgeError("image_dimensions_limit")
     return HevcStill(vps[0], sps[0], tuple(pps), tuple(slices), **facts)
 
@@ -256,7 +263,7 @@ def _with_ffmpeg(path: str, still: HevcStill) -> Image.Image:
     return image
 
 
-def decode(raw: bytes, *, max_pixels: int) -> tuple[bytes, int, int]:
+def decode(raw: bytes, *, max_pixels: int, max_raster_bytes: int | None = None) -> tuple[bytes, int, int]:
     """Return (JPEG bytes, width, height) for one WXGF still image.
 
     Tries pillow-heif, then ffmpeg. Raises wxgf_decoder_unavailable when neither
@@ -266,6 +273,9 @@ def decode(raw: bytes, *, max_pixels: int) -> tuple[bytes, int, int]:
     image_decode_timeout.
     """
     still = parse(raw, max_pixels=max_pixels)
+    # Same raster budget as the static-image path: four bytes per pixel, checked before any decoder runs.
+    if max_raster_bytes is not None and still.coded[0] * still.coded[1] * 4 > max_raster_bytes:
+        raise BridgeError("decoded_image_too_large")
     attempts = [(fn, found) for fn, found in ((_with_pillow_heif, _pillow_heif()), (_with_ffmpeg, _ffmpeg())) if found]
     if not attempts:
         raise BridgeError("wxgf_decoder_unavailable")

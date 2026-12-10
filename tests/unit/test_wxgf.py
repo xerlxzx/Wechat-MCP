@@ -169,6 +169,26 @@ def test_dimensions_are_checked_before_any_decoder_runs(monkeypatch):
         module.decode(wxgf(), max_pixels=SIZE[0] * SIZE[1] - 1)
 
 
+def test_raster_budget_is_checked_before_any_decoder_runs(monkeypatch):
+    from wechat_bridge.attachments import wxgf as module
+    from wechat_bridge.attachments.images import decode_image
+    monkeypatch.setattr(module, "_pillow_heif", lambda: pytest.fail("decoder ran"))
+    with pytest.raises(BridgeError, match="^decoded_image_too_large$"):
+        module.decode(wxgf(), max_pixels=10**6, max_raster_bytes=SIZE[0] * SIZE[1] * 4 - 1)
+    with pytest.raises(BridgeError, match="^decoded_image_too_large$"):
+        decode_image(io.BytesIO(wxgf()), material=None, max_bytes=len(wxgf()) + 10)
+
+
+def test_coded_size_and_side_limits_apply_before_cropping(monkeypatch):
+    from wechat_bridge.attachments import wxgf as module
+    monkeypatch.setattr(module, "MAX_SIDE", SIZE[0] - 1)
+    with pytest.raises(BridgeError, match="^image_dimensions_limit$"):
+        module.parse(wxgf(), max_pixels=10**6)
+    monkeypatch.setattr(module, "MAX_SIDE", 16384)
+    still = module.parse(wxgf(), max_pixels=10**6)
+    assert still.coded[0] * still.coded[1] >= still.width * still.height
+
+
 def test_truncated_parameter_set_is_malformed():
     from wechat_bridge.attachments import wxgf as module
     parts = units(annex_b())
