@@ -93,6 +93,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 - A truncated or malformed `Info.plist`, or one whose root is not a
   dictionary, now gives `source_version_unavailable` instead of an
   unhandled exception.
+- The MCP server now reports the installed package version. It reported
+  `0.1.1` before.
 
 ## [0.1.2] - 2026-10-24
 

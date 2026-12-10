@@ -173,3 +173,17 @@ def test_resource_failures_keep_safe_codes_without_traceback_or_private_path(tmp
         assert private_path not in caplog.text
         assert 'Traceback' not in caplog.text
     asyncio.run(scenario())
+
+
+def test_server_version_comes_from_package_metadata(tmp_path):
+    import tomllib
+    from importlib import metadata
+    from pathlib import Path
+    from wechat_bridge.mcp.server import create_server
+    case, _ = service_case(tmp_path)
+    pyproject = tomllib.loads((Path(__file__).parents[2] / 'pyproject.toml').read_text(encoding='utf-8'))
+
+    async def scenario():
+        async with Client(create_server(case.config, watch=False)) as client:
+            return client.server_info.version
+    assert asyncio.run(scenario()) == metadata.version('wechat-bridge') == pyproject['project']['version']
