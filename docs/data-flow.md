@@ -92,7 +92,7 @@ Steps 6 and 7 run at query time and never touch the source databases.
 
 - **Owner:** `adapters/` (`wechat_4_1`, `schema`, `messages`, `replies`,
   `identity`, `wire`).
-- **Does:** checks the installed build (270102 or 270135 of 4.1.15), observes
+- **Does:** checks the installed build (270102 or 270135 of 4.1.15, or 270348 of 4.2.0), observes
   each schema against a whitelist, decodes message content (including
   Zstandard text, XML and protobuf), and derives opaque IDs
   (`<kind>_<64 hex>`) with keyed HMAC-SHA256 from the secret in `identity.json`.

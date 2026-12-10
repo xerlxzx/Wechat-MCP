@@ -41,9 +41,9 @@ def proof_case(tmp_path):
     return ProofCase(cfg,ProofSelection(samples,expectation_basis='synthetic_fixture',build='270102'),image)
 
 
-def installed_build(monkeypatch,tmp_path,build='270102'):
+def installed_build(monkeypatch,tmp_path,build='270102',version='4.1.15'):
     """Pin the 'installed' WeChat build so live-scope proofs don't read this host's app."""
     import plistlib
     from wechat_bridge.adapters import wechat_4_1
-    path=tmp_path/'Info.plist';path.write_bytes(plistlib.dumps({'CFBundleShortVersionString':'4.1.15','CFBundleVersion':build}))
+    path=tmp_path/'Info.plist';path.write_bytes(plistlib.dumps({'CFBundleShortVersionString':version,'CFBundleVersion':build}))
     monkeypatch.setattr(wechat_4_1,'INFO_PLIST',path)

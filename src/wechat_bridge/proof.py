@@ -246,7 +246,7 @@ def run_proof(config, selection: ProofSelection) -> ProofReport:
         adapter = open_adapter(config, build=selection.build if synthetic else None)
         if not synthetic and selection.build is not None and selection.build != adapter.build:
             raise BridgeError("unsupported_build")
-        versions |= {"wechat": "4.1.15", "build": adapter.build, "adapter": adapter.version}
+        versions |= {"wechat": adapter.wechat_version, "build": adapter.build, "adapter": adapter.version}
         with adapter._open("contact/contact.db") as reader:
             versions["sqlcipher"] = reader.cipher_version
             versions["sqlite"] = reader.lib.sqlite3_libversion().decode()

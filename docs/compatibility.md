@@ -10,7 +10,7 @@ differs.
 | Component | Version |
 | --- | --- |
 | macOS | 27.0, arm64 |
-| WeChat | 4.1.15, builds 270102 and 270135 |
+| WeChat | 4.1.15 builds 270102 and 270135; 4.2.0 build 270348 |
 | Python | 3.14.6 |
 | Native SQLCipher / SQLite | 4.19.0 community / 3.53.4 (checksum-verified source build) |
 | Archive SQLite | 3.53.3 (Python's bundled engine) |
@@ -20,9 +20,11 @@ differs.
 `select_adapter` (`src/wechat_bridge/adapters/wechat_4_1.py`) gates support in
 three steps:
 
-1. The installed app's `CFBundleShortVersionString` must be `4.1.15`, and its
-   `CFBundleVersion` must be in `SUPPORTED_BUILDS` (`270102`, `270135`).
-   Otherwise the adapter raises `unsupported_build`.
+1. The installed app's `CFBundleVersion` must be in `SUPPORTED_RELEASES`, and
+   its `CFBundleShortVersionString` must equal the version bound to that build:
+   `270102` and `270135` with `4.1.15`, `270348` with `4.2.0`. A mixed pair
+   (for example `4.2.0` with `270135`) is refused. Otherwise the adapter raises
+   `unsupported_build`.
 2. The required tables and columns must match the explicit mappings, and the
    rowid and primary-key identity constraints must hold. Otherwise the adapter
    raises `unsupported_schema`.
@@ -46,6 +48,41 @@ adapter now accepts the build on this evidence, gathered with ordinary reads:
 
 Not re-checked for 270135: media formats, message-type coverage and the LLDB
 setup capture. A future setup on this build needs its own revalidation.
+
+### Version 4.2.0, build 270348 (observed 10 December 2026, provisional)
+
+WeChat auto-updated from 4.1.15 to 4.2.0 build 270348 (update date unknown),
+and refresh failed closed with `unsupported_build`, leaving the last
+generation active. The adapter now accepts this exact version and build pair
+**provisionally**, on this evidence, gathered with ordinary reads:
+
+- All required databases: every table, column, declared type, primary key and
+  rowid alias matched the schemas recorded under 4.1.15. The comparison ran
+  the package's own `inspect_schema`.
+- `select_adapter`'s required-mapping and rowid checks pass, with
+  `parse_status` `ok`.
+- Saved keys still verify for every required database, with no setup rerun.
+- A full `archive-refresh` completes with adapter status `ok`.
+
+At first no database write by 4.2.0 had happened, so the comparison showed
+only that the files 4.1.15 left behind still pass. After 4.2.0 was opened and
+synced on the same account, the checks were repeated:
+
+- 4.2.0 wrote the contact, session, message-shard and message-resource
+  databases, and no new account folder or data store appeared.
+- Saved keys still verify, and every required table, column, declared type,
+  primary key and rowid alias still matches 4.1.15.
+- `archive-refresh` imported the new messages with adapter status `ok`. One
+  attempt during the sync stopped with `source_changed` and kept the previous
+  generation, as designed; the next attempt completed.
+- New text messages parse as text. The new unsupported records are system and
+  app message types that were already unsupported under 4.1.15.
+- A new image thumbnail decodes as JPEG with `direct_mapping_and_size`
+  verification. Its original was not local (`attachment_not_local`).
+
+Not checked for 270348: retrieval of an original image or an ordinary file
+written by 4.2.0 (none was local), and the LLDB setup capture. Use 4.2.0 only
+with keys saved before the update.
 
 ## Format support
 

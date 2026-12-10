@@ -9,7 +9,7 @@ structural code change.
 flowchart LR
     S[setup/<br/>one-time key capture] -.keys.json.-> K
     D[(WeChat SQLCipher DBs + WAL)] --> K[source/<br/>discovery · keys · reader]
-    K --> A[adapters/<br/>builds 270102 · 270135 mappings]
+    K --> A[adapters/<br/>builds 270102 · 270135 · 270348 mappings]
     A --> R[archive/<br/>generations · reconcile · watcher]
     R --> I[search/<br/>index · repository · cursor]
     F[(WeChat media files)] --> T[attachments/<br/>mapping · resolver · images]
@@ -29,7 +29,7 @@ invariant; read it before editing the module.
 | Package | Responsibility | Key modules |
 | --- | --- | --- |
 | `source/` | Lowest layer above `core/`. Inventory DB identities without decrypting; hold exact per-database keys; run read-only, query-only, authorizer-restricted, deadline-bounded SQLCipher transactions. Never merges WAL pages manually. | `discovery`, `keys`, `native` (ctypes bindings), `reader` |
-| `adapters/` | Interpret source rows for the supported builds only (`SUPPORTED_BUILDS` in `adapters/wechat_4_1.py`: 270102 and 270135 of WeChat 4.1.15). Bounded schema observation and identifier whitelisting; decode messages, replies, protobuf wire data; derive stable opaque IDs from a private persisted identity secret. Unmapped/malformed records keep their source identity and are reported, never dropped. | `wechat_4_1`, `schema`, `messages`, `replies`, `identity`, `wire`, `models` |
+| `adapters/` | Interpret source rows for the supported builds only (`SUPPORTED_RELEASES` in `adapters/wechat_4_1.py`: 270102 and 270135 of WeChat 4.1.15, 270348 of WeChat 4.2.0). Bounded schema observation and identifier whitelisting; decode messages, replies, protobuf wire data; derive stable opaque IDs from a private persisted identity secret. Unmapped/malformed records keep their source identity and are reported, never dropped. | `wechat_4_1`, `schema`, `messages`, `replies`, `identity`, `wire`, `models` |
 | `archive/` | Private owner-only SQLite archive (separate from the source). Full bounded reconciliation into a *generation*; publish only a complete, stable-source generation via one atomic pointer. Failed/interrupted imports keep the prior generation; current + previous are retained. | `store`, `importer`, `reconcile`, `watcher` |
 | `search/` | FTS index built inside the import transaction; NFKC/casefold literal substring matching over Unicode unigrams/bigrams; small indexed queries with no decryption or import at query time; authenticated opaque cursors bound to method, filters, limit and a pinned generation. | `index`, `tokenize`, `repository`, `cursor` |
 | `attachments/` | Exact resource/hardlink joins on tested layouts; no-follow descriptor reads pinned beneath the account's media roots with size/digest/streaming SHA-256 checks; static image decoding; Media key material is separate from database keys. | `mapping`, `resolver`, `images`, `models` |

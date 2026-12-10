@@ -11,13 +11,14 @@ def test_untested_build_is_explicitly_unsupported(tmp_path):
         open_adapter(cfg, build="270103")
 
 
-@pytest.mark.parametrize("build", ["270102", "270135"])
-def test_schema_identical_builds_are_supported(tmp_path, build):
+@pytest.mark.parametrize("build,version", [("270102", "4.1.15"), ("270135", "4.1.15"), ("270348", "4.2.0")])
+def test_schema_identical_builds_are_supported(tmp_path, build, version):
     from wechat_bridge.adapters.wechat_4_1 import open_adapter
-    assert open_adapter(account_case(tmp_path), build=build).build == build
+    adapter = open_adapter(account_case(tmp_path), build=build)
+    assert (adapter.build, adapter.wechat_version) == (build, version)
 
 
-@pytest.mark.parametrize("build", ["270101", "270134", "270136", "", "270102 "])
+@pytest.mark.parametrize("build", ["270101", "270134", "270136", "270347", "270349", "", "270102 "])
 def test_neighbouring_builds_stay_unsupported(tmp_path, build):
     from wechat_bridge.adapters.wechat_4_1 import open_adapter
     with pytest.raises(BridgeError, match="unsupported_build"):
@@ -122,12 +123,14 @@ def test_mismatched_verified_entry_cannot_shadow_another_databases_key(tmp_path)
     assert adapter._keys[contact.database_id].relative_path == "contact/contact.db"
 
 
-@pytest.mark.parametrize("build,ok", [("270135", True), ("270136", False)])
-def test_installed_build_gates_live_adapter(tmp_path, monkeypatch, build, ok):
+@pytest.mark.parametrize("version,build,ok", [
+    ("4.1.15", "270135", True), ("4.1.15", "270136", False), ("4.2.0", "270348", True),
+    ("4.2.0", "270135", False), ("4.1.15", "270348", False), ("4.2.1", "270348", False)])
+def test_installed_build_gates_live_adapter(tmp_path, monkeypatch, version, build, ok):
     from tests.support.proof import installed_build
     from wechat_bridge.adapters.wechat_4_1 import open_adapter
     cfg = account_case(tmp_path)
-    installed_build(monkeypatch, tmp_path, build)
+    installed_build(monkeypatch, tmp_path, build, version)
     if ok:
         assert open_adapter(cfg).build == build
     else:

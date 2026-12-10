@@ -6,6 +6,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## [Unreleased]
 
+### Added
+
+- Provisional support for WeChat 4.2.0 build 270348. Its required tables and
+  columns match 4.1.15, and text and image thumbnails written by 4.2.0 import
+  and decode. Original images, ordinary files and setup on 4.2.0 are not yet
+  validated. Each supported build is now bound to its exact version string,
+  and a mixed version and build pair is refused with `unsupported_build`. See
+  `docs/compatibility.md`.
+
 ## [0.1.2] - 2026-10-24
 
 ### Fixed

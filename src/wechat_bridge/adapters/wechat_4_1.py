@@ -1,4 +1,4 @@
-"""Explicit column mappings observed on 4.1.15 builds 270102 and 270135.
+"""Explicit column mappings observed on 4.1.15 builds 270102 and 270135 and 4.2.0 build 270348.
 
 Source usernames and membership come from structured records. Unknown formats
 retain diagnostics rather than inferred relationships.
@@ -21,10 +21,14 @@ from .models import Contact, Conversation, Membership, SourceRef
 from .schema import SchemaDescriptor, MSG_TABLE, inspect_schema
 from .wire import parse_fields
 
-ADAPTER_VERSION = "wechat-4.1.15-270102-270135-v2"
+ADAPTER_VERSION = "wechat-4.1.15-4.2.0-270102-270135-270348-v3"
 # 270135 (auto-update, 14 Oct 2026) was accepted on evidence that every required
-# table and column is identical to 270102; see docs/compatibility.md.
-SUPPORTED_BUILDS = frozenset({"270102", "270135"})
+# table and column is identical to 270102. 4.2.0 build 270348 is accepted
+# provisionally: its required schemas match after 4.2.0 wrote to them, but
+# original images, files and setup are unverified; see docs/compatibility.md. Each build is bound to its exact version
+# string, and a mixed pair is rejected.
+SUPPORTED_RELEASES = {"270102": "4.1.15", "270135": "4.1.15", "270348": "4.2.0"}
+SUPPORTED_BUILDS = frozenset(SUPPORTED_RELEASES)
 INFO_PLIST = Path("/Applications/WeChat.app/Contents/Info.plist")
 CONTACT = {"id": "INTEGER", "username": "TEXT", "nick_name": "TEXT", "remark": "TEXT"}
 ROOM = {"id": "INTEGER", "username": "TEXT", "owner": "TEXT", "ext_buffer": "BLOB"}
@@ -78,6 +82,7 @@ def select_adapter(build: str, schemas: tuple[SchemaDescriptor, ...]):
         if any(t.name.startswith("Msg_") and not MSG_TABLE.fullmatch(t.name) for t in schema.tables):
             raise BridgeError("unsupported_schema")
     adapter = Wechat41Adapter(build, schemas)
+    adapter.wechat_version = SUPPORTED_RELEASES[build]
     contact = by_path["contact/contact.db"]
     if (not contact.table("chatroom_member") or not contact.table("chatroom_member").has(MEMBER)
             or any(n not in KNOWN_CONTACT_COLUMNS for n, _ in contact.table("contact").columns)):
@@ -107,9 +112,9 @@ def open_adapter(config: Config, *, build: str | None = None):
         try:
             with INFO_PLIST.open("rb") as stream:
                 info = plistlib.load(stream)
-            if info.get("CFBundleShortVersionString") != "4.1.15":
-                raise BridgeError("unsupported_build")
             build = info.get("CFBundleVersion")
+            if not isinstance(build, str) or SUPPORTED_RELEASES.get(build) != info.get("CFBundleShortVersionString"):
+                raise BridgeError("unsupported_build")
         except (OSError, plistlib.InvalidFileException):
             raise BridgeError("source_version_unavailable") from None
     inventory = discover(config)
@@ -138,7 +143,7 @@ def open_adapter(config: Config, *, build: str | None = None):
 
 
 class Wechat41Adapter:
-    """Maps WeChat 4.1.15 tables to archive records. Reads are bounded and read-only; callers use open_adapter."""
+    """Maps WeChat 4.1.15 and 4.2.0 tables to archive records. Reads are bounded and read-only; callers use open_adapter."""
     version = ADAPTER_VERSION
 
     def __init__(self, build, schemas):
