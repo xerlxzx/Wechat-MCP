@@ -89,7 +89,23 @@ _GROUPS = {
         "wxgf_decode_failed", "internal_error"),
 }
 
-ERROR_ACTIONS = {code: action for action, codes in _GROUPS.items() for code in codes}
+# The send path (send/). No send code maps to retry_later: a send is never retried automatically.
+_SEND_GROUPS = {
+    "fix_request": ("invalid_text", "refused_recipient_mismatch"),
+    "install_requirements": ("send_helper_unavailable",),
+    "ask_user": (
+        "send_disabled", "send_confirmation_unavailable", "invalid_send_allowlist", "refused_recipient_not_allowed",
+        "refused_recipient_unnamed", "refused_recipient_ambiguous", "refused_conversation_blocked",
+        "refused_no_accessibility", "refused_wechat_not_running", "refused_wechat_ambiguous", "refused_wrong_account",
+        "refused_wechat_not_frontmost", "refused_target_obscured", "refused_no_window", "refused_chat_pane_unavailable",
+        "refused_chat_not_in_list", "refused_chat_ambiguous", "refused_row_not_visible", "refused_draft_present"),
+    "stop_and_report": (
+        "send_cancelled", "throttled", "duplicate_send", "refused_busy", "send_log_unavailable",
+        "refused_account_unverified", "refused_state_changed", "refused_send_control_not_found",
+        "refused_ui_unavailable", "refused_wrong_chat", "refused_composer_mismatch", "send_helper_untrusted"),
+}
+
+ERROR_ACTIONS = {code: action for groups in (_GROUPS, _SEND_GROUPS) for action, codes in groups.items() for code in codes}
 
 
 def for_error(code: str, *, setup_allowed: bool | None = None) -> str:

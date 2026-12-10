@@ -1,0 +1,173 @@
+"""Send checks: the user-edited allowlist, the live recipient lookup and the account check."""
+import json
+import os
+from types import SimpleNamespace
+import subprocess
+
+import pytest
+
+from wechat_bridge.core.config import write_private_json
+from wechat_bridge.core.errors import BridgeError
+from wechat_bridge.send import account, allowlist
+from wechat_bridge.send.recipient import resolve_recipient
+
+CONV = 'conversation_' + 'a' * 64
+OTHER = 'conversation_' + 'b' * 64
+
+
+def code(callable_):
+    with pytest.raises(BridgeError) as info:
+        callable_()
+    return info.value.code
+
+
+def state(tmp_path, **extra):
+    directory = tmp_path / 'state'
+    write_private_json(directory / 'config.json', {'version': 1, 'account_root': '/x', 'sqlcipher_library': '/y'} | extra)
+    return SimpleNamespace(state_dir=directory, account_root=tmp_path / 'xwechat_files' / 'acct-a')
+
+
+# Allowlist ---------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize('extra', [{}, {'send_allowed_conversations': []}, {'send_allowed_conversations': None}])
+def test_no_list_or_an_empty_list_allows_every_conversation(tmp_path, extra):
+    config = state(tmp_path, **extra)
+    allowlist.check_allowed(config, CONV)
+    assert allowlist.allowlist_status(config) == {'allowlist': 'none', 'allowed_conversation_count': None}
+
+
+def test_a_set_list_refuses_other_conversations(tmp_path):
+    config = state(tmp_path, send_allowed_conversations=[CONV])
+    allowlist.check_allowed(config, CONV)
+    assert code(lambda: allowlist.check_allowed(config, OTHER)) == 'refused_recipient_not_allowed'
+    assert allowlist.allowlist_status(config) == {'allowlist': 'set', 'allowed_conversation_count': 1}
+
+
+@pytest.mark.parametrize('value', ['conversation_' + 'a' * 64, [CONV, 5], ['contact_' + 'a' * 64], {'a': 1},
+                                   [CONV.upper()], [CONV] * 1001])
+def test_a_malformed_list_refuses_every_send(tmp_path, value):
+    config = state(tmp_path, send_allowed_conversations=value)
+    assert code(lambda: allowlist.check_allowed(config, CONV)) == 'invalid_send_allowlist'
+    assert allowlist.allowlist_status(config)['allowlist'] == 'invalid'
+
+
+def test_a_malformed_list_leaves_load_config_working(tmp_path, source_root):
+    from wechat_bridge.core.config import create_config, load_config
+    config = create_config(tmp_path / 'state', source_root, repo_root=tmp_path / 'repo')
+    path = config.state_dir / 'config.json'
+    data = json.loads(path.read_text()) | {'send_allowed_conversations': 'nonsense'}
+    write_private_json(path, data)
+    assert load_config(config.state_dir).account_root == config.account_root
+
+
+def test_create_config_never_rewrites_an_existing_config_with_a_list(tmp_path, source_root):
+    from wechat_bridge.core.config import create_config
+    config = create_config(tmp_path / 'state', source_root, repo_root=tmp_path / 'repo')
+    path = config.state_dir / 'config.json'
+    write_private_json(path, json.loads(path.read_text()) | {'send_allowed_conversations': [CONV]})
+    before = path.read_bytes()
+    create_config(tmp_path / 'state', source_root, repo_root=tmp_path / 'repo')
+    create_config(tmp_path / 'state', repo_root=tmp_path / 'repo')
+    assert path.read_bytes() == before
+
+
+def test_no_code_path_writes_the_allowlist():
+    """Only send/allowlist.py names the key, and it never writes; no CLI command or tool touches it."""
+    import ast
+    from pathlib import Path
+    import wechat_bridge
+    package = Path(wechat_bridge.__file__).parent
+    naming = sorted(p.relative_to(package).as_posix() for p in package.rglob('*.py')
+                    if allowlist.KEY in p.read_text(encoding='utf-8'))
+    assert naming == ['send/allowlist.py']
+    tree = ast.parse((package / 'send/allowlist.py').read_text(encoding='utf-8'))
+    called = {getattr(n.func, 'id', None) or getattr(n.func, 'attr', None) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    assert not called & {'write_private_json', 'write', 'write_text', 'write_bytes', 'open', 'replace', 'dump'}
+
+
+def test_cli_and_tools_have_no_allowlist_argument():
+    from wechat_bridge.cli import build_parser
+    parser = build_parser()
+    commands = parser._subparsers._group_actions[0].choices
+    options = {o for p in commands.values() for a in p._actions for o in a.option_strings}
+    assert not {o for o in options if 'allow' in o}
+
+
+# Recipient lookup --------------------------------------------------------------------------------------------------
+
+def test_live_lookup_counts_entities_and_reads_the_databases_each_call(tmp_path):
+    from tests.support.schemas import account_case, CHAT
+    from tests.support.encrypted import Engine
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = account_case(tmp_path)
+    conversations = {c.source_username: c for c in open_adapter(cfg).conversations()}
+    group = resolve_recipient(cfg, conversations[CHAT].conversation_id)
+    assert (group.display_name, group.kind, group.name_count) == ('Fictional group', 'group', 1)
+    alice = resolve_recipient(cfg, conversations['fictional-alice'].conversation_id)
+    # A second contact with the same name and no conversation still counts.
+    assert (alice.display_name, alice.kind, alice.name_count) == ('Same name', 'direct', 2)
+    with Engine(cfg.account_root / 'db_storage/contact/contact.db') as w:
+        w.run("INSERT INTO contact VALUES(4,'fictional-carol','Fictional group','')")
+    assert resolve_recipient(cfg, conversations[CHAT].conversation_id).name_count == 2
+    assert code(lambda: resolve_recipient(cfg, OTHER)) == 'conversation_not_found'
+
+
+def test_lookup_closes_the_adapter_on_failure():
+    closed = []
+
+    class Adapter:
+        def conversations(self): raise BridgeError('source_busy')
+        def contacts(self): return []
+        def close(self): closed.append(True)
+    assert code(lambda: resolve_recipient(None, CONV, open_adapter=lambda c: Adapter())) == 'source_busy'
+    assert closed == [True]
+
+
+# Account check -----------------------------------------------------------------------------------------------------
+
+def lsof(stdout: bytes, returncode=0, calls=None):
+    def run(args, **kwargs):
+        if calls is not None:
+            calls.append((args, kwargs))
+        return subprocess.CompletedProcess(args, returncode, stdout, b'')
+    return run
+
+
+def test_account_check_passes_when_the_process_holds_the_configured_databases(tmp_path):
+    config = state(tmp_path)
+    ours = os.fsencode(config.account_root / 'db_storage/message/message_0.db')
+    calls = []
+    account.check_account(config, 77, runner=lsof(b'p77\nfcwd\nn/\nf12\nn' + ours + b'\n', calls=calls))
+    args, kwargs = calls[0]
+    assert args[0] == '/usr/sbin/lsof' and args[args.index('-p') + 1] == '77'
+    assert str(config.account_root) not in ' '.join(args)   # only the pid goes on argv
+    assert kwargs['env']['PATH'].startswith('/usr/bin')
+
+
+@pytest.mark.parametrize('names', [
+    [b'/usr/lib/libz.dylib'],                                           # no database of any account
+    [b'{other}/db_storage/message/message_0.db'],                       # another account only
+    [b'{ours}/db_storage/x.db', b'{other}/db_storage/message/message_0.db'],   # both: refuse
+    [b'{ours}-suffix/db_storage/x.db'],                                 # a lookalike folder name
+])
+def test_account_check_refuses_the_wrong_account(tmp_path, names):
+    config = state(tmp_path)
+    ours = os.fsencode(config.account_root); other = os.fsencode(config.account_root.parent / 'acct-b')
+    lines = b''.join(b'n' + n.replace(b'{ours}', ours).replace(b'{other}', other) + b'\n' for n in names)
+    assert code(lambda: account.check_account(config, 77, runner=lsof(b'p77\n' + lines))) == 'refused_wrong_account'
+
+
+@pytest.mark.parametrize('runner', [lsof(b'', 1), lsof(b'p77\n'), lsof(None)])
+def test_account_check_fails_closed_on_an_unclear_answer(tmp_path, runner):
+    assert code(lambda: account.check_account(state(tmp_path), 77, runner=runner)) == 'refused_account_unverified'
+
+
+@pytest.mark.parametrize('pid', [0, -1, None, True, '77'])
+def test_account_check_needs_a_real_pid(tmp_path, pid):
+    assert code(lambda: account.check_account(state(tmp_path), pid, runner=lsof(b'n/x\n'))) == 'refused_account_unverified'
+
+
+def test_account_check_timeout_is_unverified(tmp_path):
+    def run(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, 10)
+    assert code(lambda: account.check_account(state(tmp_path), 77, runner=run)) == 'refused_account_unverified'
