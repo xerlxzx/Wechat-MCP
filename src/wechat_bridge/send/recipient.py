@@ -1,8 +1,8 @@
 """Live recipient lookup for the send path: the one place that reads contacts and conversations for a send.
 
-It reads the source databases at call time, never a stored copy, so a contact or group added since the last
-read is counted. When the live read layer lands, rebind `resolve_recipient` to it; the sender only needs the
-returned `Recipient`.
+It reads through the live layer (search/live.py) at call time, never a stored copy, so a contact or group added
+since the last read is counted. It runs outside the read tools' call budget and retries: a send is never
+retried.
 """
 from dataclasses import dataclass, field
 
@@ -17,31 +17,30 @@ class Recipient:
     name_count: int
 
 
-def resolve_recipient(config, conversation_id: str, *, open_adapter=None) -> Recipient:
+def resolve_recipient(config, conversation_id: str, *, repository=None, adapter_factory=None) -> Recipient:
     """Resolve one conversation ID from the live databases.
 
     name_count counts distinct accounts (usernames), not rows: every contact or conversation whose display name,
     remark or nickname equals the conversation's display name. This includes contacts that have no chat and so
     never show in WeChat's chat list. The target itself counts once, so a unique name gives 1.
-    Raises conversation_not_found, plus the adapter's own open and read codes.
+    repository is the live layer to read through (the MCP server passes its own, so the caches are shared); without
+    it a new one is made. Raises conversation_not_found, plus the live layer's open and read codes.
     """
-    if open_adapter is None:
-        from ..adapters.wechat_4_1 import open_adapter
-    adapter = open_adapter(config)
-    try:
-        conversations = list(adapter.conversations())
-        contacts = list(adapter.contacts())
-    finally:
-        adapter.close()
-    matches = [c for c in conversations if c.conversation_id == conversation_id]
+    if repository is None:
+        from ..search.live import LiveRepository
+        repository = LiveRepository(config, adapter_factory=adapter_factory)
+    conversations, contacts = repository.directory()
+    matches = [c for c in conversations if c["conversation_id"] == conversation_id]
     if len(matches) != 1:
         raise BridgeError("conversation_not_found")
     record = matches[0]
-    name = record.display_name if isinstance(record.display_name, str) and record.display_name else None
+    display = record.get("display_name")
+    name = display if isinstance(display, str) and display else None
     count = 0
     if name is not None:
-        holders = {c.source_username for c in conversations if c.display_name == name}
-        holders |= {c.source_username for c in contacts if name in (c.display_name, c.remark, c.nickname)}
-        holders.add(record.source_username)
+        holders = {c["source_username"] for c in conversations if c.get("display_name") == name}
+        holders |= {c["source_username"] for c in contacts
+                    if name in (c.get("display_name"), c.get("remark"), c.get("nickname"))}
+        holders.add(record["source_username"])
         count = len(holders)
-    return Recipient(name, record.kind, count)
+    return Recipient(name, record.get("kind"), count)

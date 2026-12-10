@@ -163,14 +163,18 @@ def test_an_off_screen_duplicate_refuses_before_any_ui_step(tmp_path):
     assert driver.calls == []
 
 
-def test_lookup_closes_the_adapter_on_failure():
+def test_lookup_closes_the_adapter_on_failure(tmp_path):
+    from tests.support.schemas import account_case
+    cfg = account_case(tmp_path)
     closed = []
 
     class Adapter:
+        config, inventory = cfg, SimpleNamespace(databases=())
         def conversations(self): raise BridgeError('source_busy')
-        def contacts(self): return []
+        def contacts(self): return iter(())
+        def _rooms(self): return None
         def close(self): closed.append(True)
-    assert code(lambda: resolve_recipient(None, CONV, open_adapter=lambda c: Adapter())) == 'source_busy'
+    assert code(lambda: resolve_recipient(cfg, CONV, adapter_factory=lambda c: Adapter())) == 'source_busy'
     assert closed == [True]
 
 

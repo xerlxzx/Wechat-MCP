@@ -342,8 +342,10 @@ def create_server(config, *, watch=True, state_dir=None, enable_send=False, send
     if enable_send:
         # Imported only here, so a default server never loads the send package (tests/unit/test_send_layering.py).
         from ..send.tool import register_send
+        # The recipient check reads through the same live repository, but never through service.run: no
+        # call budget and no retry for a send.
         register_send(server, allowed_arguments, lambda: service.get().config, metadata=_metadata, error=_error,
-                      driver=send_driver, prepare=send_driver is None)
+                      driver=send_driver, prepare=send_driver is None, get_repository=lambda: service.get().repository)
 
     return server
 

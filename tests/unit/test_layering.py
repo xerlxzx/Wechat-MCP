@@ -22,6 +22,7 @@ ALLOWED = {
 LOCAL_EXCEPTIONS = {
     ("archive/importer.py", "search"), ("archive/store.py", "search"),
     ("adapters/wechat_4_1.py", "attachments"), ("mcp/service.py", "cli"), ("mcp/server.py", "send"),
+    ("send/recipient.py", "search"),
 }
 
 

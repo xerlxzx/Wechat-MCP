@@ -42,11 +42,13 @@ def send_status(config) -> dict:
     return result
 
 
-def register_send(server, allowed_arguments, get_config, *, metadata, error, driver=None, prepare=True):
+def register_send(server, allowed_arguments, get_config, *, metadata, error, driver=None, prepare=True, get_repository=None):
     """Add `send_message`, annotated destructive and open-world so a client's permission prompt can appear on every call.
 
     get_config() returns the loaded Config or raises the blocking code, so a degraded server still starts. The
     helper build starts in the background when the config is already readable. Each call runs once: no retry.
+    get_repository() returns the server's live layer for the recipient check; it is called directly, outside the
+    read tools' call budget and retries.
     """
     holder = {"driver": driver}
     lock = threading.Lock()
@@ -78,7 +80,12 @@ def register_send(server, allowed_arguments, get_config, *, metadata, error, dri
     def run(conversation_id, recipient_name, text):
         from .sender import build_sender
         config = get_config()
-        return build_sender(config, current_driver(config)).send(conversation_id, recipient_name, text)
+        resolve = None
+        if get_repository is not None:
+            from functools import partial
+            from .recipient import resolve_recipient
+            resolve = partial(resolve_recipient, config, repository=get_repository())
+        return build_sender(config, current_driver(config), resolve=resolve).send(conversation_id, recipient_name, text)
 
     annotations = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True)
 

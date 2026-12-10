@@ -19,7 +19,7 @@ from wechat_bridge.send.recipient import Recipient
 def case(tmp_path, monkeypatch):
     from wechat_bridge.send import account, recipient
     case, _ = service_case(tmp_path)
-    monkeypatch.setattr(recipient, 'resolve_recipient', lambda cfg, cid: Recipient('Fictional group', 'group', 1))
+    monkeypatch.setattr(recipient, 'resolve_recipient', lambda cfg, cid, **kw: Recipient('Fictional group', 'group', 1))
     monkeypatch.setattr(account, 'check_account', lambda cfg, pid, runner=None: None)
     return case
 
@@ -156,3 +156,35 @@ def test_degraded_server_with_send_on_reports_the_blocking_code(tmp_path):
             assert status['read_only'] is False and status['read_only_exceptions'] == ['send']
             assert status['send'] == {'enabled': True}
     asyncio.run(scenario())
+
+
+def test_the_recipient_check_reads_live_once_outside_the_call_budget(tmp_path, monkeypatch):
+    """send_message reads through the server's live repository, with no call budget and no retry."""
+    from wechat_bridge.core import budget
+    from wechat_bridge.core.errors import BridgeError
+    from wechat_bridge.mcp.server import create_server
+    from wechat_bridge.mcp.service import ToolService
+    from wechat_bridge.search.live import LiveRepository
+    from wechat_bridge.send import account
+    case, _ = service_case(tmp_path)
+    monkeypatch.setattr(account, 'check_account', lambda cfg, pid, runner=None: None)
+    made, seen, runs = [], [], []
+    init, run = LiveRepository.__init__, ToolService.run
+    monkeypatch.setattr(LiveRepository, '__init__', lambda self, *a, **kw: made.append(self) or init(self, *a, **kw))
+    monkeypatch.setattr(ToolService, 'run', lambda self, callback: runs.append(1) or run(self, callback))
+
+    def directory(self):
+        seen.append((self, budget.deadline()))
+        raise BridgeError('source_busy')  # A transient code that the read tools would retry.
+    monkeypatch.setattr(LiveRepository, 'directory', directory)
+
+    async def scenario():
+        server = create_server(case.config, watch=False, enable_send=True, send_driver=Fake())
+        async with Client(server) as client:
+            chat = await group_id(client)
+            runs.clear()
+            reply = await client.call_tool('send_message', {'conversation_id': chat, 'recipient_name': 'Fictional group',
+                                                            'text': 'hi'})
+            assert reply.is_error and reply.structured_content['error'] == 'source_busy', reply.structured_content
+    asyncio.run(scenario())
+    assert len(made) == 1 and seen == [(made[0], None)] and runs == []

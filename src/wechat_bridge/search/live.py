@@ -893,6 +893,18 @@ class LiveRepository:
             finally:
                 self._keep_hardlinks(adapter, hardlinks)
 
+    # ---- send ---------------------------------------------------------------------------------------------------
+
+    def directory(self) -> tuple:
+        """(conversation records, contact records) as the databases hold them now, for the send recipient check.
+
+        Served from the caches keyed on contact.db and session.db, so a contact added since the last read is
+        seen. The records keep source usernames: they are for in-process checks and never leave the process.
+        """
+        with self._source() as adapter:
+            contacts, people = self._people(adapter)
+            return people['records'], contacts['records']
+
     # ---- sql ----------------------------------------------------------------------------------------------------
 
     def sql(self, query: str, *, database: str | None = None, conversation_id: str | None = None, raw: bool = False) -> dict:
