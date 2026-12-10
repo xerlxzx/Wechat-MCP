@@ -1,4 +1,6 @@
 """Exact resource joins and tested hardlink/layout mappings; no filename search."""
+from array import array
+from bisect import bisect_left
 from dataclasses import replace
 from datetime import UTC, datetime
 import hashlib
@@ -6,6 +8,7 @@ import os
 import re
 
 from ..adapters.identity import stable_id
+from ..adapters.wechat_4_1 import sorted_int64
 from ..adapters.wire import parse_fields
 from ..core.clock import now_utc
 from ..core.errors import BridgeError
@@ -21,38 +24,70 @@ def _field(data, number):
 
 
 _FILTERED = object()  # marker: the full hardlink read failed for this adapter
+_RANK_BITS = 24
+_RANK_MASK = (1 << _RANK_BITS) - 1
+_HASH_MASK = (1 << 39) - 1
+
+
+def _name_key(name, size):
+    """39-bit hash of a (file_name, file_size) pair; values equal under SQL = hash equal here."""
+    return hash((name, size)) & _HASH_MASK
 
 
 def _hardlinks(adapter):
-    """Lazy per-adapter maps of hardlink.db: (file_name, file_size) -> file rows and rowid -> dir2id row.
+    """Lazy per-adapter index of hardlink.db, or None to use the filtered queries.
 
-    Each table is read once in rowid order. Raw column values are the keys, so a
-    dict lookup matches the SQL equality the per-file queries used. Only the
-    columns used below are kept, because the file table can be large.
-    Returns None if a full read failed (for example one undecodable row); the
-    failure is remembered once per adapter and callers use the filtered queries.
+    file_hardlink_info_v4 is read once in rowid order into two int64 arrays: sorted
+    keys (39-bit name/size hash << 24 | position) and rowids by position, about 16
+    bytes per row. dir2id becomes a rowid -> username dict. A lookup verifies its
+    candidates with the old SQL filter, so results equal the per-file queries.
+    A failed full read (for example one undecodable row) or a table of 2**24 rows
+    or more is remembered once per adapter, and callers use the filtered queries.
     """
     maps = getattr(adapter, "_hardlink_maps", None)
     if maps is None:
         try:
-            files = {}
+            keys, rowids = array("q"), array("q")
             for row in adapter._rows("hardlink/hardlink.db", "file_hardlink_info_v4"):
-                files.setdefault((row["file_name"], row["file_size"]), []).append(
-                    {"bridge_rowid": row["bridge_rowid"], "type": row["type"], "dir1": row["dir1"], "md5": row["md5"]})
-            dirs = {row["bridge_rowid"]: row for row in adapter._rows("hardlink/hardlink.db", "dir2id")}
-            maps = (files, dirs)
-        except BridgeError:
+                if len(rowids) > _RANK_MASK:
+                    raise _TooLarge
+                keys.append((_name_key(row["file_name"], row["file_size"]) << _RANK_BITS) | len(rowids))
+                rowids.append(row["bridge_rowid"])
+            ordered = array("q", sorted_int64(keys))
+            del keys
+            dirs = {row["bridge_rowid"]: row["username"] for row in adapter._rows("hardlink/hardlink.db", "dir2id")}
+            maps = (ordered, rowids, dirs)
+        except (BridgeError, _TooLarge):
             maps = _FILTERED
         adapter._hardlink_maps = maps
     return None if maps is _FILTERED else maps
 
 
+class _TooLarge(Exception):
+    pass
+
+
 def _file_hardlinks(adapter, local, size):
-    """Hardlink rows for one file name and size in rowid order, from the maps or the filtered query."""
+    """Hardlink rows for one file name and size in rowid order, from the index or the filtered query."""
     maps = _hardlinks(adapter)
     if maps is None:
         return list(adapter._rows("hardlink/hardlink.db", "file_hardlink_info_v4", where="AND file_name=? AND file_size=?", params=(local, size)))
-    return list(maps[0].get((local, size), ()))
+    ordered, rowids, _ = maps
+    low = _name_key(local, size) << _RANK_BITS
+    start, end = bisect_left(ordered, low), bisect_left(ordered, low + (1 << _RANK_BITS))
+    candidates = sorted(rowids[k & _RANK_MASK] for k in ordered[start:end])
+    if not candidates:
+        return []
+    schema = adapter._schemas["hardlink/hardlink.db"]
+    found = []
+    with adapter._open(schema.relative_path) as reader, reader.transaction() as tx:
+        for first in range(0, len(candidates), 200):
+            chunk = candidates[first:first + 200]
+            found += tx.query("SELECT rowid AS bridge_rowid,type,dir1,md5 FROM " + schema.quote_table("file_hardlink_info_v4")
+                              + " WHERE rowid IN (" + ",".join("?" for _ in chunk) + ") AND file_name=? AND file_size=? ORDER BY rowid",
+                              (*chunk, local, size), max_rows=200)
+        adapter.observations[reader.db.database_id] = now_utc()
+    return found
 
 
 def _directories(adapter, dir1):
@@ -60,8 +95,10 @@ def _directories(adapter, dir1):
     maps = _hardlinks(adapter)
     if maps is None:
         return list(adapter._rows("hardlink/hardlink.db", "dir2id", where="AND rowid=?", params=(dir1,)))
-    directory = maps[1].get(dir1) if type(dir1) in (int, float) else None
-    return [directory] if directory is not None else []
+    dirs = maps[2]
+    if type(dir1) not in (int, float) or dir1 not in dirs:
+        return []
+    return [{"username": dirs[dir1]}]
 
 
 def attachment_refs(adapter, message):
