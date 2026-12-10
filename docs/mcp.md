@@ -228,9 +228,12 @@ chats at the side of the main window. The steps:
    with pressable rows that is a column at the side of the window. The
    message list of a chat window is as wide as its window, so it never
    qualifies.
-5. It reads the leading text of each row and looks for the one row whose text
-   is the conversation name, or starts with the name and a line break or tab.
-   Case counts. More than one match stops the helper; it does not guess.
+5. It reads the name label of each row and looks for the one row whose label
+   is the conversation name. When a row is one text with the preview and the
+   time, the text must start with the name and a line break or tab. A space
+   does not count, so `Alice` never matches `Alice Smith`. Case counts. The
+   helper stops with reason `row_ambiguous` when two rows match, or when
+   another row starts with the name and goes on. It does not guess.
 6. It presses that row once with `AXPress`. It never presses again.
 7. It waits up to 3 seconds for one more chat window whose header is the
    conversation name. A group chat header can show the member count after the

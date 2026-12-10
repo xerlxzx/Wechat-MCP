@@ -9,8 +9,10 @@ exposes no search field to Accessibility. Steps, each one checked:
    by remote element id, a bounded scan of ids 0 to ID_LIMIT.
 3. Exactly one window holds the recent-chat list: one AXList with pressable
    rows that is a side column of the window.
-4. Exactly one row's leading text equals the conversation name, or starts with
-   the name and a line break or tab. Case counts; both sides are NFC.
+4. Exactly one row's name label equals the conversation name, or (for a row
+   that is one text) starts with the name and a line break or tab. Case
+   counts; both sides are NFC. Any other row that starts with the name stops
+   the helper.
 5. One AXPress on that row. Nothing else is pressed, no value is set, and no
    window is raised, moved or closed.
 6. Within CONFIRM_SECONDS one more chat window than before the press shows a
@@ -37,8 +39,9 @@ MAX_ELEMENTS = 3000
 ROW_TEXT_DEPTH = 4
 # The recent-chat list is a column at the side of the main window. A chat window's message list is not.
 SIDE_COLUMN_RATIO = 0.6
-# What may follow the name in a row whose text also holds the preview and the time.
-ROW_SEPARATORS = ("\n", "\r", "\t", " ")
+# What may follow the name in a row whose one text also holds the preview and the time. A space is not
+# one: "Alice" must never match the row of "Alice Smith".
+ROW_SEPARATORS = ("\n", "\r", "\t")
 TEXT_ATTRIBUTES = ("AXValue", "AXTitle", "AXDescription")
 # Unicode categories that the probe counts in row texts: spaces, line and paragraph breaks, controls, format marks.
 SEPARATOR_CATEGORIES = frozenset({"Zs", "Zl", "Zp", "Cc", "Cf"})
@@ -142,19 +145,29 @@ class _Session:
         return lists[0][1]
 
     def leading_text(self, row):
-        """The first label in the row subtree (row first), NFC; editable controls are skipped."""
-        stack = [(row, 0)]
+        """The row's name label, NFC: the first label of a descendant, else the row's own label.
+
+        A row that exposes its parts gives the name label alone. A row that is one text gives
+        the whole text (name, preview and time). Editable controls are skipped.
+        """
+        stack = [(child, 1) for child in reversed(self.ax.attribute(row, "AXChildren") or []) if child is not None]
         while stack:
             element, depth = stack.pop()
             if self.ax.attribute(element, "AXRole") in EDITABLE_ROLES:
                 continue
-            for name in TEXT_ATTRIBUTES:
-                text = self.ax.attribute(element, name)
-                if isinstance(text, str) and text.strip():
-                    return _nfc(text)
+            text = self._label(element)
+            if text is not None:
+                return text
             if depth < ROW_TEXT_DEPTH:
                 children = self.ax.attribute(element, "AXChildren") or []
                 stack.extend((child, depth + 1) for child in reversed(children) if child is not None)
+        return None if self.ax.attribute(row, "AXRole") in EDITABLE_ROLES else self._label(row)
+
+    def _label(self, element):
+        for name in TEXT_ATTRIBUTES:
+            text = self.ax.attribute(element, name)
+            if isinstance(text, str) and text.strip():
+                return _nfc(text)
         return None
 
     def shows_header(self, window, name: str, nodes=None) -> bool:
@@ -204,11 +217,17 @@ def reveal_offspace(name: str, ax=None, *, clock=time.monotonic, sleep=time.slee
         raise BridgeError("ui_automation_unverified", reason="main_window_ambiguous")
     rows = candidates[0]
     wanted = _nfc(name)
-    matches = [row for row in rows if (text := session.leading_text(row)) is not None and _row_matches(text, wanted)]
+    matches, near = [], 0
+    for row in rows:
+        text = session.leading_text(row)
+        if text is not None and _row_matches(text, wanted):
+            matches.append(row)
+        elif text is not None and text.startswith(wanted):
+            near += 1  # Starts with the name but goes on, as "Alice Smith" does for "Alice".
+    if len(matches) > 1 or near:
+        raise BridgeError("ui_automation_unverified", reason="row_ambiguous")
     if not matches:
         raise BridgeError("ui_automation_unverified", reason="chat_not_in_recent_list")
-    if len(matches) > 1:
-        raise BridgeError("ui_automation_unverified", reason="result_ambiguous")
     showing_before = session.chat_windows_showing(before, wanted)
     front_before = session.ax.frontmost_pid()
     error = session.ax.press(matches[0])

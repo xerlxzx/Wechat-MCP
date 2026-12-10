@@ -202,10 +202,12 @@ def test_the_real_layer_can_only_press():
      {"error": "ui_automation_unverified", "reason": "chat_list_not_found"}),
     (FakeAX({50: main_window(*standard_rows()), 51: main_window(*standard_rows())}),
      {"error": "ui_automation_unverified", "reason": "main_window_ambiguous"}),
-    (FakeAX({50: main_window(row("Synthetic Alice"), row(NAME + "ie\npreview"), row(NAME.lower()), row(NAME + " x"))}),
+    (FakeAX({50: main_window(row("Synthetic Alice"), row(NAME.lower()), row("x " + NAME))}),
      {"error": "ui_automation_unverified", "reason": "chat_not_in_recent_list"}),
     (FakeAX({50: main_window(row(NAME), row(NAME + "\tpreview"))}),
-     {"error": "ui_automation_unverified", "reason": "result_ambiguous"}),
+     {"error": "ui_automation_unverified", "reason": "row_ambiguous"}),
+    (FakeAX({50: main_window(row(NAME + "\npreview"), row(NAME + "ie\npreview"))}),
+     {"error": "ui_automation_unverified", "reason": "row_ambiguous"}),
 ])
 def test_each_failure_before_the_press_has_its_own_code_and_presses_nothing(ax, expected):
     assert error_of(lambda: run(ax)) == expected
@@ -444,3 +446,44 @@ def test_real_layer_converts_strings_arrays_booleans_and_sizes():
     create_value.restype, create_value.argtypes = ctypes.c_void_p, [ctypes.c_uint32, ctypes.c_void_p]
     size = macos_ax._CGPair(260.0, 600.0)
     assert layer._convert(create_value(macos_ax.AX_SIZE, ctypes.byref(size))) == (260.0, 600.0)
+
+
+def alice_window(*rows):
+    return {50: main_window(*rows)}
+
+
+@pytest.mark.parametrize("rows", [
+    [row("Synthetic Alice Smith\npreview")],
+    [row("Synthetic Alice\npreview", label="target"), row("Synthetic Alice Smith\npreview")],
+    [row("Synthetic Alice Smith"), row("Synthetic Alice", label="target")],
+    [row("Synthetic Alice\tpreview"), row("Synthetic Alice\npreview")],
+    [row("Synthetic Alice"), row("Synthetic Alice")],
+])
+def test_a_name_that_starts_another_row_or_repeats_is_refused(rows):
+    # "Alice" must never open "Alice Smith": a space is not a separator, and any longer row stops the helper.
+    ax = FakeAX(alice_window(*rows), on_press=opens_new_window("Synthetic Alice"))
+    assert error_of(lambda: run(ax, name="Synthetic Alice")) == {"error": "ui_automation_unverified",
+                                                                  "reason": "row_ambiguous"}
+    assert ax.presses == []
+
+
+@pytest.mark.parametrize("text", ["Synthetic Alice", "Synthetic Alice\tpreview", "Synthetic Alice\npreview 12:00",
+                                  "Synthetic Alice\r\npreview"])
+def test_the_exact_name_or_the_name_and_a_line_break_or_tab_matches(text):
+    ax = FakeAX(alice_window(row("Synthetic Bob"), row(text, label="target")),
+                on_press=opens_new_window("Synthetic Alice"))
+    assert run(ax, name="Synthetic Alice")["new_window"] is True
+    assert [element.label for element in ax.presses] == ["target"]
+
+
+def test_the_name_label_element_is_matched_alone():
+    # The row's own text joins name, preview and time with spaces; its first child is the name label.
+    structured = El("AXGroup", El("AXStaticText", value="Synthetic Alice"), El("AXStaticText", value="preview one"),
+                    value="Synthetic Alice preview one 12:00", actions=("AXPress",), label="target")
+    longer = El("AXGroup", El("AXStaticText", value="Synthetic Alice Smith"), actions=("AXPress",))
+    ax = FakeAX(alice_window(structured, row("Synthetic Bob")), on_press=opens_new_window("Synthetic Alice"))
+    assert run(ax, name="Synthetic Alice")["new_window"] is True
+    assert [element.label for element in ax.presses] == ["target"]
+    ax = FakeAX(alice_window(structured, longer), on_press=opens_new_window("Synthetic Alice"))
+    assert error_of(lambda: run(ax, name="Synthetic Alice"))["reason"] == "row_ambiguous"
+    assert ax.presses == []
