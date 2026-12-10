@@ -8,6 +8,7 @@ import time
 from ..core.errors import BridgeError
 from .driver import UiDriver, UiError, WindowState
 from .log import SendLog
+from .names import unsafe_name
 
 MAX_TEXT_CHARACTERS = 2000
 CONFIRM_SECONDS = 3.0
@@ -52,7 +53,8 @@ def check_text(text) -> str:
 
 
 def title_matches(state: WindowState, name: str, kind: str) -> bool:
-    # Exact title; a group also shows a member-count label, a direct chat never does.
+    # Exact title, compared code point by code point like the helper (no normalization, so a look-alike title never
+    # matches); a group also shows a member-count label, a direct chat never does.
     return state.title == name and (state.count_label is not None) == (kind == "group")
 
 
@@ -80,11 +82,15 @@ class Sender:
             raise BridgeError("invalid_id")
         if not isinstance(recipient_name, str) or not recipient_name:
             raise BridgeError("refused_recipient_mismatch")
+        if unsafe_name(recipient_name):
+            raise BridgeError("refused_recipient_name_unsafe")
         self.check_allowlist(conversation_id)
         recipient = self.resolve(conversation_id)
         name, kind = recipient.display_name, recipient.kind
         if not name or kind not in ("direct", "group"):
             raise BridgeError("refused_recipient_unnamed")
+        if unsafe_name(name):
+            raise BridgeError("refused_recipient_name_unsafe")
         if recipient.name_count != 1:
             raise BridgeError("refused_recipient_ambiguous")
         if recipient_name != name:

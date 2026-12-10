@@ -167,7 +167,8 @@ WeChat.
 | `refused_conversation_blocked` | An earlier send to this chat is unconfirmed, or a send stopped half way. | As for `unconfirmed`. |
 | `send_disabled` | `send-message` ran without `--enable-send`. | Add `--enable-send` only if you mean to send. |
 | `send_confirmation_unavailable` | The command has no controlling terminal to ask you. Agents usually have none. | Run the command yourself in a terminal window. |
-| `refused_recipient_ambiguous` | Another contact or chat has the name as its display name, remark or nickname. It may be a contact you never chatted with. | Give one of them a different remark in WeChat, then try again. |
+| `refused_recipient_ambiguous` | Another contact or chat has the name, or a look-alike of it, as its display name, remark or nickname. A look-alike differs only in case, width, spaces or invisible characters. It may be a contact you never chatted with. | Give one of them a different remark in WeChat, then try again. |
+| `refused_recipient_name_unsafe` | The name holds an invisible or text-reordering character, such as a zero-width space or a bidi control. | Give the contact or group a remark in WeChat with plain characters, then use that name. |
 | `refused_chat_list_not_showing` | WeChat does not show its chat list. The bridge never switches tabs for you. | Open the Chats tab in WeChat, then try again. |
 | `refused_recipient_mismatch` | `recipient_name` differs from the chat's display name. | Use the exact `display_name` from `list_conversations`. |
 | `refused_recipient_not_allowed`, `invalid_send_allowlist` | `send_allowed_conversations` in `config.json` does not hold this chat, or is present but not a list of conversation IDs. The bridge then refuses every send. | Edit `config.json` yourself. Remove the key to allow every chat. |

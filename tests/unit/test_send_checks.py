@@ -226,3 +226,51 @@ def test_account_check_timeout_is_unverified(tmp_path):
     def run(args, **kwargs):
         raise subprocess.TimeoutExpired(args, 10)
     assert code(lambda: account.check_account(state(tmp_path), 77, runner=run)) == 'refused_account_unverified'
+
+
+# Look-alike names (synthetic) ---------------------------------------------------------------------------------------
+
+class Directory:
+    """A live layer stand-in: the target chat plus one contact whose name is a look-alike."""
+    def __init__(self, target, other, column='display_name'):
+        self.conversations = [{'conversation_id': CONV, 'source_username': 'fictional-a', 'display_name': target,
+                               'kind': 'direct'}]
+        self.contacts = [{'source_username': 'fictional-b', 'display_name': 'Unrelated', 'remark': '', 'nickname': '',
+                          column: other}]
+    def directory(self):
+        return self.conversations, self.contacts
+
+
+@pytest.mark.parametrize('target, other', [
+    ('Mom', 'Mom​'),                  # zero-width space
+    ('Mom', 'Mom '),                       # trailing space
+    ('Mom', 'mom'),                        # case
+    ('Mom', 'M om'),                  # no-break space inside
+    ('Café', 'Café'),           # NFC and NFD
+    ('Alice', 'Ａｌｉｃｅ'),   # full-width
+    ('Mom', 'Mom‮'),                  # bidi override
+    ('Mom', 'Mom️'),                  # variation selector
+])
+@pytest.mark.parametrize('column', ['display_name', 'remark', 'nickname'])
+def test_look_alike_names_count_as_separate_holders(target, other, column):
+    recipient = resolve_recipient(None, CONV, repository=Directory(target, other, column))
+    assert recipient.display_name == target and recipient.name_count == 2
+
+
+def test_a_distinct_name_still_counts_once_and_an_invisible_name_counts_zero():
+    assert resolve_recipient(None, CONV, repository=Directory('Mom', 'Dad')).name_count == 1
+    assert resolve_recipient(None, CONV, repository=Directory('Mom', None)).name_count == 1
+    assert resolve_recipient(None, CONV, repository=Directory('ㅤ', 'Dad')).name_count == 0
+
+
+def test_name_key_and_unsafe_name():
+    from wechat_bridge.send.names import name_key, unsafe_name
+    assert {name_key(n) for n in ('Mom', 'mom', 'Mom ', 'M om', 'Mom​', 'Ｍｏｍ')} == {'mom'}
+    assert name_key('妈妈') == '妈妈'
+    for safe in ('Alice', '妈妈', 'Team \U0001f600', '\U0001f468‍\U0001f469‍\U0001f467',
+                 '\U0001f3f3️‍\U0001f308', '\U0001f469\U0001f3fd‍\U0001f4bb', '❤️',
+                 'Café', '辻\U000e0100'):
+        assert not unsafe_name(safe), ascii(safe)
+    for unsafe in ('Mom​', 'Mom‮', '⁦Mom⁩', 'Mom‎', 'Mom؜', 'A‍B', '‍\U0001f600',
+                   'Mom\x1b', 'Mom ', 'ㅤ', 'Mom\U000e0041', 'Mom﻿', 'Mom­', 'Mom\ud800'):
+        assert unsafe_name(unsafe), ascii(unsafe)

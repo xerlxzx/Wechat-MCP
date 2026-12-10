@@ -114,6 +114,13 @@ def test_invalid_text_is_refused_before_any_ui_step(tmp_path, text):
     ({'count': 0}, 'Alice', 'refused_recipient_ambiguous'),
     ({}, 'alice', 'refused_recipient_mismatch'),
     ({}, 'Alice ', 'refused_recipient_mismatch'),
+    ({}, 'Alice\u200b', 'refused_recipient_name_unsafe'),
+    ({}, 'Alice\u202e', 'refused_recipient_name_unsafe'),
+    ({'name': 'Alice\u200b'}, 'Alice\u200b', 'refused_recipient_name_unsafe'),
+    ({'name': '\u202eecilA'}, '\u202eecilA', 'refused_recipient_name_unsafe'),
+    ({'name': 'Alice\u200b', 'count': 2}, 'Alice', 'refused_recipient_name_unsafe'),
+    ({}, '\uff21\uff4c\uff49\uff43\uff45', 'refused_recipient_mismatch'),
+    ({}, 'Alice\ufe0f', 'refused_recipient_mismatch'),
     ({'allowed': {OTHER}}, 'Alice', 'refused_recipient_not_allowed'),
 ])
 def test_recipient_binding_refusals_touch_nothing(tmp_path, kwargs, given, expected):
@@ -163,6 +170,13 @@ def test_wrong_chat_and_draft_are_refused_without_writing(tmp_path, driver, expe
     assert code(lambda: sender.send(CONV, 'Alice', 'hi')) == expected
     assert not any(c.startswith('set:') or c == 'click' for c in driver.calls)
     assert [e['event'] for e in events(log)] == ['refused'] and log.blocks() == {}
+
+
+@pytest.mark.parametrize('title', ['Alice\u200b', 'Alice ', 'alice', '\uff21\uff4c\uff49\uff43\uff45', 'Ali\u0063\u0327e'])
+def test_a_look_alike_window_title_is_the_wrong_chat(tmp_path, title):
+    sender, driver, *_ = build(tmp_path, driver=Fake(open_title=title))
+    assert code(lambda: sender.send(CONV, 'Alice', 'hi')) == 'refused_wrong_chat'
+    assert not any(c.startswith('set:') for c in driver.calls)
 
 
 def test_composer_that_does_not_take_the_text_is_cleared_and_refused(tmp_path):

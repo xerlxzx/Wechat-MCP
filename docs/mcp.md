@@ -504,10 +504,15 @@ to `retry_later`.
 The bridge checks in this order and stops at the first failure:
 
 1. The text, the ID and the optional allowlist.
-2. The recipient, read live from the databases. `recipient_name` must equal
-   its display name, and no other contact or chat may have that name as its
-   display name, remark or nickname. This also covers contacts with no chat,
-   which never show in WeChat's chat list.
+2. The recipient, read live from the databases. Neither `recipient_name` nor
+   the display name may hold a character that hides or reorders text.
+   `recipient_name` must equal the display name code point for code point.
+   No other contact or chat may have a look-alike of that name as its display
+   name, remark or nickname. This also covers contacts with no chat, which
+   never show in WeChat's chat list. Two names are look-alikes when they are
+   the same after NFKC normalization and case folding, with every space,
+   control, format and default-ignorable character removed. So `Mom`, `mom`,
+   `Mom ` and `Mom` followed by a zero-width space are look-alikes.
 3. For `send-message` only: the person types `send` at the terminal.
 4. The send lock, the block list and the limits: one send every 3 seconds, 30
    per hour, and the same text to the same chat once in 10 minutes.
@@ -568,8 +573,9 @@ check fails, it builds the helper again.
 | `invalid_send_allowlist` | `send_allowed_conversations` is present but is not a list of conversation IDs | `ask_user` |
 | `refused_recipient_not_allowed` | The list is set and does not hold this chat | `ask_user` |
 | `refused_recipient_unnamed` | The chat has no display name, or its kind is unknown | `ask_user` |
-| `refused_recipient_ambiguous` | Another contact or chat has the name as its display name, remark or nickname | `ask_user` |
-| `refused_recipient_mismatch` | `recipient_name` differs from the display name | `fix_request` |
+| `refused_recipient_ambiguous` | Another contact or chat has a look-alike of the name as its display name, remark or nickname (step 2) | `ask_user` |
+| `refused_recipient_name_unsafe` | `recipient_name` or the display name holds a control, format (Cf), bidi control, surrogate, line separator or Hangul filler character. The zero-width joiner is allowed between two emoji | `ask_user` |
+| `refused_recipient_mismatch` | `recipient_name` differs from the display name in any code point | `fix_request` |
 | `refused_conversation_blocked` | An earlier send to this chat is unconfirmed | `ask_user` |
 | `throttled`, `duplicate_send` | A limit in step 4 | `stop_and_report` |
 | `refused_busy` | Another send held the lock for 30 seconds | `stop_and_report` |
