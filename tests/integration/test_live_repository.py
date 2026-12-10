@@ -230,8 +230,13 @@ def test_index_progress_survives_a_call_timeout(tmp_path, monkeypatch):
         real()
     monkeypatch.setattr(live.budget, "check", check)
     assert code(lambda: repository.get_context(newest)).code == "call_timeout"
+    pending = repository._caches["rebuild:ids:message/message_0.db"]  # the newest room message is in shard 0, with 9 rows
+    assert 0 < len(pending.local_of) < 9
     assert repository.get_context(newest, before=0, after=0)["message"]["message_id"] == newest
-    rows = repository._caches["ids:message/message_0.db"]  # the newest room message is in shard 0, with 9 rows
+    # A miss completes the interrupted build; the forced rebuild that follows in the same call is skipped.
+    assert code(lambda: repository.get_context("message_" + "0" * 64)).code == "message_not_found"
+    rows = repository._caches["ids:message/message_0.db"]
+    assert rows is pending and "rebuild:ids:message/message_0.db" not in repository._caches
     assert len(rows.ids) == len(rows.local_of) == len(set(zip(rows.table_of, rows.local_of))) == 9
 
 
@@ -246,3 +251,119 @@ def test_message_payload_returns_the_decoded_xml_without_the_sender_prefix(tmp_p
     assert payloads["image"] == b"<msg><img /></msg>"
     assert payloads["file"].startswith(b"<msg><appmsg><type>6</type>")
     assert code(lambda: repository.message_payload("attachment_" + "0" * 64)).code == "attachment_not_found"
+
+
+def budget_per_call(monkeypatch, checks):
+    """Let each call pass `checks` budget checks, then raise call_timeout; returns call(fn) that runs one call."""
+    from wechat_bridge.search import live
+    real, used = live.budget.check, [0]
+
+    def check():
+        used[0] += 1
+        if used[0] > checks:
+            raise BridgeError("call_timeout")
+        real()
+    monkeypatch.setattr(live.budget, "check", check)
+
+    def call(fn):
+        used[0] = 0
+        return fn()
+    return call
+
+
+def until_done(call, fn, attempts=12):
+    """Repeat one call that times out until it returns or raises another code; fails after `attempts` calls."""
+    for _ in range(attempts):
+        try:
+            return call(fn), None
+        except BridgeError as error:
+            if error.code != "call_timeout":
+                return None, error
+    raise AssertionError("the call never finished")
+
+
+def test_a_miss_resumes_the_forced_rebuild_while_the_warm_index_keeps_serving(tmp_path, monkeypatch):
+    from wechat_bridge.search import live
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    monkeypatch.setattr(live, "file_signature", lambda adapter, relatives: "unchanged")
+    room = conversation(repository, "group")
+    known = repository.get_messages(room, limit=1)["items"][0]["message_id"]
+    repository.get_context(known)  # warm ID index for every shard
+    call = budget_per_call(monkeypatch, 2)  # two tables per call: no single call can rebuild all three
+    seen_pending = False
+    for _ in range(12):
+        try:
+            call(lambda: repository.get_context("message_" + "0" * 64))
+        except BridgeError as error:
+            if error.code == "message_not_found":
+                break
+            assert error.code == "call_timeout"
+        if any(k.startswith("rebuild:ids:") for k in repository._caches):
+            seen_pending = True
+            # The warm index still answers a known ID while the rebuild is unfinished.
+            assert call(lambda: repository.get_context(known, before=0, after=0))["message"]["message_id"] == known
+    else:
+        raise AssertionError("message_not_found never came")
+    assert seen_pending and "ids" not in repository._rounds
+
+
+def test_attachment_index_progress_survives_call_timeouts_across_shards(tmp_path, monkeypatch):
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    expected, _ = pages(repository.list_attachments, limit=50)
+    _, cold = live_case(tmp_path / "cold", monkeypatch)
+    call = budget_per_call(monkeypatch, 2)
+    result, error = until_done(call, lambda: cold.list_attachments(limit=50))
+    assert error is None and without_times(result["items"]) == without_times(expected)
+    assert result["next_cursor"] is None
+    _, other = live_case(tmp_path / "other", monkeypatch)
+    for item in expected:
+        ref, error = until_done(call, lambda: other.attachment_ref(item["attachment_id"]))
+        assert error is None and ref.attachment_id == item["attachment_id"]
+
+
+def test_attachment_miss_resumes_the_forced_rebuild_and_finds_rows_written_unseen(tmp_path, monkeypatch):
+    from wechat_bridge.search import live
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    monkeypatch.setattr(live, "file_signature", lambda adapter, relatives: "unchanged")
+    room = conversation(repository, "group")
+    known = repository.list_attachments()["items"][0]["attachment_id"]
+    write(cfg, "message/message_0.db", f"INSERT INTO {TABLE}({COLUMNS}) VALUES(8,1008,3,1,1700000600,'fictional-alice:\n<msg><img /></msg>',0)")
+    write(cfg, "message/message_resource.db",
+          "INSERT INTO MessageResourceInfo(message_id,chat_id,message_local_id,message_svr_id,message_local_type,message_create_time,packed_info)"
+          " VALUES(80,1,8,1008,3,1700000600,NULL); INSERT INTO MessageResourceDetail(resource_id,message_id,type,size,status,packed_info)"
+          " VALUES(801,80,131073,5,0,NULL)")
+    newest = repository.get_messages(room)["items"][-1]["message_id"]
+    fresh = repository.list_attachments(newest)["items"][0]["attachment_id"]
+    call = budget_per_call(monkeypatch, 2)
+    seen_pending = False
+    for _ in range(12):
+        try:
+            ref = call(lambda: repository.attachment_ref(fresh))
+            break
+        except BridgeError as error:
+            assert error.code == "call_timeout"
+        if any(k.startswith("rebuild:attachments:") for k in repository._caches):
+            seen_pending = True
+            assert call(lambda: repository.attachment_ref(known)).attachment_id == known
+    else:
+        raise AssertionError("the attachment was never found")
+    assert ref.message_id == newest and seen_pending
+    # The round goes on where it stopped, so a miss still ends with attachment_not_found.
+    _, error = until_done(call, lambda: repository.attachment_ref("attachment_" + "0" * 64))
+    assert error.code == "attachment_not_found" and "attachments" not in repository._rounds
+
+
+def test_a_new_resource_row_adds_its_attachment_without_rebuilding_the_shard(tmp_path, monkeypatch):
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    before, _ = pages(repository.list_attachments, limit=50)
+    rows = repository._caches["attachments:message/message_0.db"]
+    # Message 5 is an image with no resource row yet.
+    write(cfg, "message/message_resource.db",
+          "INSERT INTO MessageResourceInfo(message_id,chat_id,message_local_id,message_svr_id,message_local_type,message_create_time,packed_info)"
+          " VALUES(50,1,5,1005,3,1700000300,NULL); INSERT INTO MessageResourceDetail(resource_id,message_id,type,size,status,packed_info)"
+          " VALUES(501,50,131073,5,0,NULL)")
+    after, _ = pages(repository.list_attachments, limit=50)
+    assert repository._caches["attachments:message/message_0.db"] is rows and rows.extra
+    added = {i["attachment_id"] for i in after} - {i["attachment_id"] for i in before}
+    assert len(added) == 1
+    assert repository.attachment_ref(added.pop()).message_id in {i["message_id"] for i in after}
