@@ -120,10 +120,10 @@ Other values return `invalid_filter`.
 message, so a stale index entry is never returned. The index needs its key in
 `keys.json`. Without it, search returns `text_index_unavailable` with a
 reason, and `next_action` follows the reason. `not_present` means WeChat has
-not created the index yet (`ask_user`). `key_missing` means no saved key opens
-it (`ask_user_consent_for_setup`, or `wait_for_project_update` on a build that
-setup refuses). `unsupported_schema` gives `wait_for_project_update`, and
-`unreadable` gives `run_verify_keys`.
+not created the index yet (`ask_user`). `key_missing` (no saved key opens it)
+and `unreadable` give `run_verify_keys`. `verify-keys` then adds the key from a
+saved master secret, or asks for setup consent when it cannot.
+`unsupported_schema` gives `wait_for_project_update`.
 Timelines, context and attachments do not need the index. A search with
 `type` `system` reads group notices from the message tables instead, newest
 first.
@@ -618,8 +618,12 @@ When a message shard (`message/message_<n>.db`) has no verified key, the tools
 skip that shard and read the others. Every reply read during that time,
 `sql` and `get_attachment` included, holds `"key_coverage_incomplete": true`.
 The field is absent when every shard is readable. Messages in the skipped
-shard are missing from lists and searches, and their IDs return
-`message_not_found`. `status` gives the number of skipped shards in
+shard are missing from lists and searches. A lookup that does not find its
+message or attachment returns `key_coverage_incomplete` instead of
+`message_not_found` or `attachment_not_found`, because the record can be in
+the skipped shard. This applies to `get_context`, `list_attachments` with a
+`message_id`, `get_attachment` and `download_from_cdn`. `sql` with a skipped
+shard as `database` also returns `key_coverage_incomplete`. `status` gives the number of skipped shards in
 `unreadable_shard_count`, and its `next_action` is `run_verify_keys`. A core
 database (contact, session, message_resource or hardlink) without a verified
 key, or no readable shard, still returns `key_coverage_incomplete` from every
@@ -645,7 +649,7 @@ list and the table that maps each error code to one action are in
 | `ask_user_consent_for_setup` | Key capture is needed. Explain it as [setup.md](setup.md) says and wait for the person's yes. No action runs key capture by itself. |
 | `run_setup_recover` | Run `wechat-bridge setup recover --plan-id <plan>` for the unrecovered plan. |
 | `run_archive_refresh` | Run `wechat-bridge archive-refresh`. Only the archive commands return it; the tools do not need an archive. |
-| `restart_server` | Only `archive-status` returns it. `serve` no longer runs an archive watcher, so the tools do not need a restart. To update an archive, run `archive-refresh`. |
+| `restart_server` | No current command returns it. It stays in the list for older clients. |
 | `retry_later` | Something is busy. Wait, then retry once. Do not start a second copy of a command that is still running. |
 | `fix_request` | Change the arguments of this call; see [Tools](#tools) and [Paging](#paging). |
 | `ask_user` | Only the person can act: grant a macOS permission, sign in to WeChat, or open a chat by hand. |
@@ -654,16 +658,17 @@ list and the table that maps each error code to one action are in
 
 `doctor` sees only the environment. When nothing is missing it returns
 `run_verify_keys`. On a WeChat build that setup refuses, any action that would
-lead to key capture becomes `wait_for_project_update`. `archive-status` still
-checks `.archive-watcher.lock` for a watcher. `serve` no longer starts one, so
-for a ready archive it returns `restart_server` unless `archive-watch` runs.
+lead to key capture becomes `wait_for_project_update`. `archive-status`
+reports `"no_longer_updated": true`, because nothing updates the archive now.
+Its `next_action` covers only the requirements and the saved keys, so it is
+`none` when those are in place.
 
 `verify-keys`, `setup prepare`, `setup run` and `setup recover` also print
 `next_action` in their JSON output, with the same words:
 
 | Command | Result | `next_action` |
 | --- | --- | --- |
-| `verify-keys` | Ready | `none`, or `install_requirements` when `doctor` reports something missing. `ask_user_consent_for_setup` (or `wait_for_project_update` on a build that setup refuses) while `message_fts.db` exists without a working key |
+| `verify-keys` | Ready | `none`, or `install_requirements` when `doctor` reports something missing. `ask_user_consent_for_setup` (or `wait_for_project_update` on a build that setup refuses) when `message_fts.db` or a message shard still has no working key after the master secret was tried |
 | `verify-keys` | Not ready | The action for `partial_coverage` (`ask_user_consent_for_setup`) |
 | `setup prepare` | Plan written | `ask_user_consent_for_setup`. It never names a command that runs capture. |
 | `setup run` | Keys verified and WeChat restored | `run_verify_keys` |

@@ -133,7 +133,7 @@ holder leaves no stale lock.
 | --- | --- | --- |
 | `.lock` | `core.config.state_lock`: registry, key-manifest and identity-secret read-modify-write (`discover`, `publish_verified_manifest`, identity creation) | Blocks until free |
 | `.archive-import.lock` | `archive.importer.import_lock`: `archive-refresh`, watcher refreshes, `search-index` | Fails at once with `archive_refresh_in_progress` |
-| `.archive-watcher.lock` | `archive.watcher.run_exclusive`: one watcher per state directory across `serve` sessions. `archive.watcher.watcher_running` probes it with a shared non-blocking lock for `restart_server` and never creates it | Waits and retries every 30 s; takes over when the holder exits |
+| `.archive-watcher.lock` | `archive.watcher.run_exclusive`, legacy: no command takes it now, because `serve` starts no watcher. An old file can stay in the state directory | Not used |
 | `.setup.lock` | `setup.lock.setup_lock`: `setup run` and `setup recover` | Fails at once with `setup_busy`. A separate `setup/active.json` check returns `setup_recovery_required` while an earlier plan is unrecovered |
 
 ## Key contracts
@@ -187,16 +187,14 @@ holder leaves no stale lock.
   reconciliation restarts the full bounded scan and does not resume batches.
   Resuming would be an optimization for large archives. Its gain is unmeasured,
   so the bridge restarts for correctness.
-- **Watcher (legacy archive):** polls DB/WAL metadata (1 s debounce) and runs a full reconcile every
+- **Watcher (legacy archive):** runs only under `archive-watch`; `serve` no
+  longer starts it. It polls DB/WAL metadata (1 s debounce) and runs a full reconcile every
   60 s while the source is changing. A reconcile that finds the source untouched
   doubles the next interval, up to one hour, and a source change restores 60 s,
   since every refresh rewrites the whole archive. Every attempt is followed by
   idle time of four times its own duration (`MAX_DUTY_CYCLE`, 20%), so a busy
   source or a repeating failure cannot hold a core. It runs independently of
-  queries; queries never trigger import. Concurrent
-  `serve` sessions coordinate on `.archive-watcher.lock` so only one watcher
-  polls per state directory at a time; the others retry the lock every 30 s and
-  take over if the holder exits. After a `setup_required`,
+  queries; queries never trigger import. After a `setup_required`,
   `key_coverage_incomplete`, `unsupported_build` or `archive_account_mismatch`
   failure the watcher retries only when `keys.json` changes or after an hour,
   since source writes cannot clear those states and each attempt records a
