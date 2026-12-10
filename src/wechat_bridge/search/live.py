@@ -399,15 +399,18 @@ class LiveRepository:
             for count, local_id in enumerate(adapter.local_ids(schema, table, above=above, where=where)):
                 if count % 2000 == 1999:
                     budget.check()
-                position = rows.append(table, local_id)
+                # IDs first, so a failure while deriving them leaves no half-indexed row behind.
                 if kind == 'ids':
-                    source = SourceRef(account, schema.database_id, table, str(local_id))
-                    rows.ids.add(prefix(adapter.identities.message_id(source)), position)
+                    keys = [prefix(adapter.identities.message_id(SourceRef(account, schema.database_id, table, str(local_id))))]
                 elif username is not None:
-                    for marker in ('missing', 'conflict', *resources.get((username, local_id), ())):
-                        rows.ids.add(prefix(self._attachment_id(account, rows.database_id, table, local_id, marker)), position)
+                    keys = [prefix(self._attachment_id(account, rows.database_id, table, local_id, marker))
+                            for marker in ('missing', 'conflict', *resources.get((username, local_id), ()))]
                 else:
+                    keys = []
                     rows.unmapped.add(table)
+                position = rows.append(table, local_id)
+                for key in keys:
+                    rows.ids.add(key, position)
                 rows.high[table] = local_id  # ascending, so this is the high-water mark so far
             seen = rows.high.get(table)
             rows.high[table] = high if seen is None else max(high or seen, seen)
