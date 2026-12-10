@@ -10,7 +10,6 @@ from contextlib import contextmanager
 import weakref
 import hashlib
 import heapq
-from itertools import islice
 import json
 import re
 from dataclasses import replace
@@ -70,9 +69,8 @@ KNOWN_HARDLINK_COLUMNS = frozenset("md5_hash md5 type file_name file_size modify
 MIN_TIME = -62135596800
 MAX_TIME = 253402300799
 TIME_VALID = f"(typeof(create_time)='integer' AND create_time BETWEEN {MIN_TIME} AND {MAX_TIME})"
-TIME_SORT = f"(CASE WHEN {TIME_VALID} THEN create_time ELSE 0 END)"
-# Live reads. A message without a valid time sorts below every valid time with the v0.2.0 archive's time_sort
-# value; the sentinel is assigned in Python to rows of the separate invalid-time stream, never written in SQL.
+# A message without a valid time sorts below every valid time, as it did in v0.2.0; the sentinel is
+# assigned in Python to rows of the separate invalid-time stream, never written in SQL.
 NO_TIME = -(1 << 63)
 # Source types each decoded message type can come from: a superset, decoding decides the final type.
 RAW_TYPE_SQL = {"text": "local_type=1", "system": "local_type=10000", "image": "(local_type & 4294967295)=3",
@@ -301,33 +299,7 @@ def _record_schemas(config: Config, value: dict) -> None:
     write_private_json(path, value)
 
 
-# Sort keys pack (time valid, time, local_id) into one int so the pass-1 sort
-# needs no tuples. Valid times map to 1..MAX_TIME-MIN_TIME+1 (under 2**39) and
-# every invalid time to 0, which equals SQL ordering on (valid, sort); local_id
-# is offset into an unsigned 64-bit field.
-_ID_BITS = 64
-_ID_OFFSET = 1 << 63
-_ID_MASK = (1 << _ID_BITS) - 1
-
-
-def _pack_order_key(valid, sort, local_id):
-    if type(local_id) is not int or not -_ID_OFFSET <= local_id < _ID_OFFSET:
-        raise BridgeError("source_identity_invalid")
-    time_key = sort - MIN_TIME + 1 if valid == 1 else 0
-    return (time_key << _ID_BITS) | (local_id + _ID_OFFSET)
-
-
-def _unpack_local_id(key):
-    return (key & _ID_MASK) - _ID_OFFSET
-
-
-# Compact pass-1 keys: (time key << 24) | rank, where rank is the row's position
-# in local_id order. The time key is under 2**39, so a key fits a signed int64
-# and the keys live in an array("q") at 8 bytes per row. Ties on the time key
-# sort by rank, which is local_id order. Tables of 2**24 rows or more use the
-# Python-int keys above.
-_RANK_BITS = 24
-_RANK_MASK = (1 << _RANK_BITS) - 1
+# Chunk size of the bounded-memory int64 sort that attachments/mapping.py uses.
 _SORT_CHUNK = 1 << 13
 
 
@@ -353,7 +325,7 @@ def _close_readers(readers):
 
 
 class Wechat41Adapter:
-    """Maps WeChat 4.1.15 and 4.2.0 tables to archive records. Reads are bounded and read-only; callers use open_adapter."""
+    """Maps WeChat 4.1.15 and 4.2.0 tables to bridge records. Reads are bounded and read-only; callers use open_adapter."""
     version = ADAPTER_VERSION
     # Message shards without a verified key, left out of every read of this adapter (see _unreadable_shards).
     skipped_shards = frozenset()
@@ -957,30 +929,6 @@ class Wechat41Adapter:
                          tuple(sorted(prefixes)), max_rows=len(prefixes))
         return frozenset(r["user_name"] for r in found)
 
-    def _message_stream(self, schema, table, username, batch_size):
-        """Yield one table's messages ordered by (time valid, time, local_id) in two passes.
-
-        Pass 1 pages the sort keys with a keyset on local_id (the rowid alias), so no
-        page scans or sorts the whole table. Pass 2 reads full rows by sorted id in
-        batch_size slices. Rows added after pass 1 are not seen and deleted ones are
-        skipped; the importer's source fingerprint rejects a source that moved.
-        Every yield happens outside a transaction, so other reads may use the reader.
-        """
-        self.identities.add_conversation(schema.database_id, table, username)
-        quoted = schema.quote_table(table)
-        columns = self._message_columns(schema, table) + "," + TIME_VALID + " AS bridge_time_valid," + TIME_SORT + " AS bridge_time_sort"
-        ids = self._sorted_message_ids(schema, quoted)
-        with self._open(schema.relative_path) as reader:
-            while wanted := list(islice(ids, batch_size)):
-                with reader.transaction() as tx:
-                    found = tx.query("SELECT " + columns + " FROM " + quoted + " WHERE local_id IN (" + ",".join("?" for _ in wanted) + ")", tuple(wanted), max_rows=batch_size)
-                    by_id = {r["local_id"]: r for r in found}
-                    messages = self._decode_rows(tx, schema, table, username, [by_id[i] for i in wanted if i in by_id])
-                for message in messages:
-                    if message.reply:
-                        message = replace(message, reply=self._resolve_reply(message.reply, username))
-                    yield message
-
     @staticmethod
     def _message_columns(schema, table):
         columns = "local_id,server_id,local_type,real_sender_id,create_time,CAST(message_content AS BLOB) AS message_content,WCDB_CT_message_content"
@@ -1011,63 +959,6 @@ class Wechat41Adapter:
             messages.append(decode_message(row | {"timestamp_unit": "seconds", "bridge_shard_usernames": shard_usernames},
                                            source, self.identities))
         return messages
-
-    def _sorted_message_ids(self, schema, quoted):
-        """Pass 1: iterate the local_ids of one message table in (time valid, time, local_id) order.
-
-        Reads 200 keys per short transaction with a keyset on local_id. Keeps two
-        int64 arrays (ids in local_id order and packed sort keys), about 16 bytes
-        per row, and merges sorted chunks lazily.
-        """
-        ids, keys = array("q"), array("q")
-        cursor = None
-        with self._open(schema.relative_path) as reader:
-            while True:
-                condition = "1" if cursor is None else "local_id>?"
-                values = () if cursor is None else (cursor,)
-                with reader.transaction() as tx:
-                    rows = tx.query("SELECT local_id," + TIME_VALID + " AS bridge_time_valid," + TIME_SORT + " AS bridge_time_sort FROM " + quoted
-                                    + " WHERE " + condition + " ORDER BY local_id LIMIT 200", values, max_rows=200)
-                    self.observations[schema.database_id] = now_utc()
-                if not rows:
-                    break
-                for row in rows:
-                    if type(row["local_id"]) is not int:
-                        raise BridgeError("source_identity_invalid")
-                    time_key = row["bridge_time_sort"] - MIN_TIME + 1 if row["bridge_time_valid"] == 1 else 0
-                    keys.append((time_key << _RANK_BITS) | (len(ids) & _RANK_MASK))
-                    ids.append(row["local_id"])
-                cursor = rows[-1]["local_id"]
-        if len(ids) > _RANK_MASK:
-            # Ranks no longer fit 24 bits: rebuild full Python-int keys for this rare table size.
-            wide = sorted(_pack_order_key((k >> _RANK_BITS) != 0, (k >> _RANK_BITS) + MIN_TIME - 1, i) for k, i in zip(keys, ids))
-            del keys
-            return (_unpack_local_id(k) for k in wide)
-        return (ids[k & _RANK_MASK] for k in sorted_int64(keys))
-
-    def message_batches(self, conversation_id, *, batch_size=50):
-        """Yield tuples of at most batch_size messages merged across shards in a stable order.
-
-        Raises invalid_limit or conversation_has_no_local_message_table.
-        """
-        require_int_range(batch_size, 1, 200, "invalid_limit")  # source read batch, not the API record limit
-        username = self.conversation(conversation_id).source_username
-        tables = tuple(self._message_tables(username))
-        if not tables:
-            raise BridgeError("conversation_has_no_local_message_table")
-        streams = [self._message_stream(s, t, username, batch_size) for s, t in tables]
-        batch = []
-        try:
-            ordered = heapq.merge(*streams, key=lambda m: (int(m.utc_timestamp is not None), int(m.source_timestamp) if m.utc_timestamp is not None else 0, m.source.database_id, m.source.table, int(m.source.local_id)))
-            for message in ordered:
-                batch.append(message)
-                if len(batch) == batch_size:
-                    yield tuple(batch); batch = []
-            if batch:
-                yield tuple(batch)
-        finally:
-            for stream in streams:
-                stream.close()
 
     def attachment_refs(self, message):
         """Attachment references for one message; unmapped ones stay explicit."""

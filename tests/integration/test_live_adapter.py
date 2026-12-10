@@ -44,18 +44,15 @@ def test_key_streams_push_start_time_sender_and_type_into_sql(tmp_path, monkeypa
         assert [k for _, k in adapter.message_keys(schema, TABLE, type_sql=ATTACHMENT_TYPE_SQL)] == [3, 4, 5, 6, 7]
 
 
-def test_decode_by_local_id_equals_the_archive_decoder(tmp_path, monkeypatch):
+def test_decode_by_local_id_returns_every_existing_row(tmp_path, monkeypatch):
     with adapter_of(tmp_path, monkeypatch) as adapter:
-        conversation = next(c for c in adapter.conversations() if c.source_username == CHAT)
-        batches = [strip(m) for batch in adapter.message_batches(conversation.conversation_id) for m in batch]
         live = []
         for schema, table in adapter.message_tables(CHAT):
             ids = [k for _, k in adapter.message_keys(schema, table)]
             found = adapter.messages_at(schema, table, CHAT, ids + [999])
-            assert 999 not in found
+            assert 999 not in found and sorted(found) == sorted(ids)
             live += [strip(found[i]) for i in ids]
-        key = lambda r: (r['source']['database_id'], r['source']['local_id'])
-        assert sorted(live, key=key) == sorted(batches, key=key)
+        assert len({(r['source']['database_id'], r['source']['local_id']) for r in live}) == len(live)
         assert any(r['reply'] and r['reply']['resolution_status'] == 'resolved' for r in live)
 
 
