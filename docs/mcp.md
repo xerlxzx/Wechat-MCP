@@ -428,7 +428,7 @@ three Moments tools, with `moments_unavailable` and a `reason`:
 
 | `reason` | Cause | `next_action` |
 | --- | --- | --- |
-| `not_present` | WeChat has not created `sns.db`. WeChat creates it when the person opens Moments on this Mac | `ask_user` |
+| `not_present` | WeChat has not created `sns.db` yet | `ask_user` |
 | `key_missing` | No saved key opens `sns.db` | `run_verify_keys` |
 | `unreadable` | The saved key or the file does not open | `run_verify_keys` |
 | `unsupported_schema` | A Moments table lacks a column the bridge reads | `wait_for_project_update` |
