@@ -54,7 +54,7 @@ class ToolService:
 
     def status(self) -> dict:
         """Archive status, key count, acceptance state, public limits and next_action; no key material or paths."""
-        from ..cli import doctor, status_action
+        from ..cli import doctor, saved_key_error, status_action
         result = archive_status(self.config)
         try:
             count = len(load_manifest(self.config.state_dir / 'keys.json').entries)
@@ -67,7 +67,9 @@ class ToolService:
             acceptance = {'status': 'unavailable'}
         environment = doctor(self.config.state_dir)
         watcher = self._watcher_running(self.config) if self._watcher_running else None
-        action = status_action(environment, result, key_error=key_error, watcher_running=watcher)
+        # A missing keys.json reads as invalid_private_state; the action uses the same stat as the CLI.
+        action_key_error = saved_key_error(self.config.state_dir) or key_error
+        action = status_action(environment, result, key_error=action_key_error, watcher_running=watcher)
         return result | {'source': 'local_mac_history', 'read_only': True, 'next_action': action,
                          'environment': environment,
                          'saved_key_count': count, 'saved_key_error': key_error,

@@ -65,3 +65,23 @@ def test_failed_archive_refresh_carries_next_action(tmp_path, capsys, monkeypatc
     assert main(['--state-dir', str(case.config.state_dir), 'archive-refresh']) == 2
     assert json.loads(capsys.readouterr().out) == {'status': 'failed', 'error': 'source_changed',
                                                    'next_action': 'run_archive_refresh'}
+
+
+def test_status_and_archive_status_agree_when_only_the_keys_are_missing(tmp_path, capsys, monkeypatch):
+    from wechat_bridge.cli import main
+    from wechat_bridge.mcp.server import create_server
+    monkeypatch.setattr('wechat_bridge.cli.doctor', lambda state_dir: ENVIRONMENT)
+    case, _ = service_case(tmp_path)
+    (case.config.state_dir / 'keys.json').unlink()
+
+    async def status():
+        async with Client(create_server(case.config, watch=False)) as client:
+            return (await client.call_tool('status', {})).structured_content
+    result = asyncio.run(status())
+    assert result['next_action'] == 'ask_user_consent_for_setup'
+    assert result['saved_key_error'] == 'invalid_private_state'  # The reported field is unchanged.
+    assert main(['--state-dir', str(case.config.state_dir), 'archive-status']) == 0
+    assert json.loads(capsys.readouterr().out)['next_action'] == 'ask_user_consent_for_setup'
+    monkeypatch.setattr('wechat_bridge.cli.doctor',
+                        lambda state_dir: ENVIRONMENT | {'wechat_version': '4.2.0', 'wechat_build': '270348'})
+    assert asyncio.run(status())['next_action'] == 'wait_for_project_update'

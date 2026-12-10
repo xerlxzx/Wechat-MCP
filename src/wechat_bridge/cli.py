@@ -43,15 +43,15 @@ def _requirements_met(environment: dict) -> bool:
     return bool(environment.get("sqlcipher_available")) and environment.get("wechat_version") is not None
 
 
-def _saved_key_error(state_dir: Path) -> str | None:
-    # A stat only: keys.json is never opened here.
+def saved_key_error(state_dir: Path) -> str | None:
+    """setup_required when keys.json does not exist; a stat only, the file is never opened."""
     return None if (state_dir / "keys.json").is_file() else "setup_required"
 
 
 def doctor_action(environment: dict, state_dir: Path) -> str:
     """Next step from the environment alone; with nothing missing it is run_verify_keys."""
     action = for_state(requirements_met=_requirements_met(environment), configured=environment["configured"],
-                       key_error=_saved_key_error(state_dir), setup_allowed=setup_allowed(environment))
+                       key_error=saved_key_error(state_dir), setup_allowed=setup_allowed(environment))
     return "run_verify_keys" if action == "none" else action
 
 
@@ -153,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
             from .archive.watcher import watcher_running
             cfg = load_config(args.state_dir)
             result = archive_status(cfg)
-            result["next_action"] = status_action(doctor(cfg.state_dir), result, key_error=_saved_key_error(cfg.state_dir),
+            result["next_action"] = status_action(doctor(cfg.state_dir), result, key_error=saved_key_error(cfg.state_dir),
                                                   watcher_running=watcher_running(cfg))
             print(json.dumps(result))
             return 0 if result["ready_for_local_queries"] else 2
