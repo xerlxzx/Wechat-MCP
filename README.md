@@ -421,6 +421,19 @@ chats.
 - **Other people's messages are in there.** Your chats contain other people's
   words and details. Use the tool on your own history.
 
+### Copies that Claude Code keeps
+
+Claude Code saves some tool results to files. A successful MCP text result
+longer than 50,000 characters goes to a file, and so does every image that a
+tool returns. The files are in the session's `tool-results` folder under
+`~/.claude/projects/`. That folder is outside the bridge's private folder, so
+a backup tool can copy your messages and images from it.
+
+Keep the default `limit` (50 records) and `max_bytes` (1 MiB) values, and do
+not raise `MAX_MCP_OUTPUT_TOKENS`. Smaller results stay under the threshold
+more often. To keep these copies out of backups, exclude `~/.claude/projects`
+from backups as well.
+
 ### Known limitation: leftover key copies
 
 Setup writes extra copies of the raw database keys to
