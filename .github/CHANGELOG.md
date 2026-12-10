@@ -48,7 +48,7 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   `image_decoding.unsupported` now names `WXGF_alpha` and `WXGF_animated`
   instead of `WXGF` and `HEVC`.
 - CLI commands `reveal <message_id>` and `ui-automation on|off|status`: an
-  optional macOS Accessibility helper, off by default, that opens a
+  optional, experimental macOS Accessibility helper, off by default, that opens a
   conversation in WeChat. It types only the conversation name into WeChat's
   verified search field, presses Return, and sends no other input. When a
   check fails it stops with `ui_automation_unverified` and a fixed `reason`

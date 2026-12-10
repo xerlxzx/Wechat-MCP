@@ -139,7 +139,7 @@ The bridge never downloads anything. `list_missing_attachments` tells the user
 where each missing original is (conversation, sender, time and excerpt), and
 WeChat downloads it when the user opens it. The next refresh then finds it.
 
-An optional helper can take the user to the conversation:
+An optional, experimental helper can take the user to the conversation:
 `wechat-bridge reveal <message_id>`. It is off by default; turn it on with
 `wechat-bridge ui-automation on [--mode background|focus]` (and off with
 `off`; `status` shows the state and mode). It needs macOS Accessibility
@@ -157,6 +157,8 @@ Security > Accessibility). It has two paths:
   new since the search started, so a message bubble is never pressed. A WeChat window on another Space or
   minimized is not reachable: the helper stops with
   `wechat_window_unavailable` and reason `window_not_on_current_space`.
+  This includes a full-screen terminal or editor, because a full-screen app
+  is its own Space.
 - `focus` brings WeChat to the front, presses Cmd+F, checks that the focused
   control is WeChat's search field, puts the name there and presses Return.
   It checks that WeChat is still frontmost before each key.
