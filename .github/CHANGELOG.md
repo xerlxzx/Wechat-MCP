@@ -84,7 +84,8 @@ adapted files.
   edits, limits the chats. An `unconfirmed` send blocks the chat until a
   person runs `send-unblock` in a terminal. `send-message` asks the person at
   the terminal to type the recipient name and `send`; the name is never a
-  command-line argument. `status` shows `send`.
+  command-line argument. It exits `3` when the outcome of the send is
+  unknown; do not resend then. `status` shows `send`.
 - Master secret (adapted from @ethanyzhang's fork, MIT). When one captured
   input opens at least two databases, `setup run` saves it in
   `master_secrets.json` (mode 0600). `verify-keys` derives keys for new or
@@ -124,7 +125,7 @@ adapted files.
   `null` and one readable line of text. A pat has the new `type` `pat`, the
   `sender_id` of the member who sent it and the pat line as text. A notice or
   pat that the bridge cannot read stays `unsupported` with one of the codes
-  listed below.
+  listed below. `system` and `pat` are new `type` filter values.
 - Experimental CDN download, off by default and never tested on a real
   account. Only the person turns it on, with `enable-cdn-download` in a
   terminal and a typed phrase. `disable-cdn-download` turns it off. The CLI
@@ -149,11 +150,11 @@ adapted files.
   earlier after the person types `delete` in a terminal, and refuses while a
   0.2.0 process holds an archive lock. Keys, IDs and settings stay.
 - Each record and item that an MCP content tool returns now carries `"content_trust": "untrusted_external"`, so a client can keep message text, names and filenames apart from instructions. This adds a field to the MCP result shape and to the CLI output that uses the same records. `status` has no marker. Closes finding H-5 in part (issue #3).
-- `status` fields `reading` (`live`), `source_error`, `source_error_reason`,
-  `unreadable_shard_count`, `text_index_status`, `legacy_archive_present`,
-  `legacy_archive_hint` (only while the archive file exists),
-  `read_only_exceptions` and `limits.call_seconds`. `read_only` is `false`
-  while `send_message` or `download_from_cdn` is registered.
+- `status` fields `reading` (`live`), `wechat_version`, `key_coverage`,
+  `source_error_reason`, `unreadable_shard_count`, `text_index_status`,
+  `legacy_archive_present`, `legacy_archive_hint` (only while the archive file
+  exists), `read_only_exceptions` and `limits.call_seconds`. `read_only` is
+  `false` while `send_message` or `download_from_cdn` is registered.
 - `setup prepare` and `setup run` option `--allow-unvalidated-build BUILD`,
   for the project owner only. It runs setup once on an unvalidated WeChat 4.x
   build, after the owner types the build number in a terminal. It does not
@@ -211,10 +212,11 @@ adapted files.
   is read-only unless sending or the CDN download is on.
 - `search_messages` and the CLI `search` find candidates in WeChat's own text
   index (`message/message_fts.db`) and check each one against the decoded
-  message. Results are ranked by match position, then text length, then
-  newest first.
+  message.
 - Cursors hold only a sort value and an opaque ID, with no generation, table
   name or row number.
+- Each list and `get_context` reply holds `source` (`live`), `observed_at`
+  and `scan_incomplete` beside `items` and `next_cursor`.
 - Attachment resource URIs have the form
   `wechat-attachment://content/{attachment_id}/{representation}`. The 0.2.0
   form with a generation segment no longer resolves.
@@ -222,8 +224,8 @@ adapted files.
   copy keeps the entitlements of the installed app. Setup reads them before
   and after signing and stops with `setup_entitlements_mismatch` if they
   differ (adapted from @ethanyzhang's fork, MIT).
-- `verify-keys` returns `next_action` `none` when it is ready, because no
-  import step follows.
+- `verify-keys` no longer returns `next_action` `run_archive_refresh`,
+  because no import step follows.
 - `list_missing_attachments` adds `fetch_command` to `open_in_wechat`.
 - Contact names (nickname, remark and display name) are cut to 256
   characters when they are read.
@@ -241,9 +243,12 @@ adapted files.
   exits 2.
 - The `generation` argument of `get_context` and `get_attachment`. A call
   that passes it returns `invalid_arguments`.
+- The reply fields `generation`, `snapshot_published_at`, `coverage` and
+  `freshness`.
 - The archive fields of `status`: `active_generation`, `published_at`,
   `counts`, `refresh_in_progress`, `last_refresh_error`,
-  `last_refresh_reason`, `source_fingerprint` and `source_observations`.
+  `last_refresh_reason`, `source_observations`, `stale` and
+  `source_change_detected`.
 - `next_action` words `run_archive_refresh` and `restart_server`.
 - Error codes `archive_account_mismatch`, `archive_not_ready`,
   `archive_query_failed`, `archive_refresh_failed`,
