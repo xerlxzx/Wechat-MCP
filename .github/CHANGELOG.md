@@ -87,6 +87,13 @@ interrupt, and makes several silent gaps visible. It is still experimental.
   or when the contacts change; unread counts and times are read on each call
   as before. On the synthetic account, `list_conversations` after a new
   message took about 37 ms instead of 87 ms.
+- A new process reuses the schemas saved in `adapter-schemas.json` while the
+  database file and its schema version are unchanged, instead of inspecting
+  every database again. Each entry of that file now also holds the database's
+  salt, device, inode and schema version; earlier versions still read the
+  file. On the synthetic account the first call of a new process took about
+  430 ms instead of 1.7 s. The first start after the upgrade inspects once and
+  saves the new entries.
 
 ### Fixed
 

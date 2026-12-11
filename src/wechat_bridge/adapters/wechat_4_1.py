@@ -25,7 +25,7 @@ from ..source.reader import open_source
 from ..source.release import INFO_PLIST, SUPPORTED_RELEASES, read_installed_release
 from .identity import IdentityLookup, load_identity_key
 from .models import Contact, Conversation, Membership, SourceRef
-from .schema import SchemaDescriptor, MSG_TABLE, read_schema
+from .schema import INSPECTION_VERSION, SchemaCache, SchemaDescriptor, MSG_TABLE, read_schema
 from .wire import parse_fields
 
 ADAPTER_VERSION = "wechat-4.1.15-4.2.0-270102-270135-270348-v5"
@@ -301,14 +301,14 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
     owners = {d.database_id: d.relative_path for d in inventory.databases}
     entries = {e.database_id: e for e in coverage.verified_entries if owners.get(e.database_id) == e.relative_path}
     # Each required database opens once: the reader that reads its schema stays open for the adapter's reads.
-    readers, schemas = {}, []
+    readers, schemas, saved = {}, [], _SavedSchemas(config)
     try:
         for db in inventory.databases:
             if db.required and db.relative_path not in skipped:
                 entry = entries[db.database_id]
                 reader = _take_reader(reuse, db, entry) or open_source(db, entry.raw_key, config=config, profile=entry.profile)
                 readers[db.relative_path] = reader
-                schemas.append(read_schema(reader))
+                schemas.append(read_schema(reader, saved=saved))
         adapter = select_adapter(build, tuple(schemas), provisional_version=provisional_version)
         ignored = set()
         if provisional_version is not None:
@@ -325,11 +325,14 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
         adapter.identities = IdentityLookup(inventory.account_id, load_identity_key(config))
         # Counts only: a table name could be derived from private data.
         adapter.ignored_new_tables = {path: sum(1 for p, _ in ignored if p == path) for path in sorted({p for p, _ in ignored})}
-        if not skipped:
-            # A partial open is never the baseline for provisional builds.
+        if not skipped and not saved.unchanged(schemas):
+            # A partial open is never the baseline for provisional builds. Each schema carries the key under which
+            # a later process may reuse it (_SavedSchemas). An ignored table stays out of the record; its
+            # database's saved fingerprint then differs, so that schema is inspected again at the next start.
+            dbs = {d.relative_path: d for d in inventory.databases}
             records = []
             for schema in schemas:
-                record = schema.private_dict()
+                record = schema.private_dict() | _saved_key(dbs[schema.relative_path], schema.schema_version)
                 if any(path == record["relative_path"] for path, _ in ignored):
                     record["tables"] = [t for t in record["tables"] if (record["relative_path"], t["name"]) not in ignored]
                 records.append(record)
@@ -378,6 +381,63 @@ def _unreadable_shards(inventory, coverage) -> frozenset:
             or any(not MESSAGE_SHARD.fullmatch(path) for path in skipped) or set(shards) <= skipped):
         raise BridgeError("key_coverage_incomplete")
     return skipped
+
+
+def _saved_key(db, version) -> dict:
+    """The fields that let a later process reuse a saved schema: salt, file identity, schema version, inspection form."""
+    return {"salt_hex": db.salt_hex, "file_identity": list(db.file_identity), "schema_version": version,
+            "inspection": INSPECTION_VERSION}
+
+
+class _SavedSchemas:
+    """The descriptors in adapter-schemas.json, read once per open and only when read_schema asks.
+
+    A saved descriptor is reused only for the same adapter version (provisional or not), inspection form,
+    database ID, salt, file identity and schema version, and only if it parses and its fingerprint matches
+    its tables. A missing, unreadable, older or malformed file, or entry, gives None, and the caller
+    inspects the schema.
+    """
+    def __init__(self, config: Config):
+        self._path = config.state_dir / "adapter-schemas.json"
+        self._found, self._served = None, set()
+
+    def unchanged(self, schemas) -> bool:
+        """True when every schema came from the saved file and it holds no other database: nothing new to record."""
+        return self._found is not None and self._served == {s.relative_path for s in schemas} == set(self._found)
+
+    def _load(self):
+        found = {}
+        try:
+            recorded = None if self._path.is_symlink() or not self._path.exists() else read_private_json(self._path)
+        except (BridgeError, OSError):
+            recorded = None
+        if (isinstance(recorded, dict) and recorded.get("version") == 1
+                and recorded.get("adapter_version") in (ADAPTER_VERSION, ADAPTER_VERSION + PROVISIONAL_SUFFIX)
+                and isinstance(recorded.get("schemas"), list)):
+            for item in recorded["schemas"]:
+                try:
+                    version, identity = item["schema_version"], item["file_identity"]
+                    if (type(version) is not int or item["inspection"] != INSPECTION_VERSION
+                            or not (isinstance(identity, list) and len(identity) == 2 and all(type(v) is int for v in identity))):
+                        continue
+                    key = (item["database_id"], item["salt_hex"], tuple(identity), version)
+                    found[item["relative_path"]] = (key, item)
+                except (KeyError, TypeError):
+                    continue
+        return found
+
+    def __call__(self, db, version):
+        if self._found is None:
+            self._found = self._load()
+        hit = self._found.get(db.relative_path)
+        if hit is None or hit[0] != SchemaCache.key(db, version):
+            return None
+        try:
+            descriptor = SchemaDescriptor.from_private(hit[1], version)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return None
+        self._served.add(db.relative_path)
+        return descriptor
 
 
 def _record_schemas(config: Config, value: dict) -> None:

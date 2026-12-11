@@ -194,8 +194,8 @@ def test_a_table_created_while_the_adapter_opens_is_seen_on_the_next_call(tmp_pa
     kept = LiveRepository(cfg, adapter_factory=factory)
     real, done = wechat_4_1.read_schema, []
 
-    def racing(reader):
-        schema = real(reader)
+    def racing(reader, **kwargs):
+        schema = real(reader, **kwargs)
         if reader.db.relative_path == "message/message_1.db" and not done:
             done.append(1)
             new_chat(cfg)  # creates a table in message_1.db right after its schema was read

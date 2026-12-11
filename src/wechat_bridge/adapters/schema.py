@@ -10,6 +10,9 @@ from ..core.clock import now_utc
 from ..core.errors import BridgeError
 
 MSG_TABLE = re.compile(r"Msg_[0-9a-f]{32}")
+# The form of what inspect_tables records. A saved descriptor of another form is not reused: change this
+# number whenever inspect_tables records a table differently.
+INSPECTION_VERSION = 1
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,41 @@ class SchemaDescriptor:
                 "tables": [{"name": t.name, "columns": list(t.columns), "primary_key": t.primary_key,
                             "rowid_alias": t.rowid_alias, "has_rowid": t.has_rowid} for t in self.tables]}
 
+    @classmethod
+    def from_private(cls, item, version):
+        """The descriptor that private_dict() saved, at schema version `version`; raises ValueError if malformed.
+
+        The fingerprint is computed again from the tables and must equal the saved one.
+        """
+        def text(value):
+            if not isinstance(value, str):
+                raise ValueError("text expected")
+            return value
+        if not isinstance(item.get("tables"), list) or len(item["tables"]) > 10000:
+            raise ValueError("tables expected")
+        tables = []
+        for table in item["tables"]:
+            columns = table["columns"]
+            if not isinstance(columns, list) or not all(isinstance(c, list) and len(c) == 2 for c in columns):
+                raise ValueError("columns expected")
+            alias = table["rowid_alias"]
+            if not isinstance(table["primary_key"], list) or not isinstance(table["has_rowid"], bool):
+                raise ValueError("table shape expected")
+            tables.append(TableSchema(text(table["name"]), tuple((text(n), text(t)) for n, t in columns),
+                                      tuple(text(n) for n in table["primary_key"]), None if alias is None else text(alias),
+                                      table["has_rowid"]))
+        if text(item["fingerprint"]) != table_fingerprint(tables):
+            raise ValueError("fingerprint mismatch")
+        return cls(text(item["database_id"]), text(item["relative_path"]), tuple(tables), item["fingerprint"],
+                   text(item["observed_at"]), version)
+
+
+def table_fingerprint(tables) -> str:
+    """SHA-256 of the table shapes, with message-table names normalized, so new chats of a known shape add nothing."""
+    shape = sorted({("Msg_<hash>" if MSG_TABLE.fullmatch(t.name) else t.name, t.columns,
+                     t.primary_key, t.rowid_alias or "", t.has_rowid) for t in tables})
+    return hashlib.sha256(json.dumps(shape, separators=(",", ":")).encode()).hexdigest()
+
 
 def inspect_tables(tx, db, version) -> SchemaDescriptor:
     """Read table shapes inside an open read transaction in 100-table pages; raises schema_limit past 10000 tables.
@@ -84,10 +122,7 @@ def inspect_tables(tx, db, version) -> SchemaDescriptor:
             if len(tables) > 10000:
                 raise BridgeError("schema_limit")
         after = rows[-1]["name"]
-    shape = sorted({("Msg_<hash>" if MSG_TABLE.fullmatch(t.name) else t.name, t.columns,
-                     t.primary_key, t.rowid_alias or "", t.has_rowid) for t in tables})
-    fingerprint = hashlib.sha256(json.dumps(shape, separators=(",", ":")).encode()).hexdigest()
-    return SchemaDescriptor(db.database_id, db.relative_path, tuple(tables), fingerprint, now_utc(), version)
+    return SchemaDescriptor(db.database_id, db.relative_path, tuple(tables), table_fingerprint(tables), now_utc(), version)
 
 
 def schema_version(tx) -> int:
@@ -115,6 +150,11 @@ class SchemaCache:
     def key(db, version):
         return (db.database_id, db.salt_hex, tuple(db.file_identity), version)
 
+    def has(self, db) -> bool:
+        """True when an entry, current or not, exists for the database's path."""
+        with self._lock:
+            return db.relative_path in self._entries
+
     def get(self, db, version):
         with self._lock:
             hit = self._entries.get(db.relative_path)
@@ -138,17 +178,20 @@ class SchemaCache:
 SCHEMA_CACHE = SchemaCache()
 
 
-def read_schema(reader, cache: SchemaCache | None = None) -> SchemaDescriptor:
+def read_schema(reader, cache: SchemaCache | None = None, saved=None) -> SchemaDescriptor:
     """The schema of the reader's database: a cached descriptor of the same file and schema version, else an inspection.
 
     The version and any inspection share one read transaction, so the descriptor matches its version.
-    cache defaults to SCHEMA_CACHE.
+    cache defaults to SCHEMA_CACHE. saved (optional) is consulted only for a database that this process has
+    not inspected yet: saved(db, version) returns a descriptor that an earlier process saved, or None.
     """
     cache = SCHEMA_CACHE if cache is None else cache
     with reader.transaction() as tx:
         version = schema_version(tx)
         descriptor = cache.get(reader.db, version)
+        if descriptor is None and saved is not None and not cache.has(reader.db):
+            descriptor = saved(reader.db, version)
         if descriptor is None:
             descriptor = inspect_tables(tx, reader.db, version)
-            cache.put(reader.db, descriptor)
+        cache.put(reader.db, descriptor)
         return descriptor
