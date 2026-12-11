@@ -92,7 +92,7 @@ each word.
 | `source_unreadable`, `source_header_invalid` | A database or the data folder cannot be read, or a file has a truncated header. | Check that macOS has granted your terminal access to WeChat's app data, then retry. |
 | `source_busy`, `source_changed` | WeChat held a lock longer than 2 seconds, or replaced a database during the call. The server already retried twice. `source_busy` also comes when another call of the server held the source for the whole budget of this call. | Retry once. If it repeats, report the code. |
 | `call_timeout`, `query_timeout`, `result_too_large` | The call ran past its 10 second budget, one statement ran past 5 seconds, or a result passed 8 MiB. | Retry once with a narrower filter or a smaller `limit`. |
-| `index_building` | The call ran out of time while the server built an index or scanned WeChat's text index, and it kept the work done so far. On a large account, the first `get_context`, `get_attachment`, `list_attachments` or `search_messages` call can return it. | Repeat the same call. Each call continues the build. Repeat until the call returns a result. |
+| `index_building` | The call ran out of time while the server built an index or scanned WeChat's text index, and it kept the work done so far. On a large account, the first `get_context`, `get_attachment`, `list_attachments` or `search_messages` call can return it. `get_moment` returns it while the Moments index is built. | Repeat the same call. Each call continues the build. Repeat until the call returns a result. |
 
 ## The old archive
 
@@ -122,7 +122,6 @@ people ask about most:
 | `moment_not_found` | The `moment_id` is not in WeChat's Moments database now. | List the posts again with `list_moments` and use an ID from that reply. |
 | `moments_feed_limit` | The Moments database holds more than 200,000 posts or notifications, or more post text than the in-memory bound. | Stop and report the code. The other tools still work. |
 | A Moments page with `"scan_incomplete": true` and no items | The Moments index was still being built when the call reached its time limit. | Call again with its `next_cursor`. The build goes on from where it stopped. |
-| `index_building` | `get_moment` reached its time limit while the Moments index was still being built. | Repeat the same call. Each call continues the build from where it stopped. |
 | `timeline_tie_limit` | More than 20,000 messages share the same time, in one conversation or, for `recent_messages`, across all chats. The bridge does not page such a group. | Stop and report the code. |
 | `session_activity_unavailable` | The session table of this WeChat build has no `unread_count` column (`reason` `unread_count_missing`) or no `last_timestamp` column (`last_timestamp_missing`). The bridge does not guess the values. | Call `list_conversations` without `unread_only` and `sort`; each item then shows `null`. Wait for a project update. |
 | `invalid_sort`, `invalid_order`, `start_required` | `sort` is not `name` or `recent`, `order` is not `desc` or `asc`, or `recent_messages` has no `start`. | Fix the argument. See [mcp.md](mcp.md#tools). |
