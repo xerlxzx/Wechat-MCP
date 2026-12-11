@@ -41,7 +41,6 @@ An agent can act on it without parsing the tables below. The words are:
 | `run_verify_keys` | Run `uv run wechat-bridge verify-keys` and read `issues`. |
 | `ask_user_consent_for_setup` | Key capture is needed. Ask the person first, as [setup.md](setup.md) says. |
 | `run_setup_recover` | Run `uv run wechat-bridge setup recover --plan-id <plan>`. |
-| `run_archive_remove` | Optional. The v0.2.0 archive file is still present. The person can delete it; see [The old archive](#the-old-archive). |
 | `retry_later` | Wait, then retry once. |
 | `fix_request` | Change the tool arguments. |
 | `ask_user` | Only the person can act (permission, sign-in, WeChat window). |
@@ -191,7 +190,7 @@ WeChat.
 | --- | --- | --- |
 | A new message is absent | The tools read WeChat's databases at each call. WeChat may not have written the message to disk yet. | Wait a few seconds and call again. |
 | A page has fewer items than `limit` and `scan_incomplete` is `true` | The scan stopped near the end of the call budget. | Call again with `next_cursor`. Items are not lost or repeated. |
-| `status` shows `legacy_archive_present: true` | The v0.2.0 archive file is still in the state folder. No tool reads it. | Optional: run `uv run wechat-bridge archive-remove` in a terminal and type `delete`. |
+| `status` shows `legacy_archive_present: true` | The v0.2.0 archive file is still in the state folder. No tool reads it. | Optional. The archive can hold messages that WeChat no longer has, and removal deletes them for good. Keep it if you want that history. To remove it, run `uv run wechat-bridge archive-remove` in a terminal and type `delete`. |
 | `recent_messages` returns `call_timeout` before its first page | The call reads the message table of every conversation, and on a large account that can take longer than the call budget. | Retry once with a shorter time window or a `type` filter. If it repeats, report it. |
 | `unread_count` and `last_timestamp` are `null` | The item's `diagnostic_codes` holds `session_activity_unavailable` (this build has no such column) or `session_activity_invalid` (WeChat stored a value that is not plausible). A group without a session row also has no values. | Nothing to fix. The bridge does not guess these values. |
 | Search returns no results | Matching is a literal substring, after Unicode normalization and case folding. It is not fuzzy or semantic. The query is at most 256 characters. | Try a shorter word. Check the filters (`conversation_id`, `start`, `end`, `type`). Check `coverage` and `text_index_status` in the `status` tool. |

@@ -14,7 +14,6 @@ ACTIONS = frozenset({
     "run_verify_keys",             # Run `wechat-bridge verify-keys` and read `issues`.
     "ask_user_consent_for_setup",  # Key capture is needed: explain it and wait for the person's yes.
     "run_setup_recover",           # Run `wechat-bridge setup recover --plan-id <plan>` for the unrecovered plan.
-    "run_archive_remove",          # Optional, only in status: the person runs `wechat-bridge archive-remove` in a terminal.
     "retry_later",                 # A busy or transient state: wait, then retry once.
     "fix_request",                 # Change the arguments of this call (see docs/mcp.md).
     "ask_user",                    # Only the person can act (permission, sign-in, open WeChat).

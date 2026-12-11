@@ -382,8 +382,8 @@ uv sync --locked
 Then start new agent sessions so they run the new version of the server. The
 server's path stays the same, so the registration still works. The saved keys
 stay in place, so you do not need to run setup again. If the `status` tool
-then shows a `next_action` other than `none`, follow it. `run_archive_remove` is
-optional; see [Upgrading from v0.2.0](#upgrading-from-v020).
+then shows a `next_action` other than `none`, follow it. An old archive never sets
+`next_action`; see [Upgrading from v0.2.0](#upgrading-from-v020).
 
 ### Upgrading from v0.2.0
 
@@ -402,10 +402,13 @@ session that still runs the old server, then run this in a terminal and type
 uv run wechat-bridge archive-remove
 ```
 
-This removes a full readable copy of your chats from your disk. Keys, IDs and
-settings stay. Time Machine backups and APFS snapshots can still hold older
-copies. The `status` tool shows `legacy_archive_present: true` while the file
-is there.
+The archive can hold messages that WeChat no longer has, for example deleted
+chats. After you remove it, those messages are gone. Keep the archive if you
+want that history. Removal frees a full readable copy of your chats on your
+disk. Keys, IDs and settings stay. Time Machine backups and APFS snapshots can
+still hold older copies. The `status` tool shows `legacy_archive_present: true`
+and a `legacy_archive_hint` while the file is there. It never sets `next_action`
+for the archive.
 
 ## Try it
 

@@ -24,6 +24,7 @@ CONFIRMATION = "delete"
 PROMPT = (
     "This deletes the archive copy of your WeChat history that wechat-bridge v0.2.0 or earlier wrote:\n"
     "{names}\n"
+    "The archive can hold messages that WeChat no longer has. After removal they are gone. Keep it to keep that history.\n"
     "Keys, identity.json, inventory.json and config.json stay. Message, contact and attachment IDs do not change.\n"
     "Backups (Time Machine, APFS snapshots) can still hold copies.\n"
     f"Type {CONFIRMATION} to delete these files: ")
@@ -92,16 +93,24 @@ def remove_legacy_archive(state_dir: Path, *, stdin=None, stderr=None) -> dict:
         if not _confirmed(names, stdin, stderr):
             return {"status": "not_removed", "removed": []}
         removed, failed = [], []
-        # The lock files go last, while their locks are still held.
-        for name in [n for n in ARCHIVE_FILES if n in names] + [n for n in LOCK_FILES if n in names]:
-            try:
-                os.unlink(state_dir / name)
-            except FileNotFoundError:
-                continue
-            except OSError:
-                failed.append(name)
-                continue
-            removed.append(name)
+        # Open the directory once and unlink through it, so a path swap after the check cannot redirect the unlink.
+        try:
+            dir_fd = os.open(state_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError as error:
+            raise BridgeError("unsafe_state_path" if error.errno in (errno.ELOOP, errno.ENOTDIR) else "state_unreadable") from None
+        try:
+            # The lock files go last, while their locks are still held.
+            for name in [n for n in ARCHIVE_FILES if n in names] + [n for n in LOCK_FILES if n in names]:
+                try:
+                    os.unlink(name, dir_fd=dir_fd)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    failed.append(name)
+                    continue
+                removed.append(name)
+        finally:
+            os.close(dir_fd)
     if failed:
         return {"status": "partly_removed", "removed": removed, "not_removed": failed}
     return {"status": "removed", "removed": removed}

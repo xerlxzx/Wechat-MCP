@@ -26,18 +26,19 @@ def test_live_status_needs_no_archive(tmp_path, monkeypatch):
     result = asyncio.run(_status(create_server(case.config)))
     assert result['next_action'] == 'none' and result['ready_for_local_queries'] is True
     assert result['reading'] == 'live' and result['source_error'] is None
-    assert result['legacy_archive_present'] is False
+    assert result['legacy_archive_present'] is False and 'legacy_archive_hint' not in result
     assert sorted(p.name for p in case.config.state_dir.iterdir() if 'archive' in p.name) == []
 
 
-def test_an_old_archive_points_to_archive_remove_and_is_left_alone(tmp_path, monkeypatch):
+def test_an_old_archive_gets_a_hint_but_no_next_action_and_is_left_alone(tmp_path, monkeypatch):
     from wechat_bridge.mcp.server import create_server
     monkeypatch.setattr('wechat_bridge.cli.doctor', lambda state_dir: ENVIRONMENT)
     case, _ = service_case(tmp_path)
     archive = legacy_archive(case.config)
     before = archive.stat()
     result = asyncio.run(_status(create_server(case.config)))
-    assert result['legacy_archive_present'] is True and result['next_action'] == 'run_archive_remove'
+    assert result['legacy_archive_present'] is True and result['next_action'] == 'none'
+    assert 'archive-remove' in result['legacy_archive_hint']
     assert result['ready_for_local_queries'] is True
     after = archive.stat()
     assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)

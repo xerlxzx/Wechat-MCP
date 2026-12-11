@@ -51,6 +51,7 @@ def test_typed_delete_removes_only_the_archive_files(tmp_path):
         assert name in prompt
     assert "synthetic" not in prompt and str(tmp_path) not in prompt
     assert "Type delete" in prompt
+    assert "can hold messages that WeChat no longer has" in prompt and "they are gone" in prompt
 
 
 @pytest.mark.parametrize("typed", ["", "\n", "yes\n", "DELETE\n", "delete please\n", "del"])
@@ -138,13 +139,31 @@ def test_a_failed_unlink_is_reported_by_name(tmp_path, monkeypatch):
     state = state_dir(tmp_path, ("archive.sqlite3", "archive.sqlite3-wal"))
     real = os.unlink
 
-    def unlink(path):
+    def unlink(path, *, dir_fd=None):
         if str(path).endswith("-wal"):
             raise PermissionError(13, "denied")
-        real(path)
+        real(path, dir_fd=dir_fd)
     monkeypatch.setattr(legacy_archive.os, "unlink", unlink)
     result, _ = remove(state, "delete\n")
     assert result == {"status": "partly_removed", "removed": ["archive.sqlite3"], "not_removed": ["archive.sqlite3-wal"]}
+
+
+def test_a_state_directory_swapped_for_a_link_after_the_check_is_not_followed(tmp_path):
+    from wechat_bridge.legacy_archive import remove_legacy_archive
+    state = state_dir(tmp_path, ("archive.sqlite3", "keys.json"))
+    other = state_dir(tmp_path / "other", ("archive.sqlite3", "keys.json"))
+
+    class Swapping(Terminal):
+        def readline(self, size=-1):
+            # The person answers; between the check and the unlink the path becomes a link.
+            os.rename(state, tmp_path / "moved")
+            state.symlink_to(other)
+            return "delete\n"
+    with pytest.raises(BridgeError) as info:
+        remove_legacy_archive(state, stdin=Swapping(), stderr=Terminal())
+    assert info.value.code == "unsafe_state_path"
+    assert (other / "archive.sqlite3").exists()
+    assert (tmp_path / "moved" / "archive.sqlite3").exists()
 
 
 def test_cli_without_a_terminal_prints_the_code_and_next_action(tmp_path, capsys):
