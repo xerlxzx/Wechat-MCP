@@ -447,3 +447,38 @@ def test_a_failed_read_of_feed_only_posts_loses_none_of_them_on_resume(case, mon
     monkeypatch.setattr(sns.MomentsSource, "rows_at", busy_once)
     assert code(repository.list_moments) == "source_busy" and failed
     assert [i["moment_id"] for i in repository.list_moments()["items"]] == expected
+
+
+def test_a_build_over_the_bound_is_replaced_once_sns_db_changes(case, monkeypatch):
+    from wechat_bridge.search import moments
+    cfg, repository = case
+    expected = [i["moment_id"] for i in repository.list_moments()["items"]]
+    fixture.write(cfg, f"INSERT INTO SnsMessage_tmp3(local_id,create_time) VALUES(200,{BASE})")
+    monkeypatch.setattr(moments, "MAX_FEED_ENTRIES", 3)
+    assert code(repository.list_moments) == "moments_feed_limit"
+    monkeypatch.setattr(moments, "MAX_FEED_ENTRIES", 200000)
+    assert code(repository.list_moments) == "moments_feed_limit"   # same sns.db: the failed build answers at once
+    assert not repository._caches["rebuild:moments:index"].entries   # it keeps no entries in memory
+    fixture.write(cfg, f"INSERT INTO SnsMessage_tmp3(local_id,create_time) VALUES(201,{BASE})")
+    assert [i["moment_id"] for i in repository.list_moments()["items"]] == expected
+    assert index_keys(repository) == ["moments:index"]
+
+
+def test_a_rebuild_takes_half_of_the_remaining_time_while_an_old_index_serves(case, monkeypatch):
+    from types import SimpleNamespace
+    from wechat_bridge.search import moments
+    cfg, repository = case
+    old = [i["moment_id"] for i in repository.list_moments()["items"]]
+    fixture.write(cfg, "INSERT INTO SnsTimeLine VALUES(512,'fictional-alice',"
+                       + fixture.quote(fixture.post(512, AUTHOR, "Late post", BASE + 9900, count=0)) + ",NULL)")
+    clock = {}
+
+    def remaining():   # each look at the clock finds 3 seconds gone
+        clock["left"] -= 3.0
+        return clock["left"] + 3.0
+    monkeypatch.setattr(moments, "budget", SimpleNamespace(remaining=remaining, soft_expired=lambda: False))
+    clock["left"] = 10.0   # half is 5 s: the build stops after its second page and the old index serves
+    assert [i["moment_id"] for i in repository.list_moments()["items"]] == old
+    clock["left"] = 10.0
+    assert [i["moment_id"] for i in repository.list_moments()["items"]][1:] == old
+    assert index_keys(repository) == ["moments:index"]

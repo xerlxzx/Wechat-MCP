@@ -40,6 +40,7 @@ class _Index:
     def __init__(self, signature, database_id):
         self.signature, self.database_id = signature, database_id
         self.phase, self.after, self.complete = 0, None, False
+        self.failed = False     # the build raised moments_feed_limit; it holds no entries
         self.top = {}           # tid -> [read flag (None when rows disagree), latest feed time, that row's rowid]
         self.with_body = set()  # tids that have a body row in the timeline table
         self.summaries = None   # [(tid, rowid)] of posts with only a feed row, read in the last phase
@@ -148,7 +149,8 @@ def _index(repository, adapter, source, kind):
     so an entry that a write made stale is left out. A build for a newer signature starts only after the
     running one completes. A build reads at least one page per call, so it moves forward; while an older
     index can serve, it stops at half of the call's remaining time so the page keeps time to scan.
-    At most two indexes of a kind are held: the serving one and the build.
+    At most two indexes of a kind are held: the serving one and the build. A build that went over the bound
+    keeps no entries and raises moments_feed_limit again until sns.db changes.
     """
     from .live import file_signature
     signature = file_signature(adapter, (sns.SNS_DB,))
@@ -162,13 +164,23 @@ def _index(repository, adapter, source, kind):
         caches.pop(pending, None)
         return serving
     index = caches.get(pending)
+    if index is not None and index.failed:
+        if index.signature == signature:
+            raise BridgeError('moments_feed_limit')
+        index = None   # sns.db changed since the build went over the bound: try again
     if index is None:
         index = caches[pending] = _Index(signature, source.database_id)
     half = budget.remaining() / 2   # infinite outside a call budget
     step = _feed_step if kind == 'moments' else _notification_step
-    while step(index, source, adapter.identities):
-        if budget.soft_expired() or (serving is not None and budget.remaining() < half):
-            return serving
+    try:
+        while step(index, source, adapter.identities):
+            if budget.soft_expired() or (serving is not None and budget.remaining() < half):
+                return serving
+    except BridgeError as error:
+        if error.code == 'moments_feed_limit':
+            failed = caches[pending] = _Index(index.signature, index.database_id)
+            failed.failed = True
+        raise
     index.finish()
     caches[name] = index
     del caches[pending]
