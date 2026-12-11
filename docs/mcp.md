@@ -617,11 +617,22 @@ inferred from the source type code, and `involves_me` is the source's
 The server keeps a small index of the Moments database in memory: one entry
 per post or notification, with its time, ID, author and post text. It never
 writes this index to disk. Each page reads its rows again from the database,
-so a page shows each post as it is now. The index is built again when
-`sns.db` changes. A build that does not finish within one call returns an
-empty page with `scan_incomplete: true` and a `next_cursor`; call again with
-that cursor, and the build continues. `get_moment` returns `call_timeout` in
-that case; call it again.
+so a post shows its current text, likes and comments. The filters, the order
+and `source_read_flag` come from the index.
+
+The first build after the server starts can take more than one call. Until
+it completes, a list call returns an empty page with `scan_incomplete: true`
+and a `next_cursor`. Call again with that cursor, and the build continues.
+`get_moment` returns `index_building` in that case. Repeat the same call;
+each call continues the build.
+
+When `sns.db` changes, the server builds a new index and keeps the last
+complete one in use until the new build completes. Each call continues the
+new build. A build that is running when WeChat writes again keeps going,
+and the next build starts after it completes. While a new build runs, a new
+post can be missing from list pages, and a deleted post is left out of them.
+`get_moment` returns `index_building` for a post that only the new build can
+hold, and `moment_not_found` once a complete index does not hold it.
 
 Moments are optional. A missing, keyless or unreadable `sns.db` fails only the
 three Moments tools, with `moments_unavailable` and a `reason`:
