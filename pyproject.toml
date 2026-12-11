@@ -33,4 +33,5 @@ markers = ["lldb: starts Apple LLDB against a test executable; runs only with WE
 
 [tool.hatch.build.targets.wheel.force-include]
 "third_party/licenses/acmerfight-toolkit.txt" = "wechat_bridge/_licenses/acmerfight-toolkit.txt"
+"third_party/licenses/ethanyzhang-wechat-mcp.txt" = "wechat_bridge/_licenses/ethanyzhang-wechat-mcp.txt"
 "THIRD_PARTY_NOTICES.md" = "wechat_bridge/_licenses/THIRD_PARTY_NOTICES.md"

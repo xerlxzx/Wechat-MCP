@@ -12,6 +12,67 @@ Changes: private PID/start/executable ownership record, source symlink refusal,
 sanitized launch/top-level error output, and integration with this project's
 explicit setup lifecycle and native verification. No upstream UI/sending code
 is included. Tests cover native page authentication with synthetic fixtures.
+Since v0.3.0 the file also holds the passphrase tally and the master-secret
+handover, adapted from the fork in the next section.
+
+## Code adapted from the ethanyzhang fork
+
+Version 0.3.0 adapts code from [@ethanyzhang](https://github.com/ethanyzhang)'s
+fork of this project, [github.com/ethanyzhang/Wechat-MCP](https://github.com/ethanyzhang/Wechat-MCP),
+at commit `8f7cf42727082d6409073731c6f5e9e3fd573f1c`. The fork is MIT licensed.
+Its `LICENSE` file keeps this project's copyright line unchanged, and the
+fork's changes are under the same MIT terms. The full text is in
+`third_party/licenses/ethanyzhang-wechat-mcp.txt` (SHA-256
+`f628826ec7e8f681c581de165ccd9df0d66da5061a0fb7cd912a7f1674fe8e9e`).
+
+Adapted features: live reading of WeChat's databases, the `send_message` tool
+and its Swift helper, the master secret, Moments, unread counts and recency,
+`recent_messages`, display names on messages, system notices and pats, the
+`sql` tool, and the setup re-sign that keeps the app's entitlements.
+
+Files that carry an "adapted from" line for the fork:
+
+- `src/wechat_bridge/adapters/messages.py`
+- `src/wechat_bridge/adapters/moments.py`
+- `src/wechat_bridge/adapters/sql.py`
+- `src/wechat_bridge/adapters/wechat_4_1.py`
+- `src/wechat_bridge/cli.py`
+- `src/wechat_bridge/mcp/server.py`
+- `src/wechat_bridge/mcp/service.py`
+- `src/wechat_bridge/search/cursor.py`
+- `src/wechat_bridge/search/live.py`
+- `src/wechat_bridge/search/moments.py`
+- `src/wechat_bridge/send/driver.py`
+- `src/wechat_bridge/send/log.py`
+- `src/wechat_bridge/send/macos.py`
+- `src/wechat_bridge/send/sender.py`
+- `src/wechat_bridge/send/tool.py`
+- `src/wechat_bridge/send/wechat_ui.swift`
+- `src/wechat_bridge/setup/capture.py`
+- `src/wechat_bridge/setup/lldb_capture.py`
+- `src/wechat_bridge/setup/recovery.py`
+- `src/wechat_bridge/setup/system.py`
+- `src/wechat_bridge/source/keys.py`
+- `tests/integration/test_capture_lifecycle.py`
+- `tests/support/encrypted.py`
+- `tests/support/live.py`
+- `tests/support/moments.py`
+- `tests/support/samples.py`
+- `tests/support/setup.py`
+- `tests/unit/test_master_secret.py`
+- `tests/unit/test_messages.py`
+- `tests/unit/test_passphrase_tally.py`
+- `tests/unit/test_send.py`
+- `tests/unit/test_send_macos.py`
+- `tests/unit/test_trial_copy.py`
+
+Our changes: the code was written again from the fork's tree, with no merge of
+its commits. The live layer adds a per-call time budget, partial pages,
+resumable index builds and cursors without table names or row IDs. The send
+path adds recipient name checks, a send log and block list, and a checked
+helper build. Notices and pats are cleaned to one line. Tests use synthetic
+data only. No document, count, date or contact detail from the fork is
+included. The CHANGELOG lists each change.
 
 ## Source-format and image dependencies
 
@@ -23,8 +84,8 @@ format constant is not an account key.
 Locked runtime dependencies, with license expressions from installed package
 metadata: Pillow 13.0.0 (`MIT-CMU`), cryptography 50.0.2 (`Apache-2.0 OR BSD-3-Clause`),
 cffi 2.1.1 (`MIT-0`) and pycparser 3.0 (`BSD-3-Clause`). Their distributions retain
-their own notices. The project wheel includes this file and the full adapted
-capture-helper MIT license.
+their own notices. The project wheel includes this file, the full adapted
+capture-helper MIT license and the full MIT license of the fork.
 
 ## Optional WXGF decoders
 
