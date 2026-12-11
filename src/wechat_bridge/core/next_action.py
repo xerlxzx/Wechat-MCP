@@ -15,6 +15,7 @@ ACTIONS = frozenset({
     "ask_user_consent_for_setup",  # Key capture is needed: explain it and wait for the person's yes.
     "run_setup_recover",           # Run `wechat-bridge setup recover --plan-id <plan>` for the unrecovered plan.
     "retry_later",                 # A busy or transient state: wait, then retry once.
+    "call_again",                  # Repeat the same call with the same arguments; each call continues the work.
     "fix_request",                 # Change the arguments of this call (see docs/mcp.md).
     "ask_user",                    # Only the person can act (permission, sign-in, open WeChat).
     "wait_for_project_update",     # This WeChat build is not supported for this step; do not run setup.
@@ -151,8 +152,8 @@ _FETCH_GROUPS = {
 }
 ERROR_ACTIONS |= {code: action for action, codes in _FETCH_GROUPS.items() for code in codes}
 
-# index builds and scans continue on the next identical call
-ERROR_ACTIONS.update({"index_building": "retry_later"})
+# index builds and scans continue on the next identical call; stop when the result changes
+ERROR_ACTIONS.update({"index_building": "call_again"})
 
 # (code, reason) pairs whose action differs from the code's own action. Each reason is a REFUSAL_REASONS word.
 REASON_ACTIONS = {

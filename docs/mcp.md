@@ -971,9 +971,8 @@ it returns `message_not_found` or `attachment_not_found`.
 On a large account the first build can take longer than one call. The call
 then returns `index_building` and keeps what it built. Repeat the same call;
 each call continues the build. Repeat until the call returns a result.
-`index_building` maps to `retry_later`, but unlike other `retry_later` codes
-it can come several times in a row. A call that kept nothing returns
-`call_timeout`.
+`index_building` maps to `call_again`, and it can come several times in a
+row. A call that kept nothing returns `call_timeout`.
 
 When a message shard (`message/message_<n>.db`) has no verified key, the tools
 skip that shard and read the others. Every reply read during that time,
@@ -1010,6 +1009,7 @@ list and the table that maps each error code to one action are in
 | `ask_user_consent_for_setup` | Key capture is needed. Explain it as [setup.md](setup.md) says and wait for the person's yes. No action runs key capture by itself. |
 | `run_setup_recover` | Run `wechat-bridge setup recover --plan-id <plan>` for the unrecovered plan. |
 | `retry_later` | Something is busy. Wait, then retry once. Do not start a second copy of a command that is still running. |
+| `call_again` | Repeat the same call with the same arguments. Each call continues the work. Stop when the result changes. |
 | `fix_request` | Change the arguments of this call; see [Tools](#tools) and [Paging](#paging). |
 | `ask_user` | Only the person can act: grant a macOS permission, sign in to WeChat, or open a chat by hand. |
 | `wait_for_project_update` | This WeChat build is not supported for this step. Do not run setup and do not downgrade. |

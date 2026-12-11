@@ -42,6 +42,7 @@ An agent can act on it without parsing the tables below. The words are:
 | `ask_user_consent_for_setup` | Key capture is needed. Ask the person first, as [setup.md](setup.md) says. |
 | `run_setup_recover` | Run `uv run wechat-bridge setup recover --plan-id <plan>`. |
 | `retry_later` | Wait, then retry once. |
+| `call_again` | Repeat the same call with the same arguments. Each call continues the work. Stop when the result changes. |
 | `fix_request` | Change the tool arguments. |
 | `ask_user` | Only the person can act (permission, sign-in, WeChat window). |
 | `wait_for_project_update` | The WeChat build is not supported for this step. Do not run setup. |

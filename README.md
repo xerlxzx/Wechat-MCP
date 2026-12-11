@@ -138,9 +138,11 @@ How to read results:
   `next_action`, one word. Follow it. `run_discover`, `run_verify_keys` and
   `run_setup_recover`: run that command. `install_requirements`: ask me, then
   install the missing tool. `ask_user_consent_for_setup`: go to step 5 and ask
-  me first. `retry_later`: wait, then retry once. `select_account`,
-  `ask_user`, `wait_for_project_update` and `stop_and_report`: stop and tell
-  me the code. docs/mcp.md lists every word.
+  me first. `retry_later`: wait, then retry once. `call_again`: repeat the
+  same call with the same arguments; each call continues the work. Stop when
+  the result changes. `select_account`, `ask_user`, `wait_for_project_update`
+  and `stop_and_report`: stop and tell me the code. docs/mcp.md lists every
+  word.
 
 Long commands:
 - Claude Code: run `setup run` with a Bash timeout of 600000 ms. It can take

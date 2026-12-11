@@ -196,3 +196,17 @@ def test_a_tool_error_on_a_build_that_setup_refuses_never_suggests_setup(tmp_pat
     assert _error("setup_required").structured_content == {"error": "setup_required", "next_action": "wait_for_project_update"}
     reply = _error("text_index_unavailable", reason="key_missing").structured_content
     assert reply == {"error": "text_index_unavailable", "next_action": "run_verify_keys", "reason": "key_missing"}
+
+
+def test_index_building_asks_for_the_same_call_again():
+    assert for_error("index_building") == "call_again"
+    assert {code for code, action in ERROR_ACTIONS.items() if action == "call_again"} == {"index_building"}
+
+
+def test_every_action_word_is_described_in_the_docs():
+    root = PACKAGE.resolve().parents[1]
+    for doc in ("docs/mcp.md", "docs/troubleshooting.md"):
+        rows = set(re.findall(r"^\| `([a-z_]+)` \|", (root / doc).read_text(encoding="utf-8"), re.MULTILINE))
+        assert ACTIONS <= rows, (doc, sorted(ACTIONS - rows))
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    assert all(f"`{action}`" in readme for action in ACTIONS - {"none", "fix_request"})
