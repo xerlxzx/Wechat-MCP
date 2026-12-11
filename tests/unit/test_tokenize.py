@@ -14,7 +14,7 @@ def test_normalize_folds_width_case_and_whitespace(text, expected):
     assert normalize(text) == expected
 
 
-@pytest.mark.parametrize("text", ["ＡＢＣ  x", "café", "ẞ ß", "한국어 ᄒᆞᆫ", "🐈‍⬛ ok"])
+@pytest.mark.parametrize("text", ["ＡＢＣ  x", "café", "ẞ ß", "한국어 ᄒᆞᆫ", "🐈\u200d⬛ ok"])
 def test_normalize_is_idempotent(text):
     from wechat_bridge.search.tokenize import normalize
     assert normalize(normalize(text)) == normalize(text)

@@ -157,12 +157,13 @@ def test_the_package_and_test_source_hold_no_literal_invisible_separators():
     # Commit 3255f4f: a literal U+2028 read as a space in review. Separators are written as escapes only,
     # in the package and in the tests.
     from pathlib import Path
+    import unicodedata
     import wechat_bridge
     roots = (Path(wechat_bridge.__file__).parent, Path(__file__).resolve().parents[1])
-    invisible = {chr(0x2028), chr(0x2029), chr(0x200B), chr(0xFEFF)}
+    # Every format character (Cf) and line or paragraph separator (Zl, Zp) is invisible in review.
     found = [(path.name, f"U+{ord(c):04X}") for root in roots for path in root.rglob("*")
              if path.is_file() and path.suffix in (".py", ".swift")
-             for c in invisible & set(path.read_text(encoding="utf-8"))]
+             for c in set(path.read_text(encoding="utf-8")) if unicodedata.category(c) in ("Cf", "Zl", "Zp")]
     assert found == []
 
 

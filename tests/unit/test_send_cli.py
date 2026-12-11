@@ -139,7 +139,7 @@ def test_terminal_reads_the_answer_from_a_real_pty():
     try:
         os.write(master, b'send\n')
         with terminal.Terminal(os.ttyname(slave)) as tty:
-            assert tty.confirm_send('Alice\x1b[2J', 'direct', 'hi‮') is True
+            assert tty.confirm_send('Alice\x1b[2J', 'direct', 'hi\u202e') is True
         shown = os.read(master, 4096).decode()
         assert '\\u{001b}' in shown and '\x1b' not in shown and '\\u{202e}' in shown
         os.write(master, b'yes\n')

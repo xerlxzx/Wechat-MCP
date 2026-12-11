@@ -23,7 +23,7 @@ _DEFAULT_IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x1
                       (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
 _DROPPED_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zs", "Zl", "Zp"})
 _UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
-_ZWJ = "‍"
+_ZWJ = "\u200d"
 _SKIN_TONES = range(0x1F3FB, 0x1F400)
 
 
