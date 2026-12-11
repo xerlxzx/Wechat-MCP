@@ -192,7 +192,86 @@ def test_a_build_cut_by_the_soft_deadline_resumes_and_reports_scan_incomplete(ca
     assert len(results) > 2 and not results[-1]["scan_incomplete"]
     assert [i["moment_id"] for i in results[-1]["items"]] == [i["moment_id"] for i in expected]
     repository._caches.clear()
-    assert code(lambda: repository.get_moment(expected[0]["moment_id"])) == "call_timeout"
+    assert code(lambda: repository.get_moment(expected[0]["moment_id"])) == "index_building"
+
+
+def index_keys(repository):
+    return sorted(k for k in repository._caches if k.endswith("moments:index"))
+
+
+def test_a_build_completes_when_sns_db_changes_between_its_calls(case, monkeypatch):
+    from wechat_bridge.core import budget
+    cfg, repository = case
+    expected = [i["moment_id"] for i in repository.list_moments()["items"]]
+    repository._caches.clear()
+    monkeypatch.setattr(budget, "soft_expired", lambda: True)
+    cursor = None
+    for local_id in range(100, 120):
+        result = repository.list_moments(limit=200, cursor=cursor)
+        if not result["scan_incomplete"]:
+            break
+        cursor = result["next_cursor"]
+        # WeChat writes between the calls: the stat signature of sns.db changes every time.
+        fixture.write(cfg, f"INSERT INTO SnsMessage_tmp3(local_id,create_time) VALUES({local_id},{BASE})")
+        assert index_keys(repository) == ["rebuild:moments:index"]
+    assert not result["scan_incomplete"] and [i["moment_id"] for i in result["items"]] == expected
+
+
+def test_a_write_after_a_build_serves_the_old_index_until_the_new_build_completes(case, monkeypatch):
+    from wechat_bridge.core import budget
+    cfg, repository = case
+    old = [i["moment_id"] for i in repository.list_moments()["items"]]
+    fixture.write(cfg, "INSERT INTO SnsTimeLine VALUES(510,'fictional-alice',"
+                       + fixture.quote(fixture.post(510, AUTHOR, "Fresh post", BASE + 9000, count=0)) + ",NULL)")
+    monkeypatch.setattr(budget, "soft_expired", lambda: True)
+    served = []
+    for _ in range(20):
+        result = repository.list_moments(limit=200)
+        assert not result["scan_incomplete"] and result["next_cursor"] is None
+        served.append([i["moment_id"] for i in result["items"]])
+        assert len(index_keys(repository)) <= 2
+        if len(served[-1]) > len(old):
+            break
+    assert served[0] == old and len(served) > 2
+    assert len(served[-1]) == len(old) + 1 and served[-1][1:] == old
+    assert index_keys(repository) == ["moments:index"]
+
+
+def test_get_moment_reports_index_building_until_repeated_calls_finish_the_build(case, monkeypatch):
+    from wechat_bridge.adapters import moments as sns
+    from wechat_bridge.core import budget
+    cfg, repository = case
+    first = repository.list_moments()["items"][0]
+    fixture.write(cfg, "INSERT INTO SnsTimeLine VALUES(511,'fictional-alice',"
+                       + fixture.quote(fixture.post(511, AUTHOR, "Newer post", BASE + 9500, count=0)) + ",NULL)")
+    with repository._source() as adapter:
+        newer = sns.moment_id(adapter.identities, 511)
+    monkeypatch.setattr(budget, "soft_expired", lambda: True)
+    # The old index still serves a post it holds; a post that only the running build can hold is index_building.
+    assert repository.get_moment(first["moment_id"])["moment"]["moment_id"] == first["moment_id"]
+    codes = []
+    for _ in range(20):
+        try:
+            found = repository.get_moment(newer)
+            break
+        except BridgeError as error:
+            codes.append(error.code)
+    assert codes and set(codes) == {"index_building"}
+    assert found["moment"]["text"] == "Newer post"
+    # Cold: no complete index at all. Each identical call continues the build until it answers.
+    repository._caches.clear()
+    codes = []
+    for _ in range(20):
+        try:
+            found = repository.get_moment(first["moment_id"])
+            break
+        except BridgeError as error:
+            codes.append(error.code)
+    assert len(codes) >= 2 and set(codes) == {"index_building"}
+    assert found["moment"]["moment_id"] == first["moment_id"]
+    with pytest.raises(BridgeError) as caught:
+        repository.get_moment(sns.moment_id(adapter.identities, 999))
+    assert caught.value.code == "moment_not_found"
 
 
 def test_a_feed_over_the_bound_raises_moments_feed_limit(case, monkeypatch):

@@ -5,8 +5,9 @@ Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
 The index holds one small entry per post or notification (sort time, opaque ID, rowid, author and the
 normalized post text for the query filter), never the parsed records. Each page reads its rows again by
 rowid, parses them and checks the ID, so a page shows the row as it is now. The index is keyed by the stat
-signature of sns.db. A build that reaches the call's soft deadline keeps its progress for the next call and
-the page returns scan_incomplete with a cursor at the caller's position.
+signature of sns.db. A build that reaches the call's soft deadline keeps its progress for the next call.
+Until a first build completes, the page returns scan_incomplete with a cursor at the caller's position;
+after that, the last complete index serves while a build for a changed sns.db runs (see _index).
 """
 from bisect import bisect_left
 from dataclasses import asdict
@@ -139,26 +140,37 @@ def _advance(index, rows, size):
 
 
 def _index(repository, adapter, source, kind):
-    """The complete index of kind ('moments' or 'moment_notifications'), or None when the call ran out of time.
+    """The index of kind ('moments' or 'moment_notifications') to serve, or None while the first build runs.
 
-    A build of a changed sns.db starts again. A build always reads at least one page per call, so it moves forward.
+    A complete index serves until a build for a changed sns.db completes. That build keeps the signature it
+    started with and continues across later changes of sns.db: pages read their rows again and check each ID,
+    so an entry that a write made stale is left out. A build for a newer signature starts only after the
+    running one completes. A build reads at least one page per call, so it moves forward; while an older
+    index can serve, it stops at half of the call's remaining time so the page keeps time to scan.
+    At most two indexes of a kind are held: the serving one and the build.
     """
     from .live import file_signature
     signature = file_signature(adapter, (sns.SNS_DB,))
-    name = kind + ':index'
-    index = repository._caches.get(name)
-    if index is not None and index.signature == signature and index.database_id == source.database_id:
-        if index.complete:
-            return index
-    else:
-        index = repository._caches[name] = _Index(signature, source.database_id)
+    name, pending = kind + ':index', 'rebuild:' + kind + ':index'
+    caches = repository._caches
+    for key in (name, pending):
+        if key in caches and caches[key].database_id != source.database_id:
+            del caches[key]   # another database ID is another database
+    serving = caches.get(name)
+    if serving is not None and serving.signature == signature:
+        caches.pop(pending, None)
+        return serving
+    index = caches.get(pending)
+    if index is None:
+        index = caches[pending] = _Index(signature, source.database_id)
+    half = budget.remaining() / 2   # infinite outside a call budget
     step = _feed_step if kind == 'moments' else _notification_step
-    while True:
-        if not step(index, source, adapter.identities):
-            break
-        if budget.soft_expired():
-            return None
+    while step(index, source, adapter.identities):
+        if budget.soft_expired() or (serving is not None and budget.remaining() < half):
+            return serving
     index.finish()
+    caches[name] = index
+    del caches[pending]
     return index
 
 
@@ -309,17 +321,21 @@ def list_moments(repository, *, author_id=None, query='', start=None, end=None, 
 
 
 def get_moment(repository, moment_id):
-    """One post with all parsed likes and comments; raises moment_not_found or moments_unavailable."""
+    """One post with all parsed likes and comments; raises moment_not_found or moments_unavailable.
+
+    index_building: the call ran out of time while the index build moved forward, and only the running
+    build can say whether the post exists. The same call again continues the build.
+    """
     valid_id(moment_id, 'moment')
     with repository._source() as adapter:
         source = sns.require(adapter)
         index = _index(repository, adapter, source, 'moments')
         if index is None:
-            raise BridgeError('call_timeout')
+            raise BridgeError('index_building')
         entry = index.by_id.get(moment_id)
         items = _moment_items(repository, adapter, source, [entry], trim=False) if entry is not None else []
         if not items:
-            raise BridgeError('moment_not_found')
+            raise BridgeError('index_building' if 'rebuild:moments:index' in repository._caches else 'moment_not_found')
         item = items[0][1]
         if len(compact_json(item).encode()) > PAGE_BYTES:
             raise BridgeError('content_too_large')
