@@ -53,12 +53,12 @@ def test_mcp_replies_carry_live_fields_and_error_reasons(tmp_path):
     bare = proof_case(tmp_path / "bare")  # no text index
 
     async def scenario():
-        async with Client(create_server(case.config, watch=False)) as client:
+        async with Client(create_server(case.config)) as client:
             for arguments in ({"query": "Known"}, {"query": "joined", "type": "system"}):
                 reply = await client.call_tool("search_messages", arguments)
                 assert not reply.is_error
                 assert reply.structured_content["scan_incomplete"] is False and reply.structured_content["source"] == "live"
-        async with Client(create_server(bare.config, watch=False)) as client:
+        async with Client(create_server(bare.config)) as client:
             reply = await client.call_tool("search_messages", {"query": "Known"})
             assert reply.is_error and reply.structured_content == {
                 "error": "text_index_unavailable", "next_action": "ask_user", "reason": "not_present"}

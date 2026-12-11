@@ -335,7 +335,7 @@ def test_mcp_tools_return_pages_and_coded_errors(tmp_path):
     case, _ = service_case(tmp_path)
 
     async def scenario(calls):
-        async with Client(create_server(case.config, watch=False)) as client:
+        async with Client(create_server(case.config)) as client:
             return [await client.call_tool(name, arguments) for name, arguments in calls]
     missing = asyncio.run(scenario([("list_moments", {}), ("get_moment", {"moment_id": "moment_" + ZERO})]))
     assert all(r.is_error for r in missing)

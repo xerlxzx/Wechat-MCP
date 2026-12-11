@@ -78,7 +78,7 @@ def test_official_client_in_memory_exercises_all_tools_and_binary_resources(tmp_
     from wechat_bridge.mcp.server import create_server
     case, _ = service_case(tmp_path)
     async def scenario():
-        async with Client(create_server(case.config, watch=False)) as client:
+        async with Client(create_server(case.config)) as client:
             await exercise(client)
     asyncio.run(scenario())
 
@@ -87,7 +87,7 @@ def test_invalid_argument_values_are_normalized_without_echoing_input(tmp_path):
     from wechat_bridge.mcp.server import create_server
     case, _ = service_case(tmp_path)
     async def scenario():
-        async with Client(create_server(case.config, watch=False)) as client:
+        async with Client(create_server(case.config)) as client:
             for arguments in ({'query': 'x', 'limit': 201}, {'query': 'x', 'limit': True},
                               {'query': 'x', 'before': 1}, {'max_bytes': 0}):
                 tool = 'get_attachment' if 'max_bytes' in arguments else 'search_messages'
@@ -124,10 +124,10 @@ def test_metadata_response_budget_and_unready_source_are_safe(tmp_path, monkeypa
     empty = import_case(tmp_path / 'empty')
     (empty.state_dir / 'keys.json').unlink()
     async def scenario():
-        async with Client(create_server(case.config, watch=False)) as client:
+        async with Client(create_server(case.config)) as client:
             response = await client.call_tool('list_contacts', {'limit': 1})
             assert response.is_error and response.structured_content['error'] == 'content_too_large'
-        async with Client(create_server(empty, watch=False)) as client:
+        async with Client(create_server(empty)) as client:
             status = await client.call_tool('status', {})
             assert status.structured_content['ready_for_local_queries'] is False
             assert status.structured_content['source_error'] is not None
@@ -161,7 +161,7 @@ def test_resource_failures_keep_safe_codes_without_traceback_or_private_path(tmp
     import wechat_bridge.mcp.service as service_module
     case, _ = service_case(tmp_path)
     async def scenario():
-        async with Client(create_server(case.config, watch=False)) as client:
+        async with Client(create_server(case.config)) as client:
             listed = (await client.call_tool('list_attachments', {})).structured_content['items']
             file = next(a for a in listed if a['kind'] == 'file')
             image = next(a for a in listed if a['kind'] == 'image')
@@ -201,6 +201,6 @@ def test_server_version_comes_from_package_metadata(tmp_path):
     pyproject = tomllib.loads((Path(__file__).parents[2] / 'pyproject.toml').read_text(encoding='utf-8'))
 
     async def scenario():
-        async with Client(create_server(case.config, watch=False)) as client:
+        async with Client(create_server(case.config)) as client:
             return client.server_info.version
     assert asyncio.run(scenario()) == metadata.version('wechat-bridge') == pyproject['project']['version']

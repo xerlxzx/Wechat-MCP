@@ -14,7 +14,7 @@ def call(tmp_path, calls, monkeypatch=None):
     case, service = service_case(tmp_path)
 
     async def scenario():
-        async with Client(create_server(case.config, watch=False)) as client:
+        async with Client(create_server(case.config)) as client:
             out = []
             for name, arguments in calls:
                 result = await client.call_tool(name, arguments)
@@ -79,7 +79,7 @@ def test_decoded_representation_of_a_file_is_refused_explicitly(tmp_path):
     file_id = service.queries.list_attachments(kind='file')['items'][0]['attachment_id']
 
     async def scenario():
-        async with Client(create_server(case.config, watch=False)) as client:
+        async with Client(create_server(case.config)) as client:
             return await client.call_tool('get_attachment', {'attachment_id': file_id, 'representation': 'decoded'})
     result = asyncio.run(scenario())
     assert result.is_error and result.structured_content == {'error': 'unsupported_representation', 'next_action': 'fix_request'}

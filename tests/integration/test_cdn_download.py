@@ -93,7 +93,7 @@ def test_mcp_tool_is_off_by_default_and_cannot_turn_itself_on(tmp_path, monkeypa
     case, _, ids, requests = cdn_case(tmp_path, monkeypatch, enabled=False)
 
     async def scenario():
-        async with Client(create_server(case.config, watch=False)) as client:
+        async with Client(create_server(case.config)) as client:
             status = await client.call_tool("status", {})
             assert status.structured_content["cdn_download"]["enabled"] is False
             assert status.structured_content["cdn_download"]["warning"] == cdn.WARNING
@@ -114,7 +114,7 @@ def test_mcp_tool_downloads_when_the_person_turned_it_on(tmp_path, monkeypatch):
     case, _, ids, requests = cdn_case(tmp_path, monkeypatch)
 
     async def scenario():
-        async with Client(create_server(case.config, watch=False)) as client:
+        async with Client(create_server(case.config)) as client:
             result = await client.call_tool("download_from_cdn", {"attachment_id": ids["image"]})
             assert not result.is_error
             assert result.structured_content["status"] == "downloaded"

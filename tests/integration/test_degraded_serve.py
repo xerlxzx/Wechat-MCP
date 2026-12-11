@@ -34,9 +34,9 @@ def test_degraded_server_keeps_every_tool_and_reports_the_blocking_code(tmp_path
     (state / 'config.json').rename(state / 'config.moved')
 
     async def scenario():
-        async with Client(create_server(case.config, watch=False)) as client:
+        async with Client(create_server(case.config)) as client:
             expected = schemas(await client.list_tools())
-        async with Client(create_server(None, state_dir=state, watch=True)) as client:
+        async with Client(create_server(None, state_dir=state)) as client:
             tools = await client.list_tools()
             assert {t.name for t in tools.tools} == TOOLS and schemas(tools) == expected
             status = await client.call_tool('status', {})

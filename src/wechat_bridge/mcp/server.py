@@ -153,15 +153,14 @@ def _attachment(service, attachment_id, representation, max_bytes, offset=None):
         return _error('internal_error')
 
 
-def create_server(config, *, watch=True, state_dir=None, enable_send=False, send_driver=None):
+def create_server(config, *, state_dir=None, enable_send=False, send_driver=None):
     """Build the MCP server with its read-only tools, the experimental download_from_cdn tool and one attachment resource.
 
     enable_send=True also registers send_message (send/tool.py); without it the send package is never imported.
 
-    Unknown tool arguments are rejected with invalid_arguments. watch is accepted and
-    ignored (a keyword of the v0.2.0 archive watcher). With config=None (setup incomplete) the
-    same tools exist: status reports the blocking code and next_action, and every
-    other tool returns that code.
+    Unknown tool arguments are rejected with invalid_arguments. With config=None (setup
+    incomplete) the same tools exist: status reports the blocking code and next_action,
+    and every other tool returns that code.
     """
     state_dir = config.state_dir if config is not None else state_dir
     service = _LazyService(config, state_dir)

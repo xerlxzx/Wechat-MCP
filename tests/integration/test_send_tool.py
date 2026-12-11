@@ -34,7 +34,7 @@ def test_default_server_never_loads_the_send_package(tmp_path):
                'from mcp import Client\n'
                'from wechat_bridge.mcp.server import create_server\n'
                'async def main():\n'
-               '    async with Client(create_server(None, state_dir=__import__("pathlib").Path(sys.argv[1]), watch=False)) as c:\n'
+               '    async with Client(create_server(None, state_dir=__import__("pathlib").Path(sys.argv[1]))) as c:\n'
                '        names = {t.name for t in (await c.list_tools()).tools}\n'
                '        status = (await c.call_tool("status", {})).structured_content\n'
                f'        assert sorted(names) == {sorted(TOOLS)!r}, names\n'
@@ -48,7 +48,7 @@ def test_default_server_never_loads_the_send_package(tmp_path):
 def test_enabled_server_adds_one_guarded_destructive_tool(case):
     from wechat_bridge.mcp.server import create_server
     async def scenario():
-        server = create_server(case.config, watch=False, enable_send=True, send_driver=Fake())
+        server = create_server(case.config, enable_send=True, send_driver=Fake())
         async with Client(server) as client:
             tools = {t.name: t for t in (await client.list_tools()).tools}
             assert set(tools) == TOOLS | {'send_message'}
@@ -72,7 +72,7 @@ def test_the_cdn_download_also_turns_read_only_off(case, enable_send):
     from wechat_bridge.mcp.server import create_server
     write_private_json(case.config.state_dir / STATE_FILE, {'version': 1, 'enabled': True})
     async def scenario():
-        server = create_server(case.config, watch=False, enable_send=enable_send, send_driver=Fake())
+        server = create_server(case.config, enable_send=enable_send, send_driver=Fake())
         async with Client(server) as client:
             status = (await client.call_tool('status', {})).structured_content
             assert status['cdn_download']['enabled'] is True and status['read_only'] is False
@@ -92,7 +92,7 @@ def test_a_send_through_the_tool_on_a_fake_window(case):
     from wechat_bridge.mcp.server import create_server
     driver = Fake(title='Fictional group', count='(3)')
     async def scenario():
-        async with Client(create_server(case.config, watch=False, enable_send=True, send_driver=driver)) as client:
+        async with Client(create_server(case.config, enable_send=True, send_driver=driver)) as client:
             conversation = await group_id(client)
             reply = await client.call_tool('send_message', {'conversation_id': conversation, 'recipient_name': 'Fictional group',
                                                             'text': 'hello'})
@@ -111,7 +111,7 @@ def test_unconfirmed_through_the_tool_blocks_and_status_counts_it(case):
     from wechat_bridge.mcp.server import create_server
     driver = Fake(title='Fictional group', count='(3)', echo=False)
     async def scenario():
-        async with Client(create_server(case.config, watch=False, enable_send=True, send_driver=driver)) as client:
+        async with Client(create_server(case.config, enable_send=True, send_driver=driver)) as client:
             conversation = await group_id(client)
             reply = await client.call_tool('send_message', {'conversation_id': conversation, 'recipient_name': 'Fictional group',
                                                             'text': 'hello'})
@@ -128,7 +128,7 @@ def test_allowlist_refusal_and_a_malformed_list_through_the_tool(case):
     base = json.loads(path.read_text())
     driver = Fake(title='Fictional group', count='(3)')
     async def scenario():
-        async with Client(create_server(case.config, watch=False, enable_send=True, send_driver=driver)) as client:
+        async with Client(create_server(case.config, enable_send=True, send_driver=driver)) as client:
             conversation = await group_id(client)
             arguments = {'conversation_id': conversation, 'recipient_name': 'Fictional group', 'text': 'hello'}
             write_private_json(path, base | {'send_allowed_conversations': ['conversation_' + 'f' * 64]})
@@ -147,7 +147,7 @@ def test_allowlist_refusal_and_a_malformed_list_through_the_tool(case):
 def test_degraded_server_with_send_on_reports_the_blocking_code(tmp_path):
     from wechat_bridge.mcp.server import create_server
     async def scenario():
-        async with Client(create_server(None, state_dir=tmp_path / 'missing', watch=False, enable_send=True,
+        async with Client(create_server(None, state_dir=tmp_path / 'missing', enable_send=True,
                                         send_driver=Fake())) as client:
             reply = await client.call_tool('send_message', {'conversation_id': 'conversation_' + 'a' * 64,
                                                             'recipient_name': 'A', 'text': 'hi'})
@@ -179,7 +179,7 @@ def test_the_recipient_check_reads_live_once_outside_the_call_budget(tmp_path, m
     monkeypatch.setattr(LiveRepository, 'directory', directory)
 
     async def scenario():
-        server = create_server(case.config, watch=False, enable_send=True, send_driver=Fake())
+        server = create_server(case.config, enable_send=True, send_driver=Fake())
         async with Client(server) as client:
             chat = await group_id(client)
             runs.clear()

@@ -307,7 +307,7 @@ def test_mcp_tools_expose_the_new_arguments_and_mark_content(tmp_path, monkeypat
     with_activity(cfg)
 
     async def scenario():
-        async with Client(create_server(cfg, watch=False)) as client:
+        async with Client(create_server(cfg)) as client:
             schemas = {t.name: t.input_schema for t in (await client.list_tools()).tools}
             recent = schemas["recent_messages"]
             assert recent["required"] == ["start"] and recent["properties"]["start"]["maxLength"] == 64
@@ -334,7 +334,7 @@ def test_mcp_missing_column_error_carries_reason_and_next_action(tmp_path, monke
     cfg, _ = live_case(tmp_path, monkeypatch)
 
     async def scenario():
-        async with Client(create_server(cfg, watch=False)) as client:
+        async with Client(create_server(cfg)) as client:
             error = (await client.call_tool("list_conversations", {"sort": "recent"})).structured_content
             assert error == {"error": "session_activity_unavailable", "next_action": "wait_for_project_update",
                              "reason": "last_timestamp_missing"}

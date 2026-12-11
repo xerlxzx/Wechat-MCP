@@ -23,7 +23,7 @@ def test_every_content_tool_marks_items_and_standalone_records(tmp_path):
     case, _ = service_case(tmp_path)
 
     async def scenario():
-        async with Client(create_server(case.config, watch=False)) as client:
+        async with Client(create_server(case.config)) as client:
             async def call(name, arguments):
                 result = await client.call_tool(name, arguments)
                 assert not result.is_error, (name, result.structured_content)
