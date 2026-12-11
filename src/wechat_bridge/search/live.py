@@ -568,6 +568,8 @@ class LiveRepository:
         items = []
         for message in messages:
             item = plain(public_record(asdict(message)))
+            if not item.get('member_text'):
+                item.pop('member_text', None)  # the key is present only on a notice that holds member-chosen values
             if query is not None:
                 text = item.pop('text') or ''
                 offset = normalize(text).find(query)

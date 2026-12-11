@@ -84,3 +84,6 @@ class Message:
     parse_status: ParseStatus = "ok"
     diagnostic_codes: tuple[str, ...] = ()
     reply: Reply | None = None
+    # True on a system notice whose text holds values that members chose (names, group names). Results carry the
+    # key only when it is true.
+    member_text: bool = False

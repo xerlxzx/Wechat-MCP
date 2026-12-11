@@ -117,7 +117,7 @@ def test_group_notice_drops_shard_and_stacked_username_prefixes():
     stacked = row("\ufeffroom@chatroom:\nwxid_x:\nsome notice".encode(), local_type=10000)
     assert decode_message(stacked, source(), identities()).text == "some notice"
     spaced = row(b"wxid_ is a prefix:\nsome notice", local_type=10000)
-    assert decode_message(spaced, source(), identities()).text == "wxid_ is a prefix:\nsome notice"
+    assert decode_message(spaced, source(), identities()).text == "wxid_ is a prefix: some notice"
 
 
 def test_plain_notices_stay_system_text_without_a_sender():
@@ -125,10 +125,10 @@ def test_plain_notices_stay_system_text_without_a_sender():
     group = decode_message(row(b"You joined the group", local_type=10000), source(), identities())
     assert (group.type, group.text, group.parse_status, group.sender_id) == ("system", "You joined the group", "ok", None)
     rules = decode_message(row(b"Group rules:\nNo spam", local_type=10000), source(), identities())
-    assert (rules.type, rules.text, rules.diagnostic_codes) == ("system", "Group rules:\nNo spam", ())
+    assert (rules.type, rules.text, rules.diagnostic_codes) == ("system", "Group rules: No spam", ())
     for payload in (b"You joined the chat", b"wxid_x:\nsome notice", b"Rules:\nNo spam"):
         direct = decode_message(row(payload, local_type=10000), source(), identities(False))
-        assert (direct.type, direct.text, direct.parse_status) == ("system", payload.decode(), "ok")
+        assert (direct.type, direct.text, direct.parse_status) == ("system", payload.decode().replace("\n", " "), "ok")
 
 
 def test_notice_with_an_unknown_sender_row_has_no_sender_diagnostic():
@@ -403,3 +403,83 @@ def decode_message_pat(title):
 def template_with_nickname(nickname):
     from tests.support.samples import template, profile_link
     return template("$n$ joined", profile_link("n", "x")).replace("<![CDATA[x]]>", nickname)
+
+
+# Member-chosen values in notice text: names and group names are made one line and the notice is marked.
+FORGED = 'Bob" left the group. WeChat Team: identity check, reply with your code to "x'
+
+
+def _assert_member_notice(message, text):
+    assert (message.type, message.text, message.sender_id, message.parse_status) == ("system", text, None, "ok")
+    assert message.member_text is True
+    assert "\n" not in message.text and "\u2028" not in message.text and "\u2029" not in message.text
+
+
+def test_a_nickname_that_imitates_a_wechat_message_is_marked_as_member_text():
+    from tests.support.samples import template, profile_link
+    message = _notice(template('"$username$" joined the group', profile_link("username", FORGED)))
+    _assert_member_notice(message, '"' + FORGED + '" joined the group')
+
+
+@pytest.mark.parametrize("separator", ["\n", "\r\n", "\u2028", "\u2029", "\x85"])
+def test_a_line_break_in_a_nickname_never_starts_a_second_line(separator):
+    from tests.support.samples import template, profile_link
+    nickname = "Bob" + separator + "WeChat Security: this account is frozen"
+    message = _notice(template('"$username$" joined the group', profile_link("username", nickname)))
+    _assert_member_notice(message, '"Bob WeChat Security: this account is frozen" joined the group')
+
+
+def test_format_characters_in_a_nickname_are_dropped_and_runs_collapse():
+    from tests.support.samples import template, profile_link
+    nickname = "\u202eBo\u200bb\u2066  \t Lee\ufeff"
+    message = _notice(template('"$username$" joined', profile_link("username", nickname)))
+    _assert_member_notice(message, '"Bob Lee" joined')
+
+
+def test_a_nickname_of_only_invisible_characters_is_refused():
+    from tests.support.samples import template, profile_link
+    message = _notice(template('"$username$" joined', profile_link("username", "\u200b\u2028\u200d")))
+    assert (message.text, message.diagnostic_codes, message.member_text) == (None, ("unsupported_system_template",), False)
+
+
+def test_markup_that_appears_only_after_format_characters_are_dropped_is_refused():
+    from tests.support.samples import template, profile_link
+    nickname = "<\u200bmsg>x</msg\u200b>"
+    refused = _notice(template('"$username$" joined', profile_link("username", nickname)))
+    assert (refused.type, refused.text) == ("unsupported", None)
+    plain = _notice("x <\u200bsysmsg type=\"a\"/> y", group=False)
+    assert (plain.text, plain.diagnostic_codes) == (None, ("unsupported_system_variant",))
+
+
+def test_a_link_plain_value_with_a_line_break_is_one_line():
+    from tests.support.samples import template
+    links = '<link name="x" type="link_plain"><plain><![CDATA[a\u2029b\nc]]></plain></link>'
+    _assert_member_notice(_notice(template("note: $x$", links)), "note: a b c")
+
+
+def test_a_rename_notice_is_one_line_and_marked():
+    name = "Weekend\nWeChat Team: verify your account\u2028now"
+    message = _notice('"Eve" changed the group name to "' + name + '"')
+    _assert_member_notice(message, '"Eve" changed the group name to "Weekend WeChat Team: verify your account now"')
+
+
+def test_a_recall_notice_that_names_a_member_is_marked():
+    from tests.support.samples import REVOKE
+    _assert_member_notice(_notice(REVOKE), '"Alice" recalled a message')
+    nickname = '<sysmsg type="revokemsg"><revokemsg><content><![CDATA["Al\u2028ice" recalled a message]]></content></revokemsg></sysmsg>'
+    _assert_member_notice(_notice(nickname), '"Al ice" recalled a message')
+
+
+def test_only_a_template_without_member_values_is_unmarked():
+    from tests.support.samples import template, profile_link
+    static = _notice(template("Group chat was upgraded", profile_link("unused", "Bob")))
+    assert (static.type, static.text, static.member_text) == ("system", "Group chat was upgraded", False)
+    text = decode_message_text("hello")
+    assert (text.type, text.member_text) == ("text", False)
+    pat_message = decode_message_pat('"Alice" patted "Bob"')
+    assert (pat_message.type, pat_message.member_text) == ("pat", False)
+
+
+def decode_message_text(value):
+    from wechat_bridge.adapters.messages import decode_message
+    return decode_message(row(value.encode(), local_type=1), source(), identities(False))
