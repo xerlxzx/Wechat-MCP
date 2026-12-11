@@ -153,8 +153,11 @@ def test_system_and_pat_prefilters_keep_only_their_rows():
 
     def kept(kind):
         return [r[0] for r in db.execute(f"SELECT local_type FROM t WHERE {RAW_TYPE_SQL[kind]} ORDER BY rowid")]
-    assert kept("system") == [10000]
-    assert kept("pat") == [49, (62 << 32) | 49]
+    try:
+        assert kept("system") == [10000]
+        assert kept("pat") == [49, (62 << 32) | 49]
+    finally:
+        db.close()  # an unclosed connection warns later, in whichever test runs the collector
 
 
 def soft_deadline_case(tmp_path, monkeypatch):
