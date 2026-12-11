@@ -26,6 +26,8 @@ from ..attachments.wxgf import available_decoders
 from ..ui_automation import ui_automation_status
 from ..attachments import cdn
 
+LEGACY_ARCHIVE_HINT = 'optional: wechat-bridge archive-remove deletes the v0.2.0 copy'
+
 DEFAULT_CONTENT_BYTES = 1048576
 MAX_CONTENT_BYTES = 8388608
 # Transient source states that a fresh adapter can clear; never retried for anything that writes.
@@ -205,12 +207,11 @@ class ToolService:
             # The other shards are readable; verify-keys can add the missing keys (or says what else to do).
             action = error_action('key_coverage_incomplete')
         legacy_archive = self._legacy_archive()
-        if legacy_archive and action == 'none':
-            # Optional cleanup: the plaintext copy that v0.2.0 wrote; only the person can delete it, in a terminal.
-            action = 'run_archive_remove'
+        # The archive never sets next_action: it can hold messages that WeChat no longer has.
+        hint = {'legacy_archive_hint': LEGACY_ARCHIVE_HINT} if legacy_archive else {}
         return _flag(live, unreadable) | {'unreadable_shard_count': unreadable,'source': 'local_mac_history', 'read_only': True, 'reading': 'live',
                        'source_error': source_error, 'source_error_reason': reason,
-                       'legacy_archive_present': legacy_archive,
+                       'legacy_archive_present': legacy_archive, **hint,
                        'next_action': action, 'environment': environment,
                        'saved_key_count': count, 'saved_key_error': key_error,
                        'source_acceptance': acceptance,

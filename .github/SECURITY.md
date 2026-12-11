@@ -104,7 +104,7 @@ Trust boundaries and assumptions:
   databases, with raw WeChat IDs, paths and media fields. The server exposes
   typed tools over stdio, with bounded replies and opaque authenticated
   cursors. Every tool except `download_from_cdn` and `send_message` is
-  annotated read-only. The server has no shell, network-listener or
+  annotated read-only. Those two are listed only when turned on at server start. The server has no shell, network-listener or
   arbitrary-path capability. No tool can turn on sending or the CDN download.
   The client and its model see whatever the client retrieves.
 - **Setup is a privileged, explicit step.** Key capture runs an ad-hoc-signed
@@ -184,6 +184,9 @@ against such a process.
   zero-width non-joiner, so some Persian or Indic spellings cannot be sent.
 - Emoji newer than the Unicode version of the bundled Python are refused as
   unassigned.
+- The typed confirmation for `archive-remove` stops MCP tools and agents that
+  only use MCP tools. A program that controls a pseudo-terminal and runs as the
+  same user can type `delete` for you.
 - The typed terminal confirmation for `enable-cdn-download` and for
   `--allow-unvalidated-build` stops MCP tools and agents that only use MCP
   tools. It does not stop another program that runs as the same user. That

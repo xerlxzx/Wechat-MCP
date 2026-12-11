@@ -121,11 +121,13 @@ def _name(record):
     return name[:MAX_NAME_CHARACTERS] if isinstance(name, str) and name else None
 
 
-def _activity_item(record, activity, missing):
-    """A public conversation item with unread_count and last_timestamp; codes say why a value is null."""
+def _activity_item(record, activity):
+    """A public conversation item with unread_count and last_timestamp; codes say why a value is null.
+
+    session_activity_unavailable is not an item code: the page carries it once (list_conversations).
+    """
     unread, stamp, _, codes = activity
-    if missing:
-        codes = (*codes, 'session_activity_unavailable')
+    codes = tuple(c for c in codes if c != 'session_activity_unavailable')
     item = _public(record) | {'unread_count': unread, 'last_timestamp': stamp}
     item['diagnostic_codes'] = list(dict.fromkeys((*item.get('diagnostic_codes', ()), *codes)))
     return item
@@ -600,7 +602,9 @@ class LiveRepository:
         """Conversations by name substring, each with unread_count and last_timestamp read from session.db at call time.
 
         kind keeps direct or group conversations only; unread_only keeps those with unread messages. sort 'name'
-        is conversation ID order; 'recent' is last activity newest first, then conversation ID. Raises
+        is casefolded display name order, then conversation ID (the cursor holds the last ID only); 'recent' is last activity newest first, then
+        conversation ID. When this build's SessionTable lacks a column, the page carries diagnostic_codes with
+        session_activity_unavailable once, and each affected value is null. Raises
         invalid_filter, invalid_sort, and session_activity_unavailable when unread_only or sort='recent' needs a
         column that this build's SessionTable lacks.
         """
@@ -630,14 +634,24 @@ class LiveRepository:
                     records = [(r, a) for r, a in records if (-a[2], r['conversation_id']) > (-last[0], last[1])]
                 key_of = lambda p: [p[1][2], p[0]['conversation_id']]
             else:
+                name_of = lambda r: (_name(r) or '').casefold()
+                records.sort(key=lambda p: (name_of(p[0]), p[0]['conversation_id']))
                 if last:
-                    records = [(r, a) for r, a in records if r['conversation_id'] > last[0]]
+                    # The cursor holds only the last conversation ID, never a name. Its name is read again here, so a
+                    # conversation that left the list between pages gives cursor_expired.
+                    anchor = people['by_id'].get(last[0]) if len(last) == 1 and isinstance(last[0], str) else None
+                    if anchor is None:
+                        raise BridgeError('invalid_cursor' if len(last) != 1 else 'cursor_expired')
+                    after = (name_of(anchor), anchor['conversation_id'])
+                    records = [(r, a) for r, a in records if (name_of(r), r['conversation_id']) > after]
                 key_of = lambda p: [p[0]['conversation_id']]
             selected = records[:limit + 1]
-            items = [_activity_item(r, a, missing) for r, a in selected[:limit]]
+            items = [_activity_item(r, a) for r, a in selected[:limit]]
             _budget(items)
             token = self._token(bound, key_of(selected[limit - 1])) if len(selected) > limit else None
-            return self._result(items, next_cursor=token)
+            unavailable = missing or any('session_activity_unavailable' in a[3] for _, a in selected[:limit])
+            extra = {'diagnostic_codes': ['session_activity_unavailable']} if unavailable else {}
+            return self._result(items, next_cursor=token, **extra)
 
     def get_conversation(self, conversation_id: str) -> dict:
         """One conversation record without source usernames; raises conversation_not_found."""

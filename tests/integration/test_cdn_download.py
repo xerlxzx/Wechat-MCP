@@ -88,25 +88,48 @@ def test_cli_download_writes_to_the_chosen_folder(tmp_path, monkeypatch, capsys)
     assert str(output) not in json.dumps(result)
 
 
-def test_mcp_tool_is_off_by_default_and_cannot_turn_itself_on(tmp_path, monkeypatch):
+def test_mcp_tool_is_not_registered_while_the_option_is_off(tmp_path, monkeypatch):
     from wechat_bridge.mcp.server import create_server
     case, _, ids, requests = cdn_case(tmp_path, monkeypatch, enabled=False)
 
     async def scenario():
         async with Client(create_server(case.config)) as client:
-            status = await client.call_tool("status", {})
-            assert status.structured_content["cdn_download"]["enabled"] is False
-            assert status.structured_content["cdn_download"]["warning"] == cdn.WARNING
+            tools = (await client.list_tools()).tools
+            assert "download_from_cdn" not in {t.name for t in tools}
+            assert all(t.annotations.read_only_hint for t in tools)
+            assert "download_from_cdn" not in client.instructions
+            status = (await client.call_tool("status", {})).structured_content
+            assert status["cdn_download"]["enabled"] is False and status["cdn_download"]["warning"] == cdn.WARNING
+            assert status["read_only"] is True and status["read_only_exceptions"] == []
             result = await client.call_tool("download_from_cdn", {"attachment_id": ids["image"]})
-            assert result.is_error and result.structured_content == {
-                "error": "cdn_download_disabled", "next_action": "ask_user", "warning": cdn.WARNING}
+            assert result.is_error
+    asyncio.run(scenario())
+    assert requests == [] and not cdn.cdn_download_enabled(case.config)
+    assert not (case.config.state_dir / cdn.STATE_FILE).exists()
+
+
+def test_mcp_tool_is_registered_when_on_but_still_checks_at_each_call(tmp_path, monkeypatch):
+    from wechat_bridge.mcp.server import create_server
+    case, _, ids, requests = cdn_case(tmp_path, monkeypatch)
+
+    async def scenario():
+        async with Client(create_server(case.config)) as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            tool = tools["download_from_cdn"]
+            assert not tool.annotations.read_only_hint and tool.annotations.open_world_hint
+            assert tool.description.startswith("DANGER: EXPERIMENTAL and UNTESTED.")
+            assert "download_from_cdn" in client.instructions
             for arguments in ({"attachment_id": ids["image"], "enable": True}, {"attachment_id": "bogus"}):
                 bad = await client.call_tool("download_from_cdn", arguments)
                 assert bad.is_error and bad.structured_content == {
                     "error": "invalid_arguments", "next_action": "fix_request", "warning": cdn.WARNING}
+            # The person turns the option off while the server runs: the tool stays listed and refuses.
+            cdn.disable_cdn_download(case.config)
+            result = await client.call_tool("download_from_cdn", {"attachment_id": ids["image"]})
+            assert result.is_error and result.structured_content == {
+                "error": "cdn_download_disabled", "next_action": "ask_user", "warning": cdn.WARNING}
     asyncio.run(scenario())
-    assert requests == [] and not cdn.cdn_download_enabled(case.config)
-    assert not (case.config.state_dir / cdn.STATE_FILE).exists()
+    assert requests == []
 
 
 def test_mcp_tool_downloads_when_the_person_turned_it_on(tmp_path, monkeypatch):

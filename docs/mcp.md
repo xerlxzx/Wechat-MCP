@@ -89,7 +89,10 @@ imported yet.
 All tools except `download_from_cdn` and `send_message` are annotated
 read-only, non-destructive, idempotent and closed-world. `download_from_cdn` is
 annotated not read-only, not idempotent and open-world, because it writes a
-file and reaches the network. `send_message`, present only with
+file and reaches the network. `serve` lists it only when the CDN option was on
+when the server started. After `enable-cdn-download`, restart `serve` (start a
+new agent session) to get the tool. It still checks the option at each call.
+`send_message`, present only with
 `serve --enable-send`, is annotated destructive, non-idempotent and open-world.
 Unknown arguments return `invalid_arguments`, as do SDK argument-validation
 failures (the caller's rejected value is not echoed). Opaque IDs have the form
@@ -97,7 +100,7 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `legacy_archive_present` (an archive file from v0.2.0 exists; `wechat-bridge archive-remove` deletes it), environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`), and `read_only`. `read_only` is `false` while sending or the CDN download is on, and `read_only_exceptions` lists each option that is on (`cdn_download`, `send`); it is `[]` otherwise |
+| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `legacy_archive_present` (an archive file from v0.2.0 exists) with `legacy_archive_hint` only then; the archive never sets `next_action`, because it can hold messages that WeChat no longer has, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`), and `read_only`. `read_only` is `false` while `send_message` or `download_from_cdn` is registered, and `read_only_exceptions` lists each one (`cdn_download`, `send`); it is `[]` otherwise |
 | `list_conversations` | `query`, `kind` (`direct`\|`group`), `unread_only` (`false`), `sort` (`name`\|`recent`), `limit`, `cursor` | Conversations, each with `unread_count` and `last_timestamp`. See [Unread counts and recency](#unread-counts-and-recency) |
 | `list_contacts` | `query`, `limit`, `cursor` | Contacts; duplicate names keep distinct IDs |
 | `get_group` | `conversation_id`, `limit`, `cursor` | Group metadata and locally observed membership (not a historical roster) |
@@ -112,7 +115,7 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 | `list_moments` | `author_id`, `query`, `start`, `end`, `limit`, `cursor` | Moments posts, newest first, with the newest 5 comments and first 10 likes of each. See [Moments](#moments) |
 | `get_moment` | `moment_id` | One Moments post with every parsed like and comment |
 | `list_moment_notifications` | `moment_id`, `start`, `end`, `limit`, `cursor` | Rows of the account's Moments notification table (likes and comments on posts), newest first |
-| `download_from_cdn` | `attachment_id` | DANGER: experimental and untested, off by default. Downloads one missing original from the Tencent CDN into a new private file and returns its name, size and `sha256`. See [Experimental CDN download](#experimental-cdn-download) |
+| `download_from_cdn` | `attachment_id` | DANGER: experimental and untested, off by default. Listed only when the option was on at server start. Downloads one missing original from the Tencent CDN into a new private file and returns its name, size and `sha256`. See [Experimental CDN download](#experimental-cdn-download) |
 
 Filter values: message `type` is one of `text`, `image`, `file`, `reply`,
 `unsupported`, `voice`, `video`, `system`, `pat`; attachment `availability` is one of
@@ -180,12 +183,14 @@ milliseconds are not plausible.
 `unread_only: true` keeps the conversations whose `unread_count` is above 0.
 `sort: "recent"` orders by `last_timestamp`, newest first, then by
 conversation ID. Conversations without a time come last. The default `sort`
-is `"name"`, which is conversation ID order. Other values return
-`invalid_sort`.
+is `"name"`: display name without regard to case, then conversation ID.
+Other values return `invalid_sort`. The `next_cursor` holds only the ID of the
+last conversation. If that conversation has left the list before the next
+call, the call returns `cursor_expired`: start again without a cursor.
 
 A WeChat build can lack the `unread_count` or `last_timestamp` column. The
-default listing still works on such a build. Each item then has `null` values
-and the diagnostic code `session_activity_unavailable`. `unread_only` and
+default listing still works on such a build. Each item then has `null` values,
+and the page has `diagnostic_codes` with `session_activity_unavailable` once. `unread_only` and
 `sort: "recent"` need the column. Without it they return the error
 `session_activity_unavailable`, with `reason` `unread_count_missing` or
 `last_timestamp_missing` and `next_action` `wait_for_project_update`. They
@@ -653,7 +658,9 @@ does not stop another program that runs as the same user. That program can
 fake a terminal or write `cdn-download.json` itself.
 
 `download_from_cdn` (MCP) and `wechat-bridge cdn-download ATTACHMENT_ID
-[--output FOLDER]` (CLI) download one image or file:
+[--output FOLDER]` (CLI) download one image or file. The MCP server registers
+the tool only if the option was on when `serve` started, so restart `serve`
+after `enable-cdn-download`. The CLI needs no restart.
 
 1. The bridge reads the message XML of the attachment from the local source.
 2. It takes the download URL and the AES key from the XML. For an image it uses
@@ -928,7 +935,6 @@ list and the table that maps each error code to one action are in
 | `run_verify_keys` | Run `wechat-bridge verify-keys` and read `issues`. |
 | `ask_user_consent_for_setup` | Key capture is needed. Explain it as [setup.md](setup.md) says and wait for the person's yes. No action runs key capture by itself. |
 | `run_setup_recover` | Run `wechat-bridge setup recover --plan-id <plan>` for the unrecovered plan. |
-| `run_archive_remove` | Optional. Only `status` returns it, when nothing else is needed and an archive file from v0.2.0 is still present. Tell the person: they can run `wechat-bridge archive-remove` in a terminal and type `delete` to remove that plaintext copy. The command refuses without a terminal. |
 | `retry_later` | Something is busy. Wait, then retry once. Do not start a second copy of a command that is still running. |
 | `fix_request` | Change the arguments of this call; see [Tools](#tools) and [Paging](#paging). |
 | `ask_user` | Only the person can act: grant a macOS permission, sign in to WeChat, or open a chat by hand. |
@@ -983,7 +989,7 @@ Codes a tool call can return:
 | `moments_unavailable` | The Moments tools cannot read `sns/sns.db`; `reason` says why. See [Moments](#moments) |
 | `moment_not_found` | The `moment_id` is not in WeChat's Moments database now |
 | `moments_feed_limit` | The Moments database holds more posts or notifications than the index bound in [Limits](#limits) |
-| `timeline_tie_limit` | More than 20,000 messages in the conversation share one time |
+| `timeline_tie_limit` | More than 20,000 messages share one time, in one conversation or, for `recent_messages`, across all chats |
 | `invalid_sort`, `invalid_order` | `list_conversations` `sort` or `recent_messages` `order` is outside the listed values |
 | `start_required` | `recent_messages` was called without `start` |
 | `session_activity_unavailable` | `unread_only` or `sort: "recent"` needs a session column that this WeChat build lacks; `reason` names the column |
