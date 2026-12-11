@@ -481,7 +481,6 @@ class LiveRepository:
         for username, local_id, resource_id in adapter.resource_ids():
             found.setdefault((username, local_id), []).append(str(resource_id))
         self._caches['resources'] = {'signature': signature, 'map': found, 'rebuilt_in': self._call, 'rebuilt_for': force}
-        self._progress = self._call
         return found
 
     def _attachment_id(self, account, database_id, table, local_id, marker):
@@ -827,6 +826,9 @@ class LiveRepository:
                 page = {'search_source': source}
                 if status not in ('available', 'busy'):
                     page |= {'text_index_status': status, 'diagnostic_codes': ['text_index_unavailable']}
+                elif source == 'message_scan' and self._caches.get('search_scans', {}).get(
+                        binding('search_scan_state', filters, 0), {}).get('too_broad'):
+                    page['diagnostic_codes'] = ['search_candidate_limit']  # later pages of a too broad search
             conversation = None
             if conversation_id is not None:
                 found = people['grouped'].get(conversation_id, [])

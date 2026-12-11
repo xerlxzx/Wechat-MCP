@@ -1,4 +1,8 @@
 """Search without WeChat's text index scans the message tables; index builds continue across calls with index_building."""
+import base64
+import json
+import re
+
 from tests.integration.test_live_repository import (COLUMNS, budget_per_call, code, conversation, factory, live_case, pages,
                                                     until_done, without_times, write)
 from tests.integration.test_shard_key_gap import drop_key
@@ -53,7 +57,11 @@ def test_message_scan_pages_near_the_deadline_without_repeats_or_gaps(tmp_path, 
     assert any(r["scan_incomplete"] for r in results) and any(not r["items"] for r in results)
     assert without_times(items) == without_times(complete)
     # A cursor holds a time and an opaque message ID, never a table name or row ID.
-    assert all(DIRECT_TABLE not in (r["next_cursor"] or "") for r in results)
+    tokens = [r["next_cursor"] for r in results if r["next_cursor"]]
+    assert len(tokens) >= 2
+    for token in tokens:
+        last = json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))[:-32])["last"]
+        assert type(last[0]) is int and re.fullmatch(r"message_[0-9a-f]{64}", last[1]) and len(last) == 2
 
 
 def test_a_cursor_stays_with_the_source_that_issued_it(tmp_path, monkeypatch):
@@ -182,6 +190,11 @@ def test_the_candidate_bound_drops_old_scans_and_scans_the_message_tables_when_o
     assert (broad["search_source"], broad["diagnostic_codes"]) == ("message_scan", ["search_candidate_limit"])
     assert [i["excerpt"] for i in broad["items"]] == NEWEST_FIRST
     assert "text_index_status" not in broad
+    later = repository.search_messages("alpha", start="2023-01-01T00:00:00Z", limit=1)
+    items = follow(repository.search_messages, later, "alpha", start="2023-01-01T00:00:00Z", limit=1)
+    assert [i["excerpt"] for i in items] == NEWEST_FIRST
+    second = repository.search_messages("alpha", start="2023-01-01T00:00:00Z", limit=1, cursor=later["next_cursor"])
+    assert (second["search_source"], second["diagnostic_codes"]) == ("message_scan", ["search_candidate_limit"])
     # Kept scans fit the bound, and none holds the dropped candidates.
     assert sum(len(s["candidates"]) for s in repository._caches["search_scans"].values()) <= 3
     # A ranked cursor of a search that became too broad cannot go on.
