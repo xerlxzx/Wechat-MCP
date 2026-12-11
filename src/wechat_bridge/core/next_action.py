@@ -143,8 +143,8 @@ ERROR_ACTIONS.update({code: action for action, codes in {
     "wait_for_project_update": ("session_activity_unavailable",),
 }.items() for code in codes})
 
-# fetch through Accessibility (ax_fetch.py). Codes after its press never map to retry_later, so an agent
-# cannot loop on presses; download_in_progress comes before the download press, and its retry reads first.
+# fetch through Accessibility (ax_fetch.py). Codes after its press never map to retry_later or call_again, so an
+# agent cannot loop on presses; download_in_progress comes before the download press, and its retry reads first.
 _FETCH_GROUPS = {
     "fix_request": ("unsupported_kind", "attachment_already_local"),
     "retry_later": ("download_in_progress",),

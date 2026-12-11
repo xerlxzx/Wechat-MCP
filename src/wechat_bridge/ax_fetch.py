@@ -51,8 +51,9 @@ ROW_DEPTH = 6
 ROW_ELEMENTS = 200
 DOWNLOAD_SECONDS = 60.0
 DOWNLOAD_POLL_SECONDS = 1.0
-# Live-read codes that mean "not yet": the source can be busy while WeChat writes the download.
-NOT_YET = frozenset({"source_busy", "source_changed", "call_timeout", "query_timeout"})
+# Live-read codes that mean "not yet": the source can be busy while WeChat writes the download, and an index
+# build that is still running is not a final answer (the next poll continues it).
+NOT_YET = frozenset({"source_busy", "source_changed", "call_timeout", "query_timeout", "index_building"})
 MAX_SHAPES = 24
 
 FETCH_NEXT_STEP = ("WeChat downloaded the file to this Mac. Read it with get_attachment. The chat is now marked "

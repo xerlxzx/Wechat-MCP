@@ -389,7 +389,8 @@ def test_a_partial_file_is_not_confirmed_and_a_late_file_is(tmp_path, monkeypatc
     assert clock.now >= 5.0 and ax.calls.count("press") == 2
 
 
-def test_a_busy_source_while_waiting_is_not_yet(tmp_path, monkeypatch):
+@pytest.mark.parametrize("code", ["source_busy", "index_building"])
+def test_a_busy_source_while_waiting_is_not_yet(tmp_path, monkeypatch, code):
     case, aid, path = fetch_case(tmp_path)
     ax = StepAX({50: main_window(*standard_rows())}, callbacks=(opens(download_card()), writes(path)))
     original, seen = ax_fetch._original_state, []
@@ -397,11 +398,27 @@ def test_a_busy_source_while_waiting_is_not_yet(tmp_path, monkeypatch):
     def busy_once(config, service, attachment_id):
         seen.append(1)
         if len(seen) == 2:
-            raise BridgeError("source_busy")
+            raise BridgeError(code)
         return original(config, service, attachment_id)
     monkeypatch.setattr(ax_fetch, "_original_state", busy_once)
     assert run_fetch(case, aid, ax)["status"] == "downloaded"
     assert len(seen) == 3
+
+
+def test_an_index_that_is_still_building_after_the_press_ends_as_a_download_timeout(tmp_path, monkeypatch):
+    case, aid, path = fetch_case(tmp_path)
+    clock = Clock()
+    ax = StepAX({50: main_window(*standard_rows())}, callbacks=(opens(download_card()), writes(path)))
+    original, seen = ax_fetch._original_state, []
+
+    def building(config, service, attachment_id):
+        seen.append(1)
+        if len(seen) > 1:
+            raise BridgeError("index_building")
+        return original(config, service, attachment_id)
+    monkeypatch.setattr(ax_fetch, "_original_state", building)
+    assert error_of(lambda: run_fetch(case, aid, ax, clock=clock)) == {"error": "download_timeout"}
+    assert ax.calls.count("press") == 2 and len(seen) > 2 and for_error("download_timeout") != "call_again"
 
 
 def test_a_local_original_is_refused_before_the_layer(tmp_path):
