@@ -353,14 +353,19 @@ def test_an_idle_kept_reader_does_not_hold_back_a_checkpoint(tmp_path, monkeypat
     cfg, _ = live_case(tmp_path, monkeypatch)
     write(cfg, "contact/contact.db", "PRAGMA journal_mode=WAL")
     kept = LiveRepository(cfg, adapter_factory=factory)
+    # The first open creates contact.db-wal, so it is not kept; the second adapter is, with an idle reader.
+    kept.list_contacts(limit=200)
     count = len(kept.list_contacts(limit=200)["items"])
     path = cfg.account_root / "db_storage" / "contact/contact.db"
+    reader = kept._adapter._readers["contact/contact.db"]
+    assert reader.ptr and not reader.in_transaction
     with Engine(path) as writer:
         writer.run("PRAGMA wal_autocheckpoint=0")
         writer.run("INSERT INTO contact VALUES(6,'fictional-frank','Frank fresh',NULL)")
         assert os.path.getsize(str(path) + "-wal") > 0
         busy = writer.run("PRAGMA wal_checkpoint(TRUNCATE)")[0]["busy"]
         assert busy == "0" and os.path.getsize(str(path) + "-wal") == 0
+    assert kept._adapter._readers["contact/contact.db"] is reader
     assert len(kept.list_contacts(limit=200)["items"]) == count + 1
     kept.close()
 
