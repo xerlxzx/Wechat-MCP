@@ -104,8 +104,9 @@ def _feed_step(index, source, identities):
         return _advance(index, rows, sns.CONTENT_PAGE)
     if index.summaries is None:   # posts with a feed row and no body
         index.summaries = sorted((tid, item[2]) for tid, item in index.top.items() if tid not in index.with_body)
-    batch, index.summaries = index.summaries[:200], index.summaries[200:]
+    batch = index.summaries[:200]
     found = source.rows_at("top", sns.TOP_COLUMNS, [rowid for _, rowid in batch])
+    index.summaries = index.summaries[200:]   # only after the read: a failed read keeps the batch for the next call
     for tid, rowid in batch:
         row = found.get(rowid)
         if row is None or row["tid"] != tid:

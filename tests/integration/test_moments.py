@@ -430,3 +430,20 @@ def test_mcp_tools_return_pages_and_coded_errors(tmp_path):
     text = "".join(b.text for r in (listed, notes) for b in r.content if b.type == "text")
     for secret in SECRETS:
         assert secret not in text, secret
+
+
+def test_a_failed_read_of_feed_only_posts_loses_none_of_them_on_resume(case, monkeypatch):
+    from wechat_bridge.adapters import moments as sns
+    _, repository = case
+    expected = [i["moment_id"] for i in repository.list_moments()["items"]]
+    repository._caches.clear()
+    real, failed = sns.MomentsSource.rows_at, []
+
+    def busy_once(self, key, columns, rowids):
+        if key == "top" and not failed:
+            failed.append(key)
+            raise BridgeError("source_busy")
+        return real(self, key, columns, rowids)
+    monkeypatch.setattr(sns.MomentsSource, "rows_at", busy_once)
+    assert code(repository.list_moments) == "source_busy" and failed
+    assert [i["moment_id"] for i in repository.list_moments()["items"]] == expected
