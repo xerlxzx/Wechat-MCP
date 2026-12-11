@@ -184,13 +184,15 @@ source databases offline.
 `candidates.json`, whatever the capture status, and reports
 `key_copies_removed`. Recovery also deletes the app copy, and `setup recover`
 deletes a `WeChat.disabled` copy that an older version left. Older setups may
-still hold the key copies until `setup recover` runs for the plan. `master_secrets.json` is a new asset
-of the same kind: it opens future databases too.
+still hold the key copies until `setup recover` runs for the plan.
+`master_secrets.json` is a new asset of the same kind, and it also opens
+future databases.
 `README.md` and `SECURITY.md` document the backup exposure and tell users to
 exclude the state directory from backups. Tracked in
 [issue #1](https://github.com/xerlxzx/Wechat-MCP/issues/1).
 
-**Affected surfaces:** `keys.json`, `master_secrets.json`, `identity.json`, `archive.sqlite3` (+WAL),
+**Affected surfaces:** `keys.json`, `master_secrets.json`, `identity.json`,
+`archive.sqlite3` (+WAL),
 `proofs/*.json`, `setup/<plan>/{captured,candidates}.json`, `decoded/`.
 
 **Mitigation:** (a) delete the key copies on every recovery result, keeping
@@ -246,8 +248,9 @@ documents `decoded/` and must change with it.
 
 **Title:** The LLDB helper runs with the caller's full environment and the account path in argv.
 
-**Status:** Resolved ([issue #4](https://github.com/xerlxzx/Wechat-MCP/issues/4)). The helper and the `import lldb`
-preflight get a minimal environment, and the account path reaches the helper on stdin.
+**Status:** Resolved ([issue #4](https://github.com/xerlxzx/Wechat-MCP/issues/4)).
+The helper and the `import lldb` preflight get a minimal environment, and the
+account path reaches the helper on stdin.
 
 **Severity:** Low
 
@@ -321,8 +324,9 @@ unverified).
 
 **Title:** Message text, quoted text, filenames and display names are returned verbatim with no per-item trust marker.
 
-**Status:** Partially resolved ([issue #3](https://github.com/xerlxzx/Wechat-MCP/issues/3)). Each record and item
-that a content tool returns now carries `"content_trust": "untrusted_external"`.
+**Status:** Partially resolved ([issue #3](https://github.com/xerlxzx/Wechat-MCP/issues/3)).
+Each record and item that a content tool returns now carries
+`"content_trust": "untrusted_external"`.
 `SECURITY.md` names the risk, and the server's `instructions` string labels
 retrieved content as untrusted. The marker helps only a client that acts on it,
 so the residual risk in section 7 stands.

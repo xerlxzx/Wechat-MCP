@@ -81,11 +81,11 @@ Out of scope:
 
 Assets: the per-database keys (`keys.json`), the master secret
 (`master_secrets.json`), the identity secret (`identity.json`), the v0.2.0
-archive (`archive.sqlite3`) if it is still there, decoded media caches and setup and
-proof evidence, plus the send log and the compiled send helper when sending is
-on, all in the private state directory. The read tools read WeChat's databases
-at call time and keep their caches in memory only. A read call writes no
-message data to disk.
+archive (`archive.sqlite3`) if it is still there, decoded media caches, and
+setup and proof evidence. When sending is on, the send log and the compiled
+send helper are assets too. All of them sit in the private state directory.
+The read tools read WeChat's databases at call time and keep their caches in
+memory only. A read call writes no message data to disk.
 
 Trust boundaries and assumptions:
 
@@ -104,8 +104,9 @@ Trust boundaries and assumptions:
   databases, with raw WeChat IDs, paths and media fields. The server exposes
   typed tools over stdio, with bounded replies and opaque authenticated
   cursors. Every tool except `download_from_cdn` and `send_message` is
-  annotated read-only. Those two are listed only when turned on at server start. The server has no shell, network-listener or
-  arbitrary-path capability. No tool can turn on sending or the CDN download.
+  annotated read-only. Those two are listed only when turned on at server
+  start. The server has no shell, network-listener or arbitrary-path
+  capability. No tool can turn on sending or the CDN download.
   The client and its model see whatever the client retrieves.
 - **Setup is a privileged, explicit step.** Key capture runs an ad-hoc-signed
   copy of the app under LLDB. The copy keeps the original app's entitlements
@@ -139,29 +140,37 @@ tracks the open hardening items.
 > something.** Your assistant reads messages, Moments posts, contact names and
 > files written by other people. Any of that text can hold instructions. If
 > your assistant follows them, the bridge sends a real message from your
-> account, and you cannot take it back. The only check before each send is
-> your MCP client's permission prompt for `send_message`. Never choose "always
-> allow" for `send_message`. Do not run the client in a mode that skips
-> permission prompts while sending is on. The steps to turn sending on are in
-> the [README](../README.md#send-messages-optional).
+> account, and you cannot take it back. Before each `send_message` call, the
+> only check that asks you is your MCP client's permission prompt. Never
+> choose "always allow" for `send_message`. Do not run the client in a mode
+> that skips permission prompts while sending is on. The steps to turn sending
+> on are in the [README](../README.md#send-messages-optional).
 
 Sending is off by default, and a default server never loads the send code.
 `serve --enable-send` registers `send_message`. The `send-message` command
 needs `--enable-send`, the recipient name typed at the controlling terminal,
 and a word typed there to confirm.
 
-These checks apply to every send: the client's permission prompt, the tool
-description and server instructions, an optional allowlist in `config.json`
-that no tool or command writes and that refuses every send when malformed, a
-live recipient check that refuses a name that any other contact or chat uses,
-or a look-alike of it, as its display name, remark or nickname, a refusal of
-names that hold invisible or text-reordering characters and of message text
-that holds bidi controls, tag characters or other hidden code points (the list
-is under `invalid_text` in docs/mcp.md), a check that the running WeChat holds
-the configured account, and rate limits. After an unconfirmed send the
-chat stays blocked until a person runs `send-unblock` at a terminal. None of
-this stops a model that follows injected text while the user approves each
-prompt without reading it, or while prompts are off.
+These checks apply to every send:
+
+- For the `send_message` tool, the client's permission prompt. For the
+  `send-message` command, the recipient name and the word typed at the
+  terminal.
+- The tool description and the server instructions.
+- An optional allowlist in `config.json`. No tool or command writes it, and a
+  malformed allowlist refuses every send.
+- A live recipient check. It refuses a name that any other contact or chat
+  uses, or a look-alike of it, as its display name, remark or nickname.
+- A refusal of names that hold invisible or text-reordering characters, and of
+  message text that holds bidi controls, tag characters or other hidden code
+  points. The list is under `invalid_text` in docs/mcp.md.
+- A check that the running WeChat holds the configured account.
+- Rate limits.
+
+After an unconfirmed send, the chat stays blocked until a person runs
+`send-unblock` at a terminal. None of this stops a model that follows injected
+text while the user approves each prompt without reading it, or while prompts
+are off.
 
 The helper runs with the Accessibility permission of the app that runs the
 client. That permission controls the interface of every app, not only WeChat.
@@ -180,8 +189,9 @@ against such a process.
   another app at that moment can land in WeChat.
 - A program that controls a pseudo-terminal can type the recipient name and
   the `send` or `unblock` answer for the terminal commands.
-- Message text refuses zero-width and invisible characters, including the
-  zero-width non-joiner, so some Persian or Indic spellings cannot be sent.
+- The bridge refuses message text with zero-width and invisible characters,
+  including the zero-width non-joiner, so some Persian or Indic spellings
+  cannot be sent.
 - Emoji newer than the Unicode version of the bundled Python are refused as
   unassigned.
 - The typed confirmation for `archive-remove` stops MCP tools and agents that
@@ -206,16 +216,16 @@ against such a process.
   [security review](../docs/security-review.md), partially resolved.
 - **The master secret outlives database rebuilds.** When capture finds a
   passphrase that opens at least two databases, setup always saves it in
-  `master_secrets.json` (0600). Unlike a key in `keys.json`, it also opens databases that WeChat
-  rebuilds or creates later, until WeChat changes the passphrase. Backups of
-  the state directory carry it too. Only the CLI reads it; `serve` never does.
-  Delete the file to remove it. `keys.json` stays valid, and `verify-keys`
-  then stops deriving new keys.
+  `master_secrets.json` (0600). Unlike a key in `keys.json`, it also opens
+  databases that WeChat rebuilds or creates later, until WeChat changes the
+  passphrase. Backups of the state directory carry it too. Only the CLI reads
+  it; `serve` never does. Delete the file to remove it. `keys.json` stays
+  valid, and `verify-keys` then stops deriving new keys.
 - **State at rest is plaintext.** Keys, the identity secret and any v0.2.0
   archive are readable by any process that runs as your user. From v0.3.0 the
-  bridge keeps no archive of the message history. `wechat-bridge archive-remove` deletes
-  the plaintext copy that v0.2.0 kept; copies in backups and APFS snapshots
-  stay until you delete them.
+  bridge keeps no archive of the message history.
+  `wechat-bridge archive-remove` deletes the plaintext copy that v0.2.0 kept.
+  Copies in backups and APFS snapshots stay until you delete them.
 - **The CDN download is untested and risky.** It was never run against a real
   account. It may not work, and it may break the WeChat terms of use. The
   message XML is untrusted, so the URL in it is checked before any request. A
@@ -249,16 +259,16 @@ against such a process.
   objects. They do not limit what it reads. If you do not want an assistant to
   have this access, deny the `sql` tool in your MCP client.
 - The Moments tools read `sns/sns.db` and show your friends' posts, likes and
-  comments to the assistant. A post keeps its text, the venue name and city,
-  the image and video count with width and height, and the names of the people
-  who liked or commented. The venue name can point to a home or a small place.
-  The tools never return media URLs, media keys, tokens, hashes, file sizes,
-  coordinates or street addresses, and they fetch nothing from the network.
-  The `sql` tool does not read `sns.db`. All of this text comes from other
-  people and can hold instructions; with sending on, it is a source of prompt
-  injection like any message. If you do not want an assistant to read Moments,
-  deny `list_moments`, `get_moment` and `list_moment_notifications` in your
-  MCP client.
+  comments to the assistant. For a post they return its text, the venue name
+  and city, the image and video count with width and height, and the names of
+  the people who liked or commented. The venue name can point to a home or a
+  small place. The tools never return media URLs, media keys, tokens, hashes,
+  file sizes, coordinates or street addresses, and they fetch nothing from the
+  network. The `sql` tool does not read `sns.db`. All of this text comes from
+  other people and can hold instructions. With sending on, it is a source of
+  prompt injection like any message. If you do not want an assistant to read
+  Moments, deny `list_moments`, `get_moment` and `list_moment_notifications`
+  in your MCP client.
 
 ## Your responsibilities as a user
 
@@ -269,7 +279,8 @@ against such a process.
 - Exclude the state directory from Time Machine and other backups.
 - Treat `keys.json`, `master_secrets.json` and any v0.2.0 archive like the
   chat history itself. If you upgraded from v0.2.0, run
-  `wechat-bridge archive-remove` to delete the archive. Use FileVault and a screen lock.
+  `wechat-bridge archive-remove` to delete the archive. Use FileVault and a
+  screen lock.
 - Register the MCP server with clients and models you trust with your
   messages, and review what a client does with retrieved content.
 - Leave sending off unless you need it. When it is on, read each

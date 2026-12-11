@@ -95,9 +95,9 @@ the directory and clean it up by hand.
   them by hand.
 - **`decoded/`.** A decoded-image cache that earlier versions wrote. Version
   0.1.1 removed the cache, so the folder is safe to delete.
-- The `send/` and `send-helper/` folders hold the send log, the block list and
-  the compiled send helper. They exist only if you used sending. The log holds
-  times and conversation IDs, never message text.
+- **`send/` and `send-helper/`.** The send log, the block list and the
+  compiled send helper. These folders exist only if you used sending. The log
+  holds times and conversation IDs, never message text.
 
 ### Folders outside the state directory
 
@@ -117,8 +117,9 @@ the directory and clean it up by hand.
 ### Accessibility permission
 
 If you turned on the `reveal` helper or sending, macOS gave Accessibility
-permission to the app that ran it, for example your terminal. Remove that entry in System
-Settings > Privacy & Security > Accessibility if no other tool needs it.
+permission to the app that ran it, for example your terminal. Remove that
+entry in System Settings > Privacy & Security > Accessibility if no other tool
+needs it.
 
 ## 3. Clear the Time Machine exclusion
 
@@ -133,8 +134,8 @@ The command can fail once the directory no longer exists. A stale exclusion is
 harmless, so skip it in that case.
 
 Backups made before you added the exclusion may still hold the keys and the
-v0.2.0 archive. APFS local snapshots can hold them too. Delete those copies in Time Machine if you want the history gone from
-your backups too.
+v0.2.0 archive. APFS local snapshots can hold them too. Delete those copies
+in Time Machine if you want the history gone from your backups too.
 
 ## 4. Confirm nothing remains
 

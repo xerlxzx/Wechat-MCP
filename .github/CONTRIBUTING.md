@@ -55,14 +55,14 @@ an issue before you write code.
 
 1. **Read-only unless an opt-in switch is on.** Source databases are never
    written. The bridge is read-only unless sending (`serve --enable-send`) or
-   the experimental CDN download (`enable-cdn-download`) is on. The `sql` tool
-   can read any row of the source databases, with raw WeChat IDs, paths and
-   media fields. No cloud endpoint, network listener, shell or arbitrary-path
-   surface. Sending and UI automation exist only behind their opt-in switches
-   (`--enable-send`, `ui-automation on`), and a default `serve` never loads the
-   send code. The CDN download stays off by default, only a terminal command
-   with a typed phrase turns it on, and its guards in `attachments/cdn.py` must
-   not be weakened.
+   the experimental CDN download (`enable-cdn-download`) is on. UI automation
+   has its own switch (`ui-automation on`). A default `serve` never loads the
+   send code. The CDN download stays off until a terminal command with a typed
+   phrase turns it on, and its guards in `attachments/cdn.py` must not be
+   weakened. No other code reaches a cloud endpoint. There is no
+   network listener, shell or arbitrary-path surface. The `sql` tool can read
+   any row of the source databases, with raw WeChat IDs, paths and media
+   fields.
 2. **Private data stays private.** State lives outside the repository. Never
    commit, print or log keys, identity secrets, account identifiers, message
    content or private paths. Errors are `BridgeError("<snake_case_code>")`, never
@@ -82,9 +82,10 @@ an issue before you write code.
    confirmation from the account holder.
 
 Also raise an issue first for: changes to MCP tool names, arguments, result
-shapes or error codes; CLI commands or exit codes; the private-state layout; identity derivation (it changes every
-stable ID); `src/wechat_bridge/setup/`; and adding or upgrading a dependency
-(which also updates [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)).
+shapes or error codes; CLI commands or exit codes; the private-state layout;
+identity derivation (it changes every stable ID); `src/wechat_bridge/setup/`;
+and adding or upgrading a dependency (which also updates
+[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)).
 
 ## Code conventions
 
@@ -106,9 +107,8 @@ stable ID); `src/wechat_bridge/setup/`; and adding or upgrading a dependency
   Python.
 - Queries read the source databases at call time, read-only, through
   `source/reader.py` and inside the call budget. They never write to WeChat's
-  files and keep message data in memory only.
-  The `sql` tool also reads the source at call time and adds its own read-only
-  statement check (`adapters/sql.py`).
+  files and keep message data in memory only. The `sql` tool follows the same
+  rule and adds its own read-only statement check (`adapters/sql.py`).
 
 ## Adding support for a new WeChat build
 

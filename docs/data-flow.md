@@ -37,12 +37,12 @@ direction, see [architecture.md](architecture.md).
  WeChat media files (never written)
 ```
 
-Every tool call runs all six steps: each call opens a fresh adapter, which
-discovers the databases and checks the saved keys before it reads (bounded
-caches keep the key checks cheap). Every MCP tool, `sql`
-included, reads the source databases at call time through `search/live.py`.
-Nothing is copied into a second store. Until v0.2.0 an import step filled a
-private archive; `archive-remove` deletes what it left.
+Every tool call runs all six steps. Each call opens a fresh adapter, which
+discovers the databases and checks the saved keys before it reads. Bounded
+caches keep the key checks cheap. Every MCP tool, `sql` included, reads the
+source databases at call time through `search/live.py`, and nothing is copied
+into a second store. Up to v0.2.0 an import step filled a private archive;
+`archive-remove` deletes what it left.
 
 ## Step by step
 
@@ -124,9 +124,9 @@ private archive; `archive-remove` deletes what it left.
 ### 6. MCP response
 
 - **Owner:** `mcp/service.py` (bytes and status, independent of protocol) and
-  `mcp/server.py` (typed read-only tools over stdio, plus the experimental
-  `download_from_cdn` and, with `serve --enable-send`, `send_message`; both
-  are off by default and listed only when turned on at server start).
+  `mcp/server.py` (typed read-only tools over stdio). Two more tools are off
+  by default and listed only when turned on at server start: the experimental
+  `download_from_cdn` and, with `serve --enable-send`, `send_message`.
 - **Does:** validates arguments, calls the repository, resolves attachments on
   demand, and encodes one compact JSON reply. Stdout carries protocol only.
 - **Attachments:** `attachments/resolver` opens the media file with a

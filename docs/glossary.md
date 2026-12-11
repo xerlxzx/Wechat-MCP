@@ -48,14 +48,14 @@ its ID and awaits key reverification. See
 **Key manifest.** `keys.json`, the verified per-database keys. See
 [setup.md](setup.md).
 
-**Master secret.** A passphrase from which SQLCipher derives a database key
-with that database's salt, when WeChat uses one passphrase for several
-databases. Setup saves it in `master_secrets.json`, and
-`verify-keys` uses it to derive keys for new or rebuilt databases. See
-[setup.md](setup.md#master-secret).
-
 **LLDB capture.** The one-time step that runs a signed copy of WeChat under
 Apple's debugger to obtain database keys. See [setup.md](setup.md).
+
+**Master secret.** A passphrase from which SQLCipher derives a database key
+with that database's salt, when WeChat uses one passphrase for several
+databases. Setup saves it in `master_secrets.json`, and `verify-keys` uses it
+to derive keys for new or rebuilt databases. See
+[setup.md](setup.md#master-secret).
 
 **MCP.** Model Context Protocol. The bridge serves typed tools to a client
 over stdio. It is read-only unless sending (`serve --enable-send`) or the
@@ -86,7 +86,8 @@ samples, and it is blocked. Results are best effort until it passes. See
 `prove` in [architecture.md](architecture.md#key-contracts).
 
 **State directory.** The private folder for keys, identity, setup plans and
-locks, and the v0.2.0 archive if it is still there. The default is `~/Library/Application Support/WechatBridge`. See
+locks, and the v0.2.0 archive if it is still there. The default is
+`~/Library/Application Support/WechatBridge`. See
 [architecture.md](architecture.md#runtime-state).
 
 **Verified keys.** Saved keys that authenticated a schema read of their

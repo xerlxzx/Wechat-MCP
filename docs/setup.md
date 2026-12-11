@@ -141,9 +141,9 @@ Run every command from the repository root.
 5. Stop and get confirmation. Tell the person what happens next (see
    [What `setup run` does](#what-setup-run-does)), and ask them to quit WeChat
    (Cmd+Q, or WeChat menu, Quit). Also tell them that setup saves a master
-   secret in `master_secrets.json` (mode 0600) that opens databases WeChat
-   creates later, and that deleting that file stops this while `keys.json`
-   keeps working. Do not continue until they confirm.
+   secret in `master_secrets.json` (mode 0600). The secret also opens
+   databases that WeChat creates later. Deleting that file stops this, and
+   `keys.json` keeps working. Do not continue until they confirm.
 
 6. Confirm WeChat is closed.
 
@@ -165,8 +165,9 @@ Run every command from the repository root.
 
    It takes up to about four minutes. A WeChat window opens; if it asks for
    confirmation, tell the person to confirm on their phone or press Enter
-   Weixin. It prints `{"status": ..., "recovery_status": ..., "key_copies_removed": ...}` and exits 0 only
-   for `verified` with `recovered`.
+   Weixin. It prints
+   `{"status": ..., "recovery_status": ..., "key_copies_removed": ...}` and
+   exits 0 only for `verified` with `recovered`.
 
 8. Verify the result.
 
@@ -212,7 +213,8 @@ Run every command from the repository root.
    `restore_original` was `true`. Recovery deletes the copy after every
    outcome, because the copy can run under a debugger and opens the account
    data. It never deletes a copy that may still be running.
-7. Deletes the key copies (see [Key copies and cleanup](#key-copies-and-cleanup)).
+7. Deletes the key copies (see
+   [Key copies and cleanup](#key-copies-and-cleanup)).
 
 Setup never re-signs the installed bundle, changes SIP, uses sudo, stores an
 administrator password, sends messages or drives the UI. Candidate keys, the
@@ -261,8 +263,10 @@ own salt (PBKDF2-SHA512, 256000 rounds). If WeChat uses one passphrase for
 several databases, one input opens all of them. When one input opens at least
 two databases, the helper adds it to `captured.json` (mode 0600, like the raw
 keys). The helper skips this step when the `setup run` that started it has
-ended. This project has not yet confirmed the handover with a real capture. Setup takes the input out of that file before anything else, checks
-that it opens at least two real databases, and saves it in
+ended. This project has not yet confirmed the handover with a real capture.
+
+Setup takes the input out of that file before anything else. It checks that
+the input opens at least two real databases, and saves it in
 `master_secrets.json` beside `keys.json`. The file has mode 0600, is written
 atomically and holds one secret for each account. A secret that opens only one
 database is dropped. Setup always saves a confirmed secret.
@@ -276,8 +280,8 @@ the key from the secret and that database's salt, and saves the key only if
 it opens the database. It never removes a key from `keys.json`. After WeChat
 rebuilds a database, run `verify-keys` once so `serve` can read it again. If
 WeChat changes the passphrase, derivation fails, the database stays
-unverified, and a new capture is needed. A capture made by an older version
-saved only the derived keys, so it saved no secret.
+unverified, and a new capture is needed. Captures made by older versions
+saved only the derived keys and no secret.
 
 The secret also opens databases that WeChat creates later. Protect
 `master_secrets.json` like `keys.json`, and keep the state directory out of
@@ -297,8 +301,8 @@ unverified candidate opens nothing.
 Recovery runs at the end of every `setup run` and on each `setup recover`.
 First it takes any master secret out of `captured.json`, also when the journal
 cannot be read. A `setup run` that was killed can leave a secret behind, and
-the next `setup recover` removes it. Then each recovery result deletes the
-three key copies, whatever the capture status, also when the plan stays
+the next `setup recover` removes it. Then recovery deletes the three key
+copies, whatever the capture status. It does this also when the plan stays
 unrecovered or a recovery step fails.
 
 Both commands print `key_copies_removed`. It is `true` only if all three key
@@ -309,9 +313,9 @@ tries again.
 
 Recovery also deletes the app copy (`WeChat-trial.app` or `WeChat.disabled`).
 Setup removes nothing else. `keys.json`, `master_secrets.json`,
-`identity.json` and the other plan files stay in place. Exclude
-the state directory from backups. Setups that older versions ran may still
-have key copies. Run `setup recover` for that plan to delete them. The
+`identity.json` and the other plan files stay in place. Exclude the state
+directory from backups. Setups that older versions ran may still have key
+copies. Run `setup recover` for that plan to delete them. The
 [security review](security-review.md) tracks this as finding H-1.
 
 ## Failure codes and actions

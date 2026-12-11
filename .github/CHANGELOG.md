@@ -77,7 +77,7 @@ adapted files.
   `recipient_name` must equal the chat's display name code point for code
   point. A name that another contact or chat also uses, after case, space and
   invisible characters are ignored, is refused. An optional
-  `send_allowed_conversations` list in `config.json`, which only the user
+  `send_allowed_conversations` list in `config.json`, which only the person
   edits, limits the chats. An `unconfirmed` send blocks the chat until a
   person runs `send-unblock` in a terminal. `send-message` asks the person at
   the terminal to type the recipient name and `send`; the name is never a
@@ -208,7 +208,7 @@ adapted files.
   `call_again`.
 - The CLI commands `search`, `sql`, `reveal`, `fetch` and `cdn-download`
   repeat a read in one process while an index builds, for at most 30 calls
-  or about 60 seconds. After that bound the command prints `index_building`
+  or about 60 seconds. After that limit the command prints `index_building`
   and exits 2, and a new run starts the build again. The CLI `search` prints
   one page.
 - The MCP server has 15 tools by default, and every one of them only reads.

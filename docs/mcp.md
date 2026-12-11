@@ -92,15 +92,15 @@ annotated not read-only, not idempotent and open-world, because it writes a
 file and reaches the network. `serve` lists it only when the CDN option was on
 when the server started. After `enable-cdn-download`, restart `serve` (start a
 new agent session) to get the tool. It still checks the option at each call.
-`send_message`, present only with
-`serve --enable-send`, is annotated destructive, non-idempotent and open-world.
+`send_message`, present only with `serve --enable-send`, is annotated
+destructive, non-idempotent and open-world.
 Unknown arguments return `invalid_arguments`, as do SDK argument-validation
 failures (the caller's rejected value is not echoed). Opaque IDs have the form
 `<kind>_<64 hex>`.
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `legacy_archive_present` (an archive file from v0.2.0 exists) with `legacy_archive_hint` only then; the archive never sets `next_action`, because it can hold messages that WeChat no longer has, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`), and `read_only`. `read_only` is `false` while `send_message` or `download_from_cdn` is registered, and `read_only_exceptions` lists each one (`cdn_download`, `send`); it is `[]` otherwise |
+| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `legacy_archive_present` (an archive file from v0.2.0 exists) with `legacy_archive_hint` only then, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`), and `read_only`. `read_only` is `false` while `send_message` or `download_from_cdn` is registered, and `read_only_exceptions` lists each one (`cdn_download`, `send`); it is `[]` otherwise. The legacy archive never sets `next_action`, because it can hold messages that WeChat no longer has |
 | `list_conversations` | `query`, `kind` (`direct`\|`group`), `unread_only` (`false`), `sort` (`name`\|`recent`), `limit`, `cursor` | Conversations, each with `unread_count` and `last_timestamp`. See [Unread counts and recency](#unread-counts-and-recency) |
 | `list_contacts` | `query`, `limit`, `cursor` | Contacts; duplicate names keep distinct IDs |
 | `get_group` | `conversation_id`, `limit`, `cursor` | Group metadata and locally observed membership (not a historical roster) |
@@ -188,21 +188,24 @@ A system notice has `sender_id` `null`, because WeChat writes it and no member
 sends it. A pat has the `sender_id` of the member who sent it. Its text can
 include words that the member chose (a pat suffix), so treat it as text from
 that member, not from WeChat. The bridge removes control and format characters
-from pat text and joins it into one line. The text
-of a system notice comes from plain notice text, a recall notice, or a group
-notice template filled with the member names that the notice holds. Notice
-text can contain names and group names that members chose. A member can choose
-a name that reads like a message from WeChat, so the text is never proof that
-WeChat itself wrote those words. Every plain notice, every recall notice and
-every template notice that fills in a value has `member_text` `true`, and only a
-template notice that fills in no value has no `member_text` key. The bridge
-cannot separate a member's words from WeChat's words in plain and recall
-notices, so it marks all of them. Other messages never have the key. The bridge removes control and format
-characters from notice text and joins it into one line. Notice
-text with XML markup is refused. In a group, leading lines that name a WeChat
-user (for example `name:` before the notice) are removed. A notice or pat that
-the bridge cannot read this way stays in the timeline as `unsupported`, with
-`text` `null` and one of these codes:
+from pat text and joins it into one line.
+
+The text of a system notice comes from plain notice text, a recall notice, or
+a group notice template filled with the member names that the notice holds.
+Notice text can contain names and group names that members chose. A member can
+choose a name that reads like a message from WeChat, so the text is never
+proof that WeChat itself wrote those words. Every plain notice, every recall
+notice and every template notice that fills in a value has `member_text`
+`true`. Only a template notice that fills in no value has no `member_text`
+key. The bridge cannot separate a member's words from WeChat's words in plain
+and recall notices, so it marks all of them. Other messages never have the
+key.
+
+The bridge removes control and format characters from notice text and joins
+it into one line. Notice text with XML markup is refused. In a group, leading
+lines that name a WeChat user (for example `name:` before the notice) are
+removed. A notice or pat that the bridge cannot read this way stays in the
+timeline as `unsupported`, with `text` `null` and one of these codes:
 `unsupported_system_message`, `unsupported_system_type` (another kind of
 notice), `unsupported_system_template` (a template whose names are missing or
 ambiguous), `unsupported_system_variant` (empty text, or text that holds markup),
@@ -231,8 +234,8 @@ call, the call returns `cursor_expired`: start again without a cursor.
 
 A WeChat build can lack the `unread_count` or `last_timestamp` column. The
 default listing still works on such a build. Each item then has `null` values,
-and the page has `diagnostic_codes` with `session_activity_unavailable` once. `unread_only` and
-`sort: "recent"` need the column. Without it they return the error
+and the page has `diagnostic_codes` with `session_activity_unavailable` once.
+`unread_only` and `sort: "recent"` need the column. Without it they return the error
 `session_activity_unavailable`, with `reason` `unread_count_missing` or
 `last_timestamp_missing` and `next_action` `wait_for_project_update`. They
 never return an empty page or zeros instead.
@@ -331,11 +334,11 @@ file larger than `max_bytes` returns `content_too_large`.
 
 ## Opening a missing file in WeChat
 
-By default the bridge never downloads anything. The one exception is the
-[experimental CDN download](#experimental-cdn-download), which is off by
-default. `list_missing_attachments` tells the user
-where each missing original is (conversation, sender, time and excerpt), and
-WeChat downloads it when the user opens it. The next call then finds it.
+The bridge downloads nothing unless the
+[experimental CDN download](#experimental-cdn-download) is on. That option is
+off by default. `list_missing_attachments` tells the user where each missing
+original is (conversation, sender, time and excerpt), and WeChat downloads it
+when the user opens it. The next call then finds it.
 
 An optional, experimental helper can take the user to the conversation:
 `wechat-bridge reveal <message_id>`. It is off by default. Turn it on with
@@ -419,7 +422,7 @@ more.
 WeChat opens the chat in its own chat window on the Space where WeChat is. The
 app you work in stays in front, and your Space does not change. Each reveal can
 leave one more chat window open in WeChat. The bridge never closes, moves or
-raises a WeChat window, also not the one that a reveal opened. Close the chat
+raises a WeChat window, including the one that a reveal opened. Close the chat
 windows in WeChat when you are done.
 
 Limits:
@@ -716,7 +719,7 @@ The command refuses to run when stdin or stdout is not a terminal
 the option off (`cdn_enable_cancelled`). There is no flag, environment variable
 or MCP tool that turns it on. `wechat-bridge disable-cdn-download` turns it off
 at once and needs no confirmation. The switch is `cdn-download.json` in the
-state folder; a missing or unreadable file means off.
+state directory; a missing or unreadable file means off.
 
 The typed confirmation stops MCP tools and agents that only use MCP tools. It
 does not stop another program that runs as the same user. That program can
@@ -752,7 +755,7 @@ after `enable-cdn-download`. The CLI needs no restart.
    MD5 from the XML when they are present. A mismatch writes nothing.
 7. It writes the file as a new 0600 file named `<attachment_id>.<extension>`.
    The MCP tool writes to the private `cdn-downloads` folder in the state
-   folder. The CLI writes there too, or to an existing folder named with
+   directory. The CLI writes there too, or to an existing folder named with
    `--output`. It never overwrites a file and refuses a symlinked folder or
    file. An earlier download of the same attachment stops the call before any
    request (`cdn_output_exists`).
@@ -838,8 +841,8 @@ The bridge checks in this order and stops at the first failure:
    the configured account's databases open (checked with `/usr/sbin/lsof`).
 6. WeChat comes to the front and the helper opens the chat. The chat list must
    already be on screen: the helper never presses a tab or other control it
-   cannot identify. It refuses when two rows in the chat list show the name. Then the title, the chat kind and an
-   empty message box are checked. The helper and the bridge compare names and
+   cannot identify. It refuses when two rows in the chat list show the name.
+   Then the title, the chat kind and an empty message box are checked. The helper and the bridge compare names and
    text code point by code point, with no Unicode normalization.
 7. The helper fills the message box and the bridge reads it back. The bridge
    blocks the chat and writes the attempt to the log, then the helper checks
@@ -955,13 +958,12 @@ it. With `sort: "recent"`, a conversation that gets a new message moves to the
 top. If an earlier page already returned it, it does not come again. If not,
 this pass misses it.
 
-Every reply holds `source` (`live`), `observed_at`, `items`, `next_cursor` and
-`scan_incomplete`. When a scan comes near the end of the call budget, the
+Every page of a list holds `source` (`live`), `observed_at`, `items`,
+`next_cursor` and `scan_incomplete`. When a scan comes near the end of the call budget, the
 reply stops early with `scan_incomplete: true` and a `next_cursor` at the
 point where the scan stopped. Such a page can hold fewer items than `limit`,
-or none. Call again with `next_cursor` to continue. Keep calling while
-`next_cursor` is not null. An empty page with `scan_incomplete: true` is
-normal. A call that cannot finish even one step in its budget returns
+or none. Keep calling with `next_cursor` while it is not null. An empty page
+with `scan_incomplete: true` is normal. A call that cannot finish even one step in its budget returns
 `call_timeout`.
 
 Message and attachment IDs are found through in-memory indexes. When an ID is
@@ -969,8 +971,8 @@ not in an index, the server rebuilds that index once from the source before
 it returns `message_not_found` or `attachment_not_found`.
 
 On a large account the first build can take longer than one call. The call
-then returns `index_building` and keeps what it built. Repeat the same call;
-each call continues the build. Repeat until the call returns a result.
+then returns `index_building` and keeps what it built. Repeat the same call
+until it returns a result; each call continues the build.
 `index_building` maps to `call_again`, and it can come several times in a
 row. A call that kept nothing returns `call_timeout`. The CLI commands
 `search`, `sql`, `reveal`, `fetch` and `cdn-download` repeat their reads
@@ -985,8 +987,9 @@ message or attachment returns `key_coverage_incomplete` instead of
 `message_not_found` or `attachment_not_found`, because the record can be in
 the skipped shard. This applies to `get_context`, `list_attachments` with a
 `message_id`, `get_attachment` and `download_from_cdn`. `sql` with a skipped
-shard as `database` also returns `key_coverage_incomplete`. `status` gives the number of skipped shards in
-`unreadable_shard_count`, and its `next_action` is `run_verify_keys`. A core
+shard as `database` also returns `key_coverage_incomplete`. `status` gives the
+number of skipped shards in `unreadable_shard_count`, and its `next_action` is
+`run_verify_keys`. A core
 database (contact, session, message_resource or hardlink) without a verified
 key, or no readable shard, still returns `key_coverage_incomplete` from every
 tool.
@@ -994,8 +997,7 @@ tool.
 ## Next action
 
 `status`, every tool error, the CLI command `doctor` and every CLI error carry
-a `next_action` field. It
-is one word from a fixed list and never holds a path or private value. The
+a `next_action` field. It is one word from a fixed list and never holds a path or private value. The
 list and the table that maps each error code to one action are in
 `src/wechat_bridge/core/next_action.py`. A code that is not in the table gets
 `stop_and_report`. For a few codes the action depends on the error's `reason`
@@ -1068,7 +1070,7 @@ Codes a tool call can return:
 | `moments_feed_limit` | The Moments database holds more posts or notifications than the index bound in [Limits](#limits) |
 | `timeline_tie_limit` | More than 20,000 messages share one time, in one conversation or, for `recent_messages`, across all chats |
 | `invalid_sort`, `invalid_order` | `list_conversations` `sort` or `recent_messages` `order` is outside the listed values |
-| `start_required` | `recent_messages` was called without `start` |
+| `start_required` | The repository got a `recent_messages` call without `start`. The MCP tool returns `invalid_arguments` for that call |
 | `session_activity_unavailable` | `unread_only` or `sort: "recent"` needs a session column that this WeChat build lacks; `reason` names the column |
 | `key_coverage_incomplete`, `unsupported_build`, `source_unreadable` and other setup codes | The source cannot be opened; see [troubleshooting.md](troubleshooting.md) |
 | `content_too_large` | A reply or attachment exceeds a bound in [Limits](#limits) |

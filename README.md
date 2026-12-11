@@ -5,18 +5,21 @@ sits on your Mac. You ask your assistant things like "find the message where
 Anna sent the invoice", and it looks through your local copy of your own chats
 and files.
 
-By default it reads your history and does nothing else. It is read-only
-unless you turn on sending or the experimental CDN download. It does not post
-anything to your account or talk to any cloud service, and your messages stay
-on your Mac. Three optional features stay off until you turn them on. One
-helper can open a chat in WeChat for you. It puts only the chat name into
-WeChat's search field, or presses that chat in WeChat's recent-chat list. A
-send switch lets your assistant send text messages through the WeChat app;
-read [Send messages (optional)](#send-messages-optional) before you use it. An
+By default it only reads your history. It posts nothing to your account,
+talks to no cloud service, and keeps your messages on your Mac. It stays
+read-only unless you turn on sending or the experimental CDN download.
+
+Three optional features stay off until you turn them on. One helper can open a
+chat in WeChat for you. It puts only the chat name into WeChat's search field,
+or presses that chat in WeChat's recent-chat list. A send switch lets your
+assistant send text messages through the WeChat app. Read
+[Send messages (optional)](#send-messages-optional) before you use it. An
 experimental, untested CDN download fetches a missing image or file from
-Tencent's servers; read the caution in [Privacy and safety](#privacy-and-safety)
-first. The `sql` tool can read any row of WeChat's databases, with raw WeChat
-IDs, paths and media fields.
+Tencent's servers. Read the caution in [Privacy and safety](#privacy-and-safety)
+first.
+
+The `sql` tool is on by default. It can read any row of WeChat's databases,
+including raw WeChat IDs, paths and media fields.
 
 > **Status: experimental.** It needs macOS 27 on an Apple silicon Mac. Setup
 > runs only on WeChat 4.1.15 builds 270102 and 270135. Other builds have
@@ -62,8 +65,9 @@ again before it touches WeChat.
 
 ```text
 Install and set up Wechat-MCP on this Mac. It is a local bridge that lets you
-search my WeChat history. Do not turn on its optional send feature. You are either Claude Code or Codex;
-use the matching commands below. Tell me the result of each step in one line.
+search my WeChat history. Do not turn on its optional send feature. You are
+either Claude Code or Codex; use the matching commands below. Tell me the
+result of each step in one line.
 
 0. Check first and install nothing yet. Run each of these:
    `uname -m`
@@ -109,10 +113,10 @@ use the matching commands below. Tell me the result of each step in one line.
    the database keys, then closes the copy and reopens WeChat. It takes up to
    240 seconds. WeChat must be quit first, and WeChat may ask me to confirm
    sign-in on my phone. The installed WeChat is not modified. Setup also saves
-   a master secret in master_secrets.json (mode 0600) that opens databases
-   WeChat creates later; deleting that file stops this, and keys.json keeps
-   working." Wait for my yes. After
-   my yes: run `uv run wechat-bridge setup prepare`, ask me to quit WeChat
+   a master secret in master_secrets.json (mode 0600). It opens databases that
+   WeChat creates later. Deleting that file stops this, and keys.json keeps
+   working." Wait for my yes. After my yes: run
+   `uv run wechat-bridge setup prepare`, ask me to quit WeChat
    myself, then run `uv run wechat-bridge setup run --plan-id <plan_id>` and
    `uv run wechat-bridge verify-keys`. Success: `setup run` prints
    `"status": "verified"` and `"recovery_status": "recovered"` and exits 0,
@@ -384,8 +388,9 @@ uv sync --locked
 Then start new agent sessions so they run the new version of the server. The
 server's path stays the same, so the registration still works. The saved keys
 stay in place, so you do not need to run setup again. If the `status` tool
-then shows a `next_action` other than `none`, follow it. An old archive never sets
-`next_action`; see [Upgrading from v0.2.0](#upgrading-from-v020).
+then shows a `next_action` other than `none`, follow it. An archive from
+v0.2.0 does not change `next_action`; see
+[Upgrading from v0.2.0](#upgrading-from-v020).
 
 ### Upgrading from v0.2.0
 
@@ -406,9 +411,9 @@ uv run wechat-bridge archive-remove
 
 The archive can hold messages that WeChat no longer has, for example deleted
 chats. After you remove it, those messages are gone. Keep the archive if you
-want that history. Removal frees a full readable copy of your chats on your
-disk. Keys, IDs and settings stay. Time Machine backups and APFS snapshots can
-still hold older copies. The `status` tool shows `legacy_archive_present: true`
+want that history. Removal deletes a full readable copy of your chats from
+your disk. Keys, IDs and settings stay. Time Machine backups and APFS
+snapshots can still hold older copies. The `status` tool shows `legacy_archive_present: true`
 and a `legacy_archive_hint` while the file is there. It never sets `next_action`
 for the archive.
 
@@ -485,16 +490,15 @@ delete them by hand.
 
 Setup deletes its copy of the WeChat app when recovery finishes. Versions
 before 0.3.0 left a disabled copy (`WeChat.disabled`) in that folder. Run
-`setup recover --plan-id PLAN_ID` for that plan to delete it. Ordinary reads use the `keys.json` file
-in the folder root. Leave the rest of `setup/` in place until `setup recover`
-has finished for that plan.
+`setup recover --plan-id PLAN_ID` for that plan to delete it. Ordinary reads
+use the `keys.json` file in the folder root. Leave the rest of `setup/` in
+place until `setup recover` has finished for that plan.
 
-Setup also saves the master secret in `master_secrets.json` in the folder
-root, when capture finds one. It is a passphrase that opens at least two of
-WeChat's databases, so it also opens databases that WeChat rebuilds or creates
-later with the same passphrase. Protect it like `keys.json`.
-Delete the file to stop `verify-keys` from deriving new keys. `keys.json`
-stays valid.
+When capture finds a master secret, setup saves it in `master_secrets.json` in
+the folder root. The master secret is a passphrase that opens at least two of
+WeChat's databases. It also opens databases that WeChat rebuilds or creates
+later with the same passphrase. Protect it like `keys.json`. Delete the file
+to stop `verify-keys` from deriving new keys. `keys.json` stays valid.
 
 A backup tool such as Time Machine copies the private folder with the keys
 and any archive from an earlier version. Exclude the whole
@@ -577,10 +581,11 @@ To turn it on:
 Each send names the chat by its conversation ID and its full display name. The
 bridge refuses when any other contact or chat has that name as its display
 name, remark or nickname, even a contact you have never chatted with. It also
-refuses when WeChat is signed in to a different account, or when the chat is
-not on your list. It brings WeChat to the front, opens the chat, fills the
-message box and clicks Send. It types no keystrokes and does not use the clipboard. Do not type in
-other apps while a send runs.
+refuses when WeChat is signed in to a different account, or when you set a
+list of allowed chats and the chat is not on it. It brings WeChat to the
+front, opens the chat, fills the message box and clicks Send. It types no
+keystrokes and does not use the clipboard. Do not type in other apps while a
+send runs.
 
 The reply is `sent` when the chat shows the new message. It is `unconfirmed`
 when the bridge cannot tell. After `unconfirmed`, check the chat in WeChat. The
@@ -752,19 +757,23 @@ again. The MCP server keeps a build between calls.
 
 ### MCP tools
 
-The server lists 15 tools by default, and at most 17 with both optional
-tools on: `status`, `list_conversations`, `list_contacts`, `get_group`,
-`search_messages`, `get_messages`, `recent_messages`, `get_context`,
-`list_attachments`, `list_missing_attachments`, `get_attachment`, `sql`,
-`list_moments`, `get_moment`, `list_moment_notifications` (Moments posts and
-notifications, read from `sns/sns.db`), and the experimental
-`download_from_cdn` (DANGER: untested, off by default, listed only when the
-option was on when the server started, so restart `serve` after
-`enable-cdn-download`; see the caution in
-[Privacy and safety](#privacy-and-safety)). With `serve --enable-send`, one
-more tool, `send_message`, sends text messages; see
-[Send messages (optional)](#send-messages-optional). Arguments, limits, paging
-and error codes are in [docs/mcp.md](docs/mcp.md). A generic client definition:
+The server lists 15 tools by default: `status`, `list_conversations`,
+`list_contacts`, `get_group`, `search_messages`, `get_messages`,
+`recent_messages`, `get_context`, `list_attachments`,
+`list_missing_attachments`, `get_attachment`, `sql`, `list_moments`,
+`get_moment` and `list_moment_notifications`. The three Moments tools read
+posts and notifications from `sns/sns.db`.
+
+Two optional tools bring the total to at most 17. The experimental
+`download_from_cdn` is untested and off by default (DANGER). The server lists
+it only when the option was on when the server started, so restart `serve`
+after `enable-cdn-download`. See the caution in
+[Privacy and safety](#privacy-and-safety). With `serve --enable-send`, the
+server also lists `send_message`, which sends text messages; see
+[Send messages (optional)](#send-messages-optional).
+
+Arguments, limits, paging and error codes are in [docs/mcp.md](docs/mcp.md).
+A generic client definition:
 
 ```json
 {

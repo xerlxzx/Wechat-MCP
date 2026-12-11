@@ -88,7 +88,7 @@ records a build as accepted:
   not know refuses the build.
 - Every table name in the required databases already appears in the recorded
   schemas, so a build that adds a table (for example, to move messages) is
-  refused instead of reporting a stale archive as `ok`. Message tables match
+  refused and never reported as `ok`. Message tables match
   by pattern, so a new chat adds nothing.
 - Every interpreted table (contacts, chat rooms and members, sessions, message
   resources, hard links, and each shard's `Name2Id` and message tables) has a
@@ -113,8 +113,9 @@ version ends with `+provisional`, for example in `inspect-schema` output and
 proof reports.
 
 A provisional refusal keeps the code `unsupported_build` and adds a redacted
-`reason`. The reason appears in the error output of every tool, `search` and
-`inspect-schema`, and as `source_error_reason` in the `status` tool. It is one
+`reason`. The reason appears in the error output of every MCP tool and of the
+`search` and `inspect-schema` commands, and as `source_error_reason` in the
+`status` tool. It is one
 fixed word and never holds a path, name or count:
 
 | `reason` | What it means | What to do |
