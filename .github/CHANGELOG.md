@@ -6,6 +6,280 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-11
+
+The tools now read WeChat's databases at each call, and the archive is gone.
+Several features are adapted from the
+[fork](https://github.com/ethanyzhang/Wechat-MCP) of
+[@ethanyzhang](https://github.com/ethanyzhang) at commit `8f7cf42`, under the
+MIT license. [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) lists the
+adapted files.
+
+### Upgrading from 0.2.0
+
+- Message, contact, conversation and attachment IDs do not change.
+- A `next_cursor` from 0.2.0 returns `cursor_expired`. Start that listing
+  again without a cursor.
+- The server no longer reads the archive (`archive.sqlite3`) that 0.2.0 wrote
+  in the state directory. `status` shows `legacy_archive_present: true` while
+  the file is there, and never sets `next_action` for it.
+- Removing the archive is optional. Close every agent session that still runs
+  a 0.2.0 server, then run `wechat-bridge archive-remove` in a terminal. The
+  archive can hold messages that WeChat no longer has, for example from
+  deleted chats. After removal those messages are gone, so keep the archive
+  if you want that history.
+- A client registration that passes `serve --no-watch` keeps working. The
+  flag is accepted and ignored.
+- Start new agent sessions after the update, so the clients run the new
+  server.
+
+### Added
+
+- Live reading (adapted from @ethanyzhang's fork, MIT). Every tool reads
+  WeChat's databases read-only with the saved keys at the time of the call. A
+  new message shows on the next call, with no import step. One tool call has
+  a 10 second budget (`call_timeout`). The server retries `source_busy` and
+  `source_changed` at most 2 times inside that budget. Message and attachment
+  IDs are found through in-memory indexes, and the server rebuilds an index
+  once before it returns `message_not_found` or `attachment_not_found`.
+- Partial pages. A scan that comes near the end of the call budget returns a
+  page with `scan_incomplete: true` and a `next_cursor`. Such a page can hold
+  fewer items than `limit`, or none. Keep calling while `next_cursor` is not
+  null.
+- Error code `index_building` and the `next_action` word `call_again`. A
+  call that runs out of budget while an index build or a ranked search scan
+  made progress returns `index_building` and keeps that progress. Repeat the
+  same call; each call continues the work. The CLI commands `search`, `sql`,
+  `reveal`, `fetch` and `cdn-download` repeat their reads in one process for
+  at most 30 calls or about 60 seconds.
+- Shard skipping for the MCP tools. When a message shard has no verified key,
+  the tools read the other shards, and every reply holds
+  `"key_coverage_incomplete": true`. A lookup that misses then returns
+  `key_coverage_incomplete` in place of `message_not_found` or
+  `attachment_not_found`, because the record can be in the skipped shard.
+  `status` reports `unreadable_shard_count` and `next_action`
+  `run_verify_keys`. A core database without a key, or no readable shard,
+  still blocks every tool. The CLI stays strict: `search` and `sql` fail with
+  `key_coverage_incomplete` when any shard has no key.
+- `search_source` on each `search_messages` page: `text_index` when the
+  candidates came from WeChat's text index, `message_scan` when the search
+  read the message tables. When the text index cannot be read, the search
+  scans the message tables, newest first, and the page holds
+  `text_index_status` with the reason (`not_present`, `key_missing`,
+  `unreadable` or `unsupported_schema`) and `diagnostic_codes`
+  `["text_index_unavailable"]`. A ranked search keeps its candidates in
+  memory across calls, for 4 searches and at most 100,000 candidates. A
+  search with more candidates scans the message tables, with the diagnostic
+  code `search_candidate_limit`.
+- MCP tool `send_message` and CLI commands `send-message` and `send-unblock`
+  (adapted from @ethanyzhang's fork, MIT). Sending is off by default. Only
+  `serve --enable-send` registers the tool. It sends one text message through
+  the WeChat app with a Swift Accessibility helper that the bridge compiles
+  with `/usr/bin/xcrun swiftc` and checks before each run. Sending has never
+  been tried on a real WeChat. Read the DANGER note in `docs/mcp.md` first.
+  `recipient_name` must equal the chat's display name code point for code
+  point. A name that another contact or chat also uses, after case, space and
+  invisible characters are ignored, is refused. An optional
+  `send_allowed_conversations` list in `config.json`, which only the user
+  edits, limits the chats. An `unconfirmed` send blocks the chat until a
+  person runs `send-unblock` in a terminal. `send-message` asks the person at
+  the terminal to type the recipient name and `send`; the name is never a
+  command-line argument. `status` shows `send`.
+- Master secret (adapted from @ethanyzhang's fork, MIT). When one captured
+  input opens at least two databases, `setup run` saves it in
+  `master_secrets.json` (mode 0600). `verify-keys` derives keys for new or
+  rebuilt databases from it and never removes a saved key. Delete the file to
+  stop key derivation; `keys.json` keeps working. The MCP server never reads
+  the file. The handover has not been confirmed with a real capture yet.
+- MCP tool and CLI command `sql` (adapted from @ethanyzhang's fork, MIT). It
+  runs one read-only statement on one source database, or on each message
+  shard of one chat with `{msg}` for its table. Rows hold raw source values:
+  WeChat IDs, paths and media fields are not hidden. By default binary values
+  and `WCDB_CT_*` columns are left out; `raw: true` keeps them. One call reads
+  at most 200 rows, 8 MiB and 5 seconds. `sns/sns.db` and
+  `message/message_fts.db` are not targets. An integer beyond 2^53 - 1
+  returns as `{"integer": "<digits>"}`.
+- MCP tools `list_moments`, `get_moment` and `list_moment_notifications`
+  (adapted from @ethanyzhang's fork, MIT). They read `sns/sns.db` at call
+  time. They never return media URLs, media keys, tokens, hashes, file sizes,
+  coordinates or the street address. A missing, keyless or unreadable
+  `sns.db` fails only these three tools, with `moments_unavailable` and a
+  `reason`. `status` holds `moments_status` and a `moments` object, and
+  `verify-keys` prints a `moments` object.
+- `list_conversations` items hold `unread_count` and `last_timestamp`, read
+  from WeChat's session database at each call. New arguments `unread_only`
+  and `sort` (`name` or `recent`). The default `name` order is the display
+  name without regard to case, then the conversation ID. A build without the
+  needed column gives `session_activity_unavailable` for `unread_only` and
+  `sort: "recent"` (adapted from @ethanyzhang's fork, MIT).
+- MCP tool `recent_messages` (`start`, `end`, `type`, `sender_id`, `order`,
+  `limit`, `cursor`): the messages of every conversation in a time window,
+  newest first by default. One call walks at most 20,000 message keys
+  (adapted from @ethanyzhang's fork, MIT).
+- `sender_display_name` and `conversation_display_name` on the message items
+  of `get_messages`, `search_messages`, `get_context` and `recent_messages`
+  (adapted from @ethanyzhang's fork, MIT).
+- System notices and pats as text (adapted from @ethanyzhang's fork, MIT). A
+  system notice (`source_type` `10000`) has `type` `system`, `sender_id`
+  `null` and one readable line of text. A pat has the new `type` `pat`, the
+  `sender_id` of the member who sent it and the pat line as text. A notice or
+  pat that the bridge cannot read stays `unsupported` with one of the codes
+  listed below.
+- Experimental CDN download, off by default and never tested on a real
+  account. Only the person turns it on, with `enable-cdn-download` in a
+  terminal and a typed phrase. `disable-cdn-download` turns it off. The CLI
+  command `cdn-download ATTACHMENT_ID [--output FOLDER]` and the MCP tool
+  `download_from_cdn` fetch one missing original from the Tencent CDN into a
+  new 0600 file. `serve` registers `download_from_cdn` only when the option
+  was on when the server started. `status` shows `cdn_download`. Read the
+  DANGER note in `docs/mcp.md` first.
+- Off-Space reveal: `ui-automation on --mode offspace`. `reveal` then presses
+  the chat's row in WeChat's recent-chat list through Accessibility. It works
+  with WeChat 4.2 and with WeChat on another Space, and it never brings WeChat
+  to the front. It uses a private macOS function. Each reveal can leave one
+  more chat window open in WeChat. `ui-automation probe --offspace` is a
+  read-only diagnostic for this path.
+- CLI command `fetch ATTACHMENT_ID [--dry-run]`. It asks WeChat to download
+  one missing original file: it opens the chat through the offspace path and
+  presses the file's download control once, then confirms the file through a
+  live read. It needs the helper on in `offspace` mode. Files only, CLI only,
+  and untested on a real WeChat. `ui-automation probe --chat` is its
+  read-only diagnostic.
+- CLI command `archive-remove`. It deletes the archive files of 0.2.0 and
+  earlier after the person types `delete` in a terminal, and refuses while a
+  0.2.0 process holds an archive lock. Keys, IDs and settings stay.
+- Each record and item that an MCP content tool returns now carries `"content_trust": "untrusted_external"`, so a client can keep message text, names and filenames apart from instructions. This adds a field to the MCP result shape and to the CLI output that uses the same records. `status` has no marker. Closes finding H-5 in part (issue #3).
+- `status` fields `reading` (`live`), `source_error`, `source_error_reason`,
+  `unreadable_shard_count`, `text_index_status`, `legacy_archive_present`,
+  `legacy_archive_hint` (only while the archive file exists),
+  `read_only_exceptions` and `limits.call_seconds`. `read_only` is `false`
+  while `send_message` or `download_from_cdn` is registered.
+- `setup prepare` and `setup run` option `--allow-unvalidated-build BUILD`,
+  for the project owner only. It runs setup once on an unvalidated WeChat 4.x
+  build, after the owner types the build number in a terminal. It does not
+  add the build to `SETUP_VALIDATED_BUILDS`.
+- Error codes:
+  - Live reading: `call_timeout`, `index_building`, `command_removed`,
+    `timeline_tie_limit`, `invalid_sort`, `invalid_order`, `start_required`,
+    `session_activity_unavailable`.
+  - `archive-remove`: `confirmation_required`, `archive_in_use`.
+  - Moments: `moments_unavailable`, `moment_not_found`, `moments_feed_limit`.
+  - Notices and pats: `unsupported_system_message`,
+    `unsupported_system_type`, `unsupported_system_template`,
+    `unsupported_system_variant`, `unsupported_system_prefix`,
+    `unsupported_pat_variant`.
+  - `sql`: `sql_target_required`, `sql_unknown_database`,
+    `sql_target_not_allowed`, `sql_placeholder_missing`, `sql_invalid_query`,
+    `sql_single_statement_required`, `sql_write_denied`,
+    `sql_temp_object_denied`, `sql_attach_denied`, `sql_pragma_denied`,
+    `sql_function_denied`, `sql_transaction_denied`, `sql_statement_failed`,
+    `sql_duplicate_column`, `sql_text_encoding_invalid`, `sql_too_many_rows`,
+    `sql_result_too_large`, `sql_timeout`.
+  - Send: `send_disabled`, `send_confirmation_unavailable`, `send_cancelled`,
+    `invalid_text`, `invalid_send_allowlist`,
+    `refused_recipient_not_allowed`, `refused_recipient_unnamed`,
+    `refused_recipient_ambiguous`, `refused_recipient_name_unsafe`,
+    `refused_recipient_mismatch`, `refused_conversation_blocked`,
+    `throttled`, `duplicate_send`, `refused_busy`, `send_log_unavailable`,
+    `refused_no_accessibility`, `refused_wechat_not_running`,
+    `refused_wechat_ambiguous`, `refused_wrong_account`,
+    `refused_account_unverified`, `refused_wechat_not_frontmost`,
+    `refused_target_obscured`, `refused_no_window`,
+    `refused_chat_list_not_showing`, `refused_chat_not_in_list`,
+    `refused_row_not_visible`, `refused_chat_ambiguous`,
+    `refused_draft_present`, `refused_wrong_chat`,
+    `refused_composer_mismatch`, `refused_state_changed`,
+    `refused_send_control_not_found`, `refused_ui_unavailable`,
+    `send_helper_unavailable`, `send_helper_untrusted`.
+  - CDN download: `cdn_download_disabled`, `cdn_enable_requires_terminal`,
+    `cdn_enable_cancelled`, `cdn_fields_missing`, `cdn_url_refused`,
+    `cdn_request_failed`, `cdn_too_large`, `cdn_decrypt_failed`,
+    `cdn_output_exists`, `cdn_output_refused`, `cdn_write_failed`.
+  - `fetch`: `unsupported_kind`, `attachment_already_local`,
+    `ui_element_not_found`, `ui_element_ambiguous`,
+    `download_control_missing`, `download_in_progress`, `download_timeout`.
+  - Setup: `invalid_master_secrets`, `setup_copy_failed`,
+    `setup_sign_failed`, `setup_entitlements_mismatch`,
+    `copy_cleanup_failed`, `unvalidated_build_mismatch`,
+    `unvalidated_build_not_confirmed`.
+
+### Changed
+
+- The MCP server has 15 tools by default, and every one of them only reads.
+  `download_from_cdn` is added when the CDN option was on at server start,
+  and `send_message` with `serve --enable-send`, for at most 17. The project
+  is read-only unless sending or the CDN download is on, and the package
+  description says so.
+- `search_messages` and the CLI `search` find candidates in WeChat's own text
+  index (`message/message_fts.db`) and check each one against the decoded
+  message. Results are ranked by match position, then text length, then
+  newest first.
+- Cursors hold only a sort value and an opaque ID, with no generation, table
+  name or row number.
+- Attachment resource URIs have the form
+  `wechat-attachment://content/{attachment_id}/{representation}`. The 0.2.0
+  form with a generation segment no longer resolves.
+- Setup signs its app copy with `--preserve-metadata=entitlements`, so the
+  copy keeps the entitlements of the installed app. Setup reads them before
+  and after signing and stops with `setup_entitlements_mismatch` if they
+  differ (adapted from @ethanyzhang's fork, MIT).
+- `verify-keys` returns `next_action` `none` when it is ready, because no
+  import step follows.
+- `list_missing_attachments` adds `fetch_command` to `open_in_wechat`.
+- Contact names (nickname, remark and display name) are cut to 256
+  characters when they are read.
+- The adapter version is now `-v5`, for the notice and pat decoding.
+- The LLDB lifecycle tests are opt-in. They carry the `lldb` marker and run
+  only with `WECHAT_BRIDGE_LLDB_TESTS=1`. Run them when `setup/` changes and
+  before each release.
+
+### Removed
+
+- The archive: the import, the archive watcher and the archive's own search
+  index. `serve` no longer starts a watcher.
+- CLI commands `archive-refresh`, `archive-status`, `archive-watch` and
+  `search-index`. Each now prints `command_removed` with a one-line hint and
+  exits 2.
+- The `generation` argument of `get_context` and `get_attachment`. A call
+  that passes it returns `invalid_arguments`.
+- The archive fields of `status`: `active_generation`, `published_at`,
+  `counts`, `refresh_in_progress`, `last_refresh_error`,
+  `last_refresh_reason`, `source_fingerprint` and `source_observations`.
+- `next_action` words `run_archive_refresh` and `restart_server`.
+- Error codes `archive_account_mismatch`, `archive_not_ready`,
+  `archive_query_failed`, `archive_refresh_failed`,
+  `archive_refresh_in_progress`, `archive_write_failed`, `invalid_batch`,
+  `invalid_generation`, `invalid_record_kind`, `invalid_watch_interval`,
+  `message_table_mapping_incomplete`, `search_not_ready`,
+  `source_shard_missing`, `unsafe_archive_path` and
+  `unsupported_archive_schema`.
+
+### Security
+
+- The bridge no longer writes a plaintext copy of the chat history.
+  `archive-remove` deletes the copy that 0.2.0 wrote. Backups and APFS
+  snapshots can still hold older copies.
+- The LLDB capture helper and its `import lldb` check get a minimal
+  environment, and the account's database folder reaches the helper on stdin
+  in place of the command line, so `ps` does not show it. Both start
+  `/usr/bin/python3` with `-s`, so the user's site-packages folder is not
+  loaded. Closes finding H-3 (issue #4).
+- System notice text is joined into one line, with control and format
+  characters removed, so a member name cannot fake a second notice. A notice
+  whose text can hold names or group names that members chose has
+  `member_text: true`.
+
+### Fixed
+
+- Setup recovery now deletes the app copy (`WeChat-trial.app` or
+  `WeChat.disabled`) after every outcome. Before, the disabled copy stayed.
+  For a plan from an older version, run `setup recover --plan-id <plan-id>`
+  to delete it.
+- Setup recovery now deletes the key copies (`captured.json`,
+  `candidates.json` and `captured.new`) after every result, also when the
+  plan stays unrecovered. Before, they were deleted only after a verified
+  capture and a completed recovery. `key_copies_removed` reports the outcome.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added
@@ -220,7 +494,8 @@ Known limitations).
 - The bridge supports the tested WeChat line and fails closed on other builds
   with `unsupported_build`.
 
-[Unreleased]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/xerlxzx/Wechat-MCP/releases/tag/v0.1.1
