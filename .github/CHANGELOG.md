@@ -8,7 +8,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## [0.3.0] - 2026-12-11
 
-The tools now read WeChat's databases at each call, and the archive is gone.
+This release is experimental. It changes how the bridge reads WeChat: the
+tools now read WeChat's databases at each call, and the archive is gone. It
+passes the synthetic test suite but has not yet run against a real WeChat
+account. If you need the 0.2.0 behaviour, install `v0.2.0`.
+
 Several features are adapted from the
 [fork](https://github.com/ethanyzhang/Wechat-MCP) of
 [@ethanyzhang](https://github.com/ethanyzhang) at commit `8f7cf42`, under the
