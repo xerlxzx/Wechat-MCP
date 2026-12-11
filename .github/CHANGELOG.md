@@ -114,9 +114,9 @@ interrupt, and makes several silent gaps visible. It is still experimental.
   A row longer than 16 KiB divided by the number of literal forms skips this
   check and goes to Python as before, so the check scans at most about 16 KiB
   of each row, however many forms the query has (most Latin letters have 40
-  to 125). An index row
-  that is not valid UTF-8 now stops a search only when it holds such a form or
-  is longer than that limit.
+  to 125). When SQL does this check, an index row that is not valid UTF-8
+  stops a search only when it holds such a form or is longer than that limit;
+  a search without the check stops on such a row, as in 0.3.0.
 
 ### Fixed
 
