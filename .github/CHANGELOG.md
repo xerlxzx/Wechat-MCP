@@ -95,10 +95,12 @@ interrupt, and makes several silent gaps visible. It is still experimental.
 - A new process reuses the schemas saved in `adapter-schemas.json` while the
   database file and its schema version are unchanged, instead of inspecting
   every database again. Each entry of that file now also holds the database's
-  salt, device, inode and schema version; earlier versions still read the
-  file. On the synthetic account the first call of a new process took about
-  430 ms instead of 1.7 s. The first start after the upgrade inspects once and
-  saves the new entries.
+  salt, device, inode and schema version, and a SHA-256 of its table names and
+  definitions, which is read and compared before an entry is used (a schema
+  version can repeat after a lost `-wal` file); earlier versions still read
+  the file. On the synthetic account the first call of a new process took about
+  430 ms instead of 1.7 s. The first start after the upgrade, or after an
+  earlier version wrote the file, inspects once and saves the new entries.
 - Search lets SQL drop the text index rows that cannot match before Python
   reads them. SQL keeps a row only when it holds a literal form of one query
   character: that character or a code point whose normalized form contains

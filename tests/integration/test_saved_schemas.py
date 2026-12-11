@@ -33,7 +33,7 @@ def inspected_schemas(cfg, monkeypatch):
     """The schemas that a process without any saved or cached schema reads."""
     with monkeypatch.context() as patch:
         patch.setattr(schema_module, "SCHEMA_CACHE", SchemaCache())
-        patch.setattr(wechat_4_1._SavedSchemas, "__call__", lambda self, db, version: None)
+        patch.setattr(wechat_4_1._SavedSchemas, "__call__", lambda self, db, version, digest: None)
         with factory(cfg) as adapter:
             return {p: s.tables for p, s in adapter._schemas.items()}
 
@@ -86,7 +86,7 @@ def rewrite(cfg, change):
 
 def strip_keys(value):
     for item in value["schemas"]:
-        for key in ("salt_hex", "file_identity", "schema_version", "inspection"):
+        for key in ("salt_hex", "file_identity", "schema_version", "schema_digest", "inspection"):
             del item[key]
 
 
@@ -142,7 +142,7 @@ def test_the_baseline_reader_of_earlier_versions_reads_the_new_file(tmp_path, mo
     cfg, _ = live_case(tmp_path, monkeypatch)
     schemas = opened_schemas(cfg)
     value = read_private_json(saved_path(cfg))
-    assert {"salt_hex", "file_identity", "schema_version", "inspection"} <= set(value["schemas"][0])
+    assert {"salt_hex", "file_identity", "schema_version", "schema_digest", "inspection"} <= set(value["schemas"][0])
     assert wechat_4_1._recorded_signature(cfg) == wechat_4_1._schema_signature([s.private_dict() for s in schemas.values()])
 
 
@@ -174,3 +174,30 @@ def test_the_parsed_saved_file_is_freed_before_the_record_is_written(tmp_path, m
     opened_schemas(cfg)
     # The parsed file holds every saved descriptor: it must not be in memory while the record reads the file again.
     assert alive == []
+
+
+def test_tables_created_out_of_name_order_give_the_same_digest_on_the_next_start(tmp_path, monkeypatch, inspections):
+    """schema_digest reads in rowid order and inspect_tables in name order: both must hash to the same value."""
+    cfg, _ = live_case(tmp_path, monkeypatch)
+    with Engine(cfg.account_root / "db_storage" / "session" / "session.db") as writer:
+        for name in ("zz_last", "\u804a\u5929_cjk", "AA_upper", "aa_lower", "m_middle"):
+            writer.run(f'CREATE TABLE "{name}"(id INTEGER PRIMARY KEY)')
+    opened_schemas(cfg)
+    new_process(monkeypatch)
+    inspections.clear()
+    assert opened_schemas(cfg)["session/session.db"].table("\u804a\u5929_cjk") is not None
+    assert inspections == []
+
+
+def test_another_schema_at_the_same_schema_version_is_inspected_again(tmp_path, monkeypatch, inspections):
+    """schema_version can repeat for another schema on the same file (a lost -wal, then a later change)."""
+    cfg, _ = live_case(tmp_path, monkeypatch)
+    opened_schemas(cfg)
+    with Engine(cfg.account_root / "db_storage" / "session" / "session.db") as writer:
+        version = writer.run("PRAGMA schema_version")[0]["schema_version"]
+        writer.run("CREATE TABLE bridge_test_other(id INTEGER PRIMARY KEY)")
+        writer.run(f"PRAGMA schema_version={version}")
+    new_process(monkeypatch)
+    inspections.clear()
+    assert opened_schemas(cfg)["session/session.db"].table("bridge_test_other") is not None
+    assert inspections == ["session/session.db"]

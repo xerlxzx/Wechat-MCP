@@ -12,7 +12,7 @@ from ..core.errors import BridgeError
 MSG_TABLE = re.compile(r"Msg_[0-9a-f]{32}")
 # The form of what inspect_tables records. A saved descriptor of another form is not reused: change this
 # number whenever inspect_tables records a table differently.
-INSPECTION_VERSION = 1
+INSPECTION_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -39,6 +39,8 @@ class SchemaDescriptor:
     observed_at: str
     # PRAGMA schema_version read in the transaction of the inspection; None for a descriptor built elsewhere.
     schema_version: int | None = field(default=None, compare=False)
+    # schema_digest() of the same transaction: a later process reuses the saved descriptor only if it still matches.
+    schema_digest: str | None = field(default=None, compare=False, repr=False)
 
     @cached_property
     def _tables_by_name(self) -> dict[str, TableSchema]:
@@ -91,7 +93,7 @@ class SchemaDescriptor:
         if text(item["fingerprint"]) != table_fingerprint(tables):
             raise ValueError("fingerprint mismatch")
         return cls(text(item["database_id"]), text(item["relative_path"]), tuple(tables), item["fingerprint"],
-                   text(item["observed_at"]), version)
+                   text(item["observed_at"]), version, text(item["schema_digest"]))
 
 
 def table_fingerprint(tables) -> str:
@@ -101,16 +103,44 @@ def table_fingerprint(tables) -> str:
     return hashlib.sha256(json.dumps(shape, separators=(",", ":")).encode()).hexdigest()
 
 
+def _digest(tables) -> str:
+    """SHA-256 of (name, sql) pairs taken in name order, whatever order they were read in."""
+    digest = hashlib.sha256()
+    for name, sql in sorted(tables, key=lambda pair: pair[0]):
+        digest.update(json.dumps([name, sql]).encode())
+    return digest.hexdigest()
+
+
+def schema_digest(tx) -> str:
+    """SHA-256 of every table's name and SQL: it changes with any table change, also when schema_version does not.
+
+    schema_version can repeat for another schema, for example when a -wal file that held a schema change is lost and
+    a later change counts up to the same number. Kept in private state only: it hashes message-table names.
+    Read in rowid order: sqlite_schema has no index on name, so a name-ordered page sorts the whole table again.
+    Equal to the digest that inspect_tables computes, because both hash through _digest.
+    """
+    tables, after = [], 0
+    while rows := tx.query("SELECT rowid AS r,name,sql FROM sqlite_schema WHERE type='table' AND rowid>? ORDER BY rowid LIMIT 200",
+                           (after,), max_rows=200):
+        tables += ((row["name"], row["sql"]) for row in rows)
+        if len(tables) > 10000:
+            raise BridgeError("schema_limit")
+        after = rows[-1]["r"]
+    return _digest(tables)
+
+
 def inspect_tables(tx, db, version) -> SchemaDescriptor:
     """Read table shapes inside an open read transaction in 100-table pages; raises schema_limit past 10000 tables.
 
     version is PRAGMA schema_version, read in the same transaction, so the shapes belong to that version.
     """
     tables = []
+    read = []
     after = ""
     while rows := tx.query("SELECT name,sql FROM sqlite_schema WHERE type='table' AND name>? ORDER BY name LIMIT 100", (after,), max_rows=100):
         for row in rows:
             name = row["name"]
+            read.append((name, row["sql"]))
             cols = tx.query('PRAGMA table_info("' + name.replace('"', '""') + '")')
             indexes = tx.query('PRAGMA index_list("' + name.replace('"', '""') + '")')
             primary = tuple(c["name"] for c in sorted(cols, key=lambda c: c["pk"]) if c["pk"])
@@ -122,7 +152,8 @@ def inspect_tables(tx, db, version) -> SchemaDescriptor:
             if len(tables) > 10000:
                 raise BridgeError("schema_limit")
         after = rows[-1]["name"]
-    return SchemaDescriptor(db.database_id, db.relative_path, tuple(tables), table_fingerprint(tables), now_utc(), version)
+    return SchemaDescriptor(db.database_id, db.relative_path, tuple(tables), table_fingerprint(tables), now_utc(), version,
+                            _digest(read))
 
 
 def schema_version(tx) -> int:
@@ -183,14 +214,15 @@ def read_schema(reader, cache: SchemaCache | None = None, saved=None) -> SchemaD
 
     The version and any inspection share one read transaction, so the descriptor matches its version.
     cache defaults to SCHEMA_CACHE. saved (optional) is consulted only for a database that this process has
-    not inspected yet: saved(db, version) returns a descriptor that an earlier process saved, or None.
+    not inspected yet: saved(db, version, digest) returns a descriptor that an earlier process saved, or None;
+    digest() gives schema_digest of this transaction, read only when a saved entry's key matches.
     """
     cache = SCHEMA_CACHE if cache is None else cache
     with reader.transaction() as tx:
         version = schema_version(tx)
         descriptor = cache.get(reader.db, version)
         if descriptor is None and saved is not None and not cache.has(reader.db):
-            descriptor = saved(reader.db, version)
+            descriptor = saved(reader.db, version, lambda: schema_digest(tx))
         if descriptor is None:
             descriptor = inspect_tables(tx, reader.db, version)
         cache.put(reader.db, descriptor)

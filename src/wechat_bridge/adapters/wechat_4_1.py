@@ -343,7 +343,7 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
             dbs = {d.relative_path: d for d in inventory.databases}
             records = []
             for schema in schemas:
-                record = schema.private_dict() | _saved_key(dbs[schema.relative_path], schema.schema_version)
+                record = schema.private_dict() | _saved_key(dbs[schema.relative_path], schema.schema_version, schema.schema_digest)
                 if any(path == record["relative_path"] for path, _ in ignored):
                     record["tables"] = [t for t in record["tables"] if (record["relative_path"], t["name"]) not in ignored]
                 records.append(record)
@@ -394,18 +394,18 @@ def _unreadable_shards(inventory, coverage) -> frozenset:
     return skipped
 
 
-def _saved_key(db, version) -> dict:
-    """The fields that let a later process reuse a saved schema: salt, file identity, schema version, inspection form."""
+def _saved_key(db, version, digest) -> dict:
+    """The fields that let a later process reuse a saved schema: salt, file identity, schema version and digest, form."""
     return {"salt_hex": db.salt_hex, "file_identity": list(db.file_identity), "schema_version": version,
-            "inspection": INSPECTION_VERSION}
+            "schema_digest": digest, "inspection": INSPECTION_VERSION}
 
 
 class _SavedSchemas:
     """The descriptors in adapter-schemas.json, read once per open and only when read_schema asks.
 
     A saved descriptor is reused only for the same adapter version (provisional or not), inspection form,
-    database ID, salt, file identity and schema version, and only if it parses and its fingerprint matches
-    its tables. A missing, unreadable, older or malformed file, or entry, gives None, and the caller
+    database ID, salt, file identity, schema version and schema digest (schema.schema_digest, read only when
+    the rest matches), and only if it parses and its fingerprint matches its tables. A missing, unreadable, older or malformed file, or entry, gives None, and the caller
     inspects the schema.
     """
     def __init__(self, config: Config):
@@ -437,11 +437,11 @@ class _SavedSchemas:
                     continue
         return found
 
-    def __call__(self, db, version):
+    def __call__(self, db, version, digest):
         if self._found is None:
             self._found = self._load()
         hit = self._found.get(db.relative_path)
-        if hit is None or hit[0] != SchemaCache.key(db, version):
+        if hit is None or hit[0] != SchemaCache.key(db, version) or hit[1].get("schema_digest") != digest():
             return None
         try:
             descriptor = SchemaDescriptor.from_private(hit[1], version)
