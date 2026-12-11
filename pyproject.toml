@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "wechat-bridge"
 version = "0.3.0"
-description = "Local WeChat source bridge, read-only unless sending is turned on"
+description = "Local WeChat source bridge, read-only unless sending or the CDN download is turned on"
 requires-python = ">=3.14,<3.15"
 license = "MIT"
 license-files = ["LICENSE"]
