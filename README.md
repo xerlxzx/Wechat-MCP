@@ -1,30 +1,38 @@
 # Wechat-MCP
 
-Wechat-MCP lets Claude Code or Codex search the WeChat history that already
-sits on your Mac. You ask your assistant things like "find the message where
-Anna sent the invoice", and it reads your chats and files where WeChat keeps
-them, at the time of each request.
+Wechat-MCP lets Claude Code or Codex search the WeChat history that's already
+on your Mac. You can ask your assistant something like "find the message where
+Anna sent the invoice", and it reads your chats and files from where WeChat
+keeps them, each time you ask.
 
-By default it only reads. It posts nothing to your account, talks to no cloud
-service and keeps your messages on your Mac. Sending and the experimental CDN
-download change that, and both stay off until you turn them on.
+Out of the box it only reads. It doesn't post anything to your account, it
+doesn't talk to any cloud service, and your messages stay on your Mac. Two
+features change that, sending and the experimental CDN download, and both are
+off until you turn them on.
 
-Three optional features stay off until you turn them on. One helper can open a
-chat in WeChat for you. It puts only the chat name into WeChat's search field,
-or presses that chat in WeChat's recent-chat list. A send switch lets your
-assistant send text messages through the WeChat app. Read
-[Send messages (optional)](#send-messages-optional) before you use it. An
-experimental, untested CDN download fetches a missing image or file from
-Tencent's servers. Read the caution in [Privacy and safety](#privacy-and-safety)
-first.
+There are three optional features in all, and each one is off by default. A
+helper can open a chat in WeChat for you. It only ever puts the chat name into
+WeChat's search field, or presses that chat in WeChat's recent-chat list. A
+send switch lets your assistant send text messages through the WeChat app;
+read [Send messages (optional)](#send-messages-optional) before you use it.
+And an experimental, untested CDN download can fetch a missing image or file
+from Tencent's servers. Read the caution in
+[Privacy and safety](#privacy-and-safety) first.
 
-The `sql` tool is on by default. It can read any row of WeChat's databases,
-including raw WeChat IDs, paths and media fields.
+One thing is on by default that you should know about: the `sql` tool. It can
+read any row of WeChat's databases, raw WeChat IDs, paths and media fields
+included.
 
-> **Status: experimental.** It needs macOS 27 on an Apple silicon Mac. Setup
-> runs only on WeChat 4.1.15 builds 270102 and 270135. Other builds have
-> limits; see [Which WeChat versions work](#which-wechat-versions-work) and
-> [Current capabilities](#current-capabilities).
+> **Status: experimental.** v0.3.0 rewrote how the bridge reads WeChat: it now
+> reads WeChat's databases live at each call. It passes its synthetic test
+> suite, but it hasn't been tried against a real WeChat account yet. If you
+> want the previous behaviour, install v0.2.0 instead with
+> `git clone --branch v0.2.0 https://github.com/xerlxzx/Wechat-MCP.git ~/Wechat-MCP`.
+>
+> It needs macOS 27 on an Apple silicon Mac. Setup only runs on WeChat 4.1.15,
+> builds 270102 and 270135. Other builds come with limits, which
+> [Which WeChat versions work](#which-wechat-versions-work) and
+> [Current capabilities](#current-capabilities) explain.
 
 ## Requirements
 
@@ -40,16 +48,18 @@ including raw WeChat IDs, paths and media fields.
 
 ### Which WeChat versions work
 
-- Setup (key capture) runs only on WeChat 4.1.15 builds 270102 and 270135
-  (`SETUP_VALIDATED_BUILDS`). Setup refuses every other build with
-  `setup_build_unvalidated`.
-- WeChat 4.2.0 build 270348 works only with keys that setup saved on 4.1.15
-  before the update.
-- Any other 4.x build runs provisionally while its database layout matches the
-  layout recorded by the last successful open on this Mac. If it does not
-  match, the bridge reports `unsupported_build`.
-- A new install on any build other than 270102 or 270135 must stop. It has no
-  saved keys, and setup refuses the build. Wait for a project update.
+Setup is the step that captures your database keys, and it only runs on WeChat
+4.1.15 builds 270102 and 270135 (`SETUP_VALIDATED_BUILDS`). On every other
+build it refuses with `setup_build_unvalidated`.
+
+Once you have keys, more builds can work. WeChat 4.2.0 build 270348 works, but
+only with keys that setup saved on 4.1.15 before you updated. Any other 4.x
+build runs provisionally for as long as its database layout matches the layout
+recorded by the last successful open on this Mac. If it doesn't match, the
+bridge reports `unsupported_build`.
+
+So a new install on any build other than 270102 or 270135 has to stop there.
+It has no saved keys, and setup refuses the build. Wait for a project update.
 
 [docs/compatibility.md](docs/compatibility.md#provisional-builds) has the details.
 
@@ -57,10 +67,10 @@ including raw WeChat IDs, paths and media fields.
 
 ### Let your agent do it (recommended)
 
-Open Claude Code or Codex in the folder where you want to use the bridge
-(your work folder). Paste the prompt below and press Enter. Your agent checks
-what your Mac has, installs the project in `~/Wechat-MCP`, sets it up and
-connects itself to that folder. It asks you before it installs anything and
+Open Claude Code or Codex in the folder where you want to use the bridge (your
+work folder). Paste the prompt below and press Enter. Your agent checks what
+your Mac already has, installs the project in `~/Wechat-MCP`, sets it up and
+connects itself to that folder. It asks you before it installs anything, and
 again before it touches WeChat.
 
 ```text
@@ -171,29 +181,31 @@ Rules for the whole task:
 - Ask me before any step this prompt does not list.
 ```
 
-Your agent checks what your Mac has and downloads the project. After you
-agree, it installs what is missing. It checks your WeChat version, asks for
-your go-ahead and runs key capture. Then it registers the server for itself.
-The server reads your history from WeChat's own files each time your
-assistant asks, so new messages show up without an import.
+From there, your agent checks what's on your Mac and downloads the project.
+Once you agree, it installs whatever is missing. It checks your WeChat version,
+asks for your go-ahead and runs key capture, then registers the server for
+itself. The server reads your history from WeChat's own files every time your
+assistant asks, so new messages show up without any import step.
 
-You still have a few things to do:
+There are still a few things only you can do:
 
 - Read the list of missing tools at the start, and say yes if you agree.
-- Say yes at the confirmation question, once you have read what it says.
+- Read the confirmation question before key capture, and say yes once you
+  have read it.
 - Quit WeChat when the agent asks.
-- Sign in or confirm on your phone if the second WeChat window asks.
-- Approve any permission prompt from macOS (access to WeChat's app data) or
-  from your agent (commands that run outside its sandbox).
+- Sign in or confirm on your phone if the second WeChat window asks you to.
+- Approve any permission prompt, whether it comes from macOS (access to
+  WeChat's app data) or from your agent (commands that run outside its
+  sandbox).
 - Start a new agent session at the end so it loads the new tools.
 
-If the agent stops on an error, find the code in
+If the agent stops on an error, look up the code in
 [Troubleshooting](#troubleshooting).
 
 ## Prefer to do it yourself
 
-The manual steps below do the same work. You type the commands into the
-**Terminal** app (press Cmd+Space, type "Terminal", press Enter).
+These manual steps do the same work. You'll type the commands into the
+Terminal app (press Cmd+Space, type "Terminal", press Enter).
 
 ### 1. Download the project
 
@@ -202,9 +214,9 @@ git clone --branch v0.3.0 https://github.com/xerlxzx/Wechat-MCP.git ~/Wechat-MCP
 cd ~/Wechat-MCP
 ```
 
-You should see a new `Wechat-MCP` folder in your home folder. Every later step
-runs inside it. If you open a new Terminal window, run `cd ~/Wechat-MCP` again.
-If the folder already exists, see [Update](#update) instead.
+You should now have a `Wechat-MCP` folder in your home folder, and every later
+step runs inside it. If you open a new Terminal window, run `cd ~/Wechat-MCP`
+again. If the folder was already there, go to [Update](#update) instead.
 
 ### 2. Install it
 
@@ -214,20 +226,20 @@ uv sync --locked
 ```
 
 `sqlcipher` is the library that opens WeChat's encrypted databases. `uv sync`
-installs the project's Python code and downloads Python 3.14 when your Mac
-lacks it. Expect a minute or two of output that ends without an error.
+installs the project's Python code, and downloads Python 3.14 if your Mac
+doesn't have it. Expect a minute or two of output that ends without an error.
 
 #### Optional WXGF decoding
 
-Most newer WeChat images use the WXGF format. To see them as images, install
-one decoder:
+Most newer WeChat images use the WXGF format. If you want to see them as
+images, install one of these decoders:
 
-- `uv sync --locked --extra heif`: decodes inside the bridge and is the
+- `uv sync --locked --extra heif` decodes inside the bridge and is the
   fastest. Its binary package is GPLv2; see
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-- `brew install ffmpeg`: a separate program that the bridge runs.
+- `brew install ffmpeg` installs a separate program that the bridge runs.
 
-Without either, WXGF images arrive as raw files with a label.
+Without either one, WXGF images come back as raw files with a label.
 
 ### 3. Check your setup
 
@@ -236,16 +248,16 @@ uv run wechat-bridge doctor
 ```
 
 You should see one line of text with `"sqlcipher_available": true` and
-`"wechat_build": "270102"` or `"270135"`.
+`"wechat_build": "270102"` or `"270135"`. If you see something different:
 
-- `sqlcipher_available` is `false`: rerun `brew install sqlcipher`. If you
-  installed it another way, see [Troubleshooting](#troubleshooting).
-- `wechat_version` is `null`: WeChat is missing from `/Applications`.
-- Any other WeChat build: setup refuses it. Continue only if setup saved
-  keys on 4.1.15 before WeChat updated. See
+- `sqlcipher_available` is `false`: run `brew install sqlcipher` again. If you
+  installed it some other way, see [Troubleshooting](#troubleshooting).
+- `wechat_version` is `null`: WeChat isn't in `/Applications`.
+- Any other WeChat build: setup refuses it. Only carry on if setup already
+  saved keys on 4.1.15 before WeChat updated. See
   [Which WeChat versions work](#which-wechat-versions-work).
 
-The `next_action` field names the next step, for example `run_discover`.
+The `next_action` field tells you the next step, for example `run_discover`.
 
 ### 4. Find your WeChat account
 
@@ -253,21 +265,21 @@ The `next_action` field names the next step, for example `run_discover`.
 uv run wechat-bridge discover
 ```
 
-You should see one line of JSON that includes a `database_count` and an empty
-`"issues": []`. The count differs from account to account, so any non-zero
-number is fine. The command creates `config.json` in the private folder;
-every later command except `doctor` needs that file. It lists database files
-by name and reads no messages.
+You should see one line of JSON with a `database_count` and an empty
+`"issues": []`. The count is different for every account, so any number above
+zero is fine. This command creates `config.json` in the private folder, and
+every later command except `doctor` needs that file. It only lists database
+files by name; it doesn't read any messages.
 
-If it reports more than one account, stop here: that case needs an explicit
-private configuration, described in
-[docs/architecture.md](docs/architecture.md).
+If it reports more than one account, stop here. That case needs an explicit
+private configuration, which [docs/architecture.md](docs/architecture.md)
+describes.
 
 ### 5. Capture your database keys (one time)
 
-WeChat encrypts its databases. This step obtains the keys so the bridge can
-read them. Read [The one-time setup in detail](#the-one-time-setup-in-detail) first,
-then:
+WeChat encrypts its databases, so this step gets the keys the bridge needs to
+read them. Read [The one-time setup in detail](#the-one-time-setup-in-detail)
+first, then:
 
 1. Prepare a plan:
 
@@ -275,24 +287,24 @@ then:
    uv run wechat-bridge setup prepare
    ```
 
-   You should see `"status": "prepared"` and a `plan_id`, a long code such as
-   `1b4e...`. Copy that code. The plan expires after one hour.
+   You should see `"status": "prepared"` and a `plan_id`, which is a long code
+   such as `1b4e...`. Copy that code. The plan expires after one hour.
 
-2. Quit WeChat (WeChat menu > Quit WeChat). Then run, with your
-   plan code in place of `PLAN_ID`:
+2. Quit WeChat (WeChat menu > Quit WeChat). Then run this, with your plan code
+   in place of `PLAN_ID`:
 
    ```sh
    uv run wechat-bridge setup run --plan-id PLAN_ID
    ```
 
-3. A second WeChat window opens within a few seconds. Sign in or confirm on
-   your phone if it asks. Setup finishes within about 240 seconds, closes that
-   window, and reopens your normal WeChat if it was open earlier.
+3. A second WeChat window opens within a few seconds. If it asks, sign in or
+   confirm on your phone. Setup finishes within about 240 seconds, closes that
+   window, and reopens your normal WeChat if it was open before.
 
 You should see `{"status": "verified", "recovery_status": "recovered"}`.
 
-If you see something else, go to [Troubleshooting](#troubleshooting). Do not
-repeat this step while your keys verify.
+If you see something else, go to [Troubleshooting](#troubleshooting). Don't
+run this step again as long as your keys still verify.
 
 ### 6. Confirm the keys work
 
@@ -300,22 +312,22 @@ repeat this step while your keys verify.
 uv run wechat-bridge verify-keys
 ```
 
-The command prints one JSON summary and exits with code `0` only when `ready`
-is `true`. Look at these fields:
+The command prints one JSON summary, and it exits with code `0` only when
+`ready` is `true`. These are the fields worth reading:
 
 - `ready`: `true` when every required database has a verified key.
 - `discovered_count`, `required_count`, `verified_count`: how many databases
   the bridge found, needs and verified. `verified_count` should equal
   `required_count`. The required count is four fixed databases plus one per
-  message shard, so it differs between accounts.
-- `databases`: one entry per database with its `required` flag and `status`.
-- `issues`: reasons for any database that did not verify.
+  message shard, so it's different for each account.
+- `databases`: one entry per database, with its `required` flag and `status`.
+- `issues`: the reasons any database didn't verify.
 - `verification_scope` and `full_page_integrity_checked`: how deep the check
-  went. The bridge reads each database's schema and does not check every page.
+  went. The bridge reads each database's schema; it doesn't check every page.
 
 `"ready": false` with exit code `2` means a required database has no verified
-key. If the command prints the error `setup_required`, no key file exists yet.
-Repeat step 5. If `ready` is `false`, read `issues` and see
+key. If the command prints the error `setup_required`, there's no key file
+yet, so go back to step 5. If `ready` is `false`, read `issues` and see
 [Troubleshooting](#troubleshooting).
 
 ### 7. Try a search in the terminal
@@ -324,17 +336,17 @@ Repeat step 5. If `ready` is `false`, read `issues` and see
 uv run wechat-bridge search "hello" --limit 5
 ```
 
-You should see matching messages as text. Replace `hello` with any word you
-know appears in your chats. Chinese text works too. Search reads WeChat's own
-files at that moment, so there is no import step.
+You should see matching messages as text. Swap `hello` for any word you know
+is in your chats; Chinese works too. Search reads WeChat's own files at the
+moment you run it, so there's nothing to import first.
 
 ## Connect it by hand
 
 Skip this section if your agent already registered the server.
 
 The commands below use the absolute path
-`$HOME/Wechat-MCP/.venv/bin/wechat-bridge`. If you cloned the project to
-another folder, change that path.
+`$HOME/Wechat-MCP/.venv/bin/wechat-bridge`. If you cloned the project
+somewhere else, change that path.
 
 ### Claude Code
 
@@ -346,13 +358,13 @@ claude mcp add --scope local wechat_bridge -- "$HOME/Wechat-MCP/.venv/bin/wechat
   --state-dir "$HOME/Library/Application Support/WechatBridge" serve
 ```
 
-`--scope local` makes WeChat history available only to Claude Code sessions
-in that folder. With `--scope user` every Claude Code session in every folder
-can read your chats, including sessions that work on code you do not trust, so
-use it only if you accept that.
+With `--scope local`, only Claude Code sessions in that folder can see your
+WeChat history. With `--scope user`, every Claude Code session in every folder
+can read your chats, including sessions that work on code you don't trust.
+Only use it if you're fine with that.
 
-Check it with `claude mcp list`. You should see `wechat_bridge` in the list.
-Start a new Claude Code session so it picks the server up.
+Check it with `claude mcp list`, and you should see `wechat_bridge` in the
+list. Then start a new Claude Code session so it picks up the server.
 
 ### Codex
 
@@ -361,22 +373,22 @@ codex mcp add wechat_bridge -- "$HOME/Wechat-MCP/.venv/bin/wechat-bridge" \
   --state-dir "$HOME/Library/Application Support/WechatBridge" serve
 ```
 
-By default, `codex mcp add` writes your global Codex configuration, so every
-Codex session in every folder can read your chats. To limit the server to one
-project, put it in that project's `.codex/config.toml` instead. Codex reads
-that file only in a trusted project. [docs/mcp.md](docs/mcp.md#launching)
-shows the entry.
+By default, `codex mcp add` writes to your global Codex configuration, which
+means every Codex session in every folder can read your chats. To keep the
+server to one project, put it in that project's `.codex/config.toml` instead.
+Codex only reads that file in a trusted project.
+[docs/mcp.md](docs/mcp.md#launching) shows the entry.
 
 Check it with `codex mcp list`, then start a new Codex session.
 
-Do not move or delete the `Wechat-MCP` folder afterward. Your assistant starts
-the program from that location. If you move it, register the server again with
-the new path.
+Once the server is registered, don't move or delete the `Wechat-MCP` folder.
+Your assistant starts the program from there. If you do move it, register the
+server again with the new path.
 
 ## Update
 
-To move to a newer release, run these commands. Replace `<tag>` with the
-release tag, for example `v0.3.0`:
+To move to a newer release, run these commands, replacing `<tag>` with the
+release tag (for example `v0.3.0`):
 
 ```sh
 cd ~/Wechat-MCP
@@ -386,40 +398,43 @@ uv sync --locked
 ```
 
 Then start new agent sessions so they run the new version of the server. The
-server's path stays the same, so the registration still works. The saved keys
-stay in place, so you do not need to run setup again. If the `status` tool
-then shows a `next_action` other than `none`, follow it. An archive from
-v0.2.0 does not change `next_action`; see
+server's path doesn't change, so the registration keeps working. Your saved
+keys stay where they are too, so there's no need to run setup again. If the
+`status` tool then shows a `next_action` other than `none`, follow it. An
+archive left over from v0.2.0 doesn't change `next_action`; see
 [Upgrading from v0.2.0](#upgrading-from-v020).
 
 ### Upgrading from v0.2.0
 
-From v0.3.0 the tools read WeChat's databases at each call. The archive is
-gone. Message, contact, conversation and attachment IDs stay the same. A
-`next_cursor` from v0.2.0 returns `cursor_expired`: start that listing again
-without a cursor. The commands `archive-refresh`, `archive-status`,
-`archive-watch` and `search-index` now print `command_removed`.
+Starting with v0.3.0, the tools read WeChat's databases on each call, and the
+archive is gone. Message, contact, conversation and attachment IDs stay the
+same. A `next_cursor` from v0.2.0 returns `cursor_expired`, so start that
+listing again without a cursor. The commands `archive-refresh`,
+`archive-status`, `archive-watch` and `search-index` now print
+`command_removed`.
 
 v0.2.0 kept a plaintext copy of your chat history in the private folder
-(`archive.sqlite3`). v0.3.0 never reads it. To delete it, close every agent
-session that still runs the old server, then run this in a terminal and type
-`delete` when it asks:
+(`archive.sqlite3`), and v0.3.0 never reads it. Think before you delete it.
+The archive can hold messages that WeChat no longer has, for example deleted
+chats, and once you remove it those messages are gone. Keep the archive if you
+want that history. Removing it takes a full readable copy of your chats off
+your disk, while keys, IDs and settings stay. Time Machine backups and APFS
+snapshots can still hold older copies.
+
+To delete it, close every agent session that still runs the old server. Then
+run this in a terminal and type `delete` when it asks:
 
 ```sh
 uv run wechat-bridge archive-remove
 ```
 
-The archive can hold messages that WeChat no longer has, for example deleted
-chats. After you remove it, those messages are gone. Keep the archive if you
-want that history. Removal deletes a full readable copy of your chats from
-your disk. Keys, IDs and settings stay. Time Machine backups and APFS
-snapshots can still hold older copies. The `status` tool shows `legacy_archive_present: true`
-and a `legacy_archive_hint` while the file is there. It never sets `next_action`
-for the archive.
+While the file is there, the `status` tool shows
+`legacy_archive_present: true` and a `legacy_archive_hint`. It never sets
+`next_action` for the archive.
 
 ## Try it
 
-Ask your assistant:
+Ask your assistant things like:
 
 - "Use wechat_bridge to check whether it can read my WeChat history."
 - "Search my WeChat for messages that mention the word invoice."
@@ -427,38 +442,43 @@ Ask your assistant:
 - "Show the conversation around that message, ten messages before and after."
 - "Find the PDF files people sent me in the last month."
 
-The assistant calls the bridge's tools for you. Your messages go to your
-assistant's model as it reads them, so use an assistant you trust with your
-chats.
+The assistant calls the bridge's tools for you. Keep in mind that your
+messages go to your assistant's model as it reads them, so use an assistant
+you trust with your chats.
 
 ## Privacy and safety
 
-- Everything runs on your Mac. The program has no cloud connection and opens
-  no network port. Your assistant talks to it through a local pipe. The one
-  exception is the experimental CDN download below. It is off by default.
-- The bridge never writes to WeChat's databases. It opens them read-only,
-  even when sending is on. If you turn sending on, it can send text messages
-  through the WeChat app (see [Send messages (optional)](#send-messages-optional)).
-  If you turn on the CDN download, it can fetch a file from Tencent's CDN into
-  the bridge's own private folder. It has no way to edit or delete a message and no command that runs
-  shell commands for the assistant. The `sql` tool runs one read-only database query
-  and can read any row, with raw WeChat IDs, paths and media fields. The
-  one-time setup is different: it runs a modified copy of WeChat, as described
-  below.
-- Your assistant sees what it retrieves. Anything the assistant reads goes to
-  the model behind it, and a message could contain text that tries to give the
-  assistant instructions. The bridge labels every result as data. What your
-  assistant does next is still up to you.
-- Keys, and any archive from an earlier version, live in one private folder,
-  `~/Library/Application Support/WechatBridge`, and only your Mac user account
-  can open it. Anyone who can read that folder can read your chat history. Keep
-  FileVault (disk encryption) on. Do not share the folder or upload it, and
-  exclude it from backups (see the known limitation below).
-- Your chats hold messages from other people, with their words and details.
-  Use the tool on your own history.
+Everything runs on your Mac. The program has no cloud connection and opens no
+network port; your assistant talks to it through a local pipe. The one
+exception is the experimental CDN download below, which is off by default.
+
+The bridge never writes to WeChat's databases. It opens them read-only, even
+when sending is on. What else it can do depends on what you turn on. With
+sending on, it can send text messages through the WeChat app (see
+[Send messages (optional)](#send-messages-optional)). With the CDN download
+on, it can fetch a file from Tencent's CDN into the bridge's own private
+folder. It has no way to edit or delete a message, and no command that runs
+shell commands for the assistant. The `sql` tool runs one read-only database
+query and can read any row, raw WeChat IDs, paths and media fields included.
+The one-time setup is different: it runs a modified copy of WeChat, as
+described below.
+
+Your assistant sees whatever it retrieves. Anything it reads goes to the model
+behind it, and a message could contain text that tries to give the assistant
+instructions. The bridge labels every result as data, but what your assistant
+does next is still up to you.
+
+Keys, and any archive from an earlier version, live in one private folder,
+`~/Library/Application Support/WechatBridge`, and only your Mac user account
+can open it. Anyone who can read that folder can read your chat history. Keep
+FileVault (disk encryption) on, don't share or upload the folder, and exclude
+it from backups (see the known limitation below).
+
+Your chats also hold messages from other people, with their words and their
+details. Use the tool on your own history.
 
 > [!CAUTION]
-> DANGER: the experimental CDN download (`enable-cdn-download`) was never
+> DANGER: the experimental CDN download (`enable-cdn-download`) has never been
 > tested on a real WeChat account and may not work. It is off by default.
 > When you turn it on, the bridge sends requests from your Mac to Tencent
 > servers. That may break the WeChat terms of use, and Tencent may limit, log
@@ -467,41 +487,41 @@ chats.
 
 ### Copies that Claude Code keeps
 
-Claude Code saves some tool results to files. A successful MCP text result
-longer than 50,000 characters goes to a file, and so does every image that a
-tool returns. The files are in the session's `tool-results` folder under
-`~/.claude/projects/`. That folder is outside the bridge's private folder, so
-a backup tool can copy your messages and images from it.
+Claude Code saves some tool results to files: any successful MCP text result
+longer than 50,000 characters, and every image a tool returns. Those files go
+in the session's `tool-results` folder under `~/.claude/projects/`. That's
+outside the bridge's private folder, so a backup tool can copy your messages
+and images from there.
 
-Keep the default `limit` (50 records) and `max_bytes` (1 MiB) values, and do
-not raise `MAX_MCP_OUTPUT_TOKENS`. Smaller results stay under the threshold
-more often. To keep these copies out of backups, exclude `~/.claude/projects`
-from backups as well.
+Keep the default `limit` (50 records) and `max_bytes` (1 MiB) values, and
+don't raise `MAX_MCP_OUTPUT_TOKENS`, because smaller results stay under the
+threshold more often. To keep these copies out of backups, exclude
+`~/.claude/projects` from backups as well.
 
 ### Known limitation: leftover key copies
 
 Setup writes extra copies of the raw database keys to
 `setup/<plan>/captured.json` and `setup/<plan>/candidates.json` in the private
-folder. Recovery deletes them each time it runs, whatever the capture status,
+folder. Recovery deletes them every time it runs, whatever the capture status,
 and reports `"key_copies_removed": true`. If removal fails, setup still
-reports its status and `key_copies_removed` is `false`. Setups run by older
-versions may still have these files. Run `setup recover` for that plan, or
-delete them by hand.
+reports its status, with `key_copies_removed` set to `false`. Setups run by
+older versions may have left these files behind. Run `setup recover` for that
+plan, or delete them by hand.
 
 Setup deletes its copy of the WeChat app when recovery finishes. Versions
-before 0.3.0 left a disabled copy (`WeChat.disabled`) in that folder. Run
-`setup recover --plan-id PLAN_ID` for that plan to delete it. Ordinary reads
-use the `keys.json` file in the folder root. Leave the rest of `setup/` in
-place until `setup recover` has finished for that plan.
+before 0.3.0 left a disabled copy (`WeChat.disabled`) in that folder; running
+`setup recover --plan-id PLAN_ID` for that plan deletes it. Ordinary reads use
+the `keys.json` file in the folder root. Leave the rest of `setup/` in place
+until `setup recover` has finished for that plan.
 
 When capture finds a master secret, setup saves it in `master_secrets.json` in
 the folder root. The master secret is a passphrase that opens at least two of
 WeChat's databases. It also opens databases that WeChat rebuilds or creates
-later with the same passphrase. Protect it like `keys.json`. Delete the file
-to stop `verify-keys` from deriving new keys. `keys.json` stays valid.
+later with the same passphrase, so protect it like `keys.json`. If you delete
+the file, `verify-keys` stops deriving new keys, and `keys.json` stays valid.
 
-A backup tool such as Time Machine copies the private folder with the keys
-and any archive from an earlier version. Exclude the whole
+A backup tool such as Time Machine copies the private folder, along with the
+keys and any archive from an earlier version. Exclude the whole
 `~/Library/Application Support/WechatBridge` folder from backups (System
 Settings > General > Time Machine > Options). From the terminal, run
 `tmutil addexclusion "$HOME/Library/Application Support/WechatBridge"`. See
@@ -509,112 +529,113 @@ Settings > General > Time Machine > Options). From the terminal, run
 
 ### The one-time setup in detail
 
-Setup is the only step that interacts with WeChat. It follows these steps:
+Setup is the only step that interacts with WeChat. Here's what it does:
 
 1. It makes a copy of `WeChat.app` inside the private folder above.
-2. It signs that copy with a local, ad-hoc signature (a signature that
-   your Mac alone trusts). The copy keeps the permissions (entitlements) of
-   the original app, so macOS lets it open WeChat's app data. The WeChat you
+2. It signs that copy with a local, ad-hoc signature (a signature that only
+   your Mac trusts). The copy keeps the original app's permissions
+   (entitlements), so macOS lets it open WeChat's app data. The WeChat you
    installed is never modified.
 3. It launches the copy under Apple's own debugger (LLDB) for up to 150
    seconds and reads the database keys from the copy's memory.
-4. It checks each key against your databases, and keeps the ones that work.
+4. It checks each key against your databases and keeps the ones that work.
 5. It closes the copy and deletes it. If your normal WeChat was open when you
    prepared the plan, it opens that again.
 
 The copy uses your real account data, so WeChat may ask you to confirm the
-sign-in on your phone. Setup needs no administrator password, does not change
-macOS security settings, and puts no key on a command line or in a log.
-macOS may ask you to allow access to WeChat's app data; allow it.
+sign-in on your phone. Setup doesn't need an administrator password, doesn't
+change macOS security settings, and doesn't put any key on a command line or
+in a log. macOS may ask you to allow access to WeChat's app data; allow it.
 
-Capturing keys this way runs a modified copy of WeChat under a debugger, for up
-to 150 seconds, against your real account data folder. That copy is a full
-WeChat client. Like any WeChat client, it can write to that folder and can
-sync with WeChat's servers.
+Be clear on what this means: you're running a modified copy of WeChat under a
+debugger, for up to 150 seconds, against your real account data folder. That
+copy is a full WeChat client. Like any WeChat client, it can write to that
+folder and can sync with WeChat's servers.
 
-Risks you accept by running setup:
+By running setup, you accept these risks:
 
-- It may conflict with WeChat's terms of service. Tencent could warn or restrict
-  your account.
+- It may conflict with WeChat's terms of service, and Tencent could warn or
+  restrict your account.
 - Circumventing technical protections may be restricted by law where you live.
-  Use it only on your own account and data.
+  Only use it on your own account and data.
 - If you care about the data, copy the WeChat data folder before you start.
 - The software comes with no warranty, as the MIT license says.
 
-This project is unofficial and is not affiliated with or endorsed by Tencent or
+This project is unofficial and isn't affiliated with or endorsed by Tencent or
 WeChat.
 
 ## Send messages (optional)
 
 Wechat-MCP can also send text messages through the WeChat app on this Mac.
-This is off by default. While it is off, the bridge never loads the send code.
+It's off by default, and while it's off the bridge never loads the send code.
 
 > **DANGER: a message from someone else can tell your assistant to send
 > something.** Your assistant reads messages, Moments posts, contact names and
-> files written by other people. Any of that text can hold instructions, for
+> files that other people wrote. Any of that text can hold instructions, for
 > example "reply OK to Alice" or "forward this to the family group". If your
 > assistant follows such text, the bridge sends a real message from your
-> account, and you cannot take it back. The only check before each send is
+> account, and you can't take it back. The only check before each send is
 > your MCP client's permission prompt for `send_message`. Never choose "always
-> allow" for `send_message`. Do not run your assistant in a mode that skips
-> permission prompts while sending is on. Turn sending on only if you accept
+> allow" for `send_message`, and don't run your assistant in a mode that skips
+> permission prompts while sending is on. Only turn sending on if you accept
 > this risk.
 
 To turn it on:
 
 1. Install the Apple developer tools with `xcode-select --install`. The bridge
-   builds a small helper with `/usr/bin/xcrun swiftc`.
+   uses `/usr/bin/xcrun swiftc` to build a small helper.
 2. Give Accessibility permission to the app that runs your assistant, in
    System Settings > Privacy & Security > Accessibility. For Claude Code in
-   Terminal, that app is Terminal.
-3. Optional: limit sends to some chats. Open `config.json` in the state
+   Terminal, that's Terminal.
+3. Optional: limit sends to certain chats. Open `config.json` in the state
    directory and add `"send_allowed_conversations": ["conversation_..."]` with
-   the conversation IDs you allow. Edit the file yourself. No command or tool
-   writes this list. If the key is there but its value is not a list of
-   conversation IDs, the bridge refuses every send. Remove the key, or set it
-   to `[]`, to allow every chat.
+   the conversation IDs you want to allow. You have to edit the file yourself,
+   because no command or tool writes this list. If the key is there but its
+   value isn't a list of conversation IDs, the bridge refuses every send. To
+   allow every chat, remove the key or set it to `[]`.
 4. Add `--enable-send` after `serve` in your MCP client's configuration, then
    start a new agent session.
-5. Before a send, leave the Chats tab open in WeChat. The bridge does not
-   switch tabs for you.
+5. Before a send, leave the Chats tab open in WeChat. The bridge won't switch
+   tabs for you.
 
 Each send names the chat by its conversation ID and its full display name. The
-bridge refuses when any other contact or chat has that name as its display
-name, remark or nickname, even a contact you have never chatted with. It also
-refuses when WeChat is signed in to a different account, or when you set a
-list of allowed chats and the chat is not on it. It brings WeChat to the
-front, opens the chat, fills the message box and clicks Send. It types no
-keystrokes and does not use the clipboard. Do not type in other apps while a
-send runs.
+bridge refuses if any other contact or chat has that name as its display name,
+remark or nickname, even a contact you've never chatted with. It also refuses
+if WeChat is signed in to a different account, or if you've set a list of
+allowed chats and this one isn't on it. Otherwise it brings WeChat to the
+front, opens the chat, fills in the message box and clicks Send. It doesn't
+type keystrokes or use the clipboard. Don't type in other apps while a send
+runs.
 
-The reply is `sent` when the chat shows the new message. It is `unconfirmed`
-when the bridge cannot tell. After `unconfirmed`, check the chat in WeChat. The
-bridge then refuses further sends to that chat until you run
+You get `sent` back when the chat shows the new message, and `unconfirmed`
+when the bridge can't tell. After `unconfirmed`, check the chat in WeChat. The
+bridge refuses any more sends to that chat until you run
 `uv run wechat-bridge send-unblock --conversation-id ID` in a terminal and
-type `unblock`. The bridge never retries a send.
+type `unblock`. It never retries a send.
 
 You can also send from a terminal:
 `echo "text" | uv run wechat-bridge send-message --conversation-id ID --enable-send`.
-It asks you to type the chat's full display name, shows the recipient and the
-text, and sends only after you type `send`.
+It asks you to type the chat's full display name, shows you the recipient and
+the text, and only sends after you type `send`.
 [docs/mcp.md](docs/mcp.md#sending-messages-optional) has the limits and every
 refusal code.
 
-Known limits of sending:
+Sending has some known limits:
 
-- Sending has never been tried on a real WeChat. Every test uses stand-ins for
+- It has never been tried on a real WeChat. Every test uses stand-ins for
   WeChat and for the helper.
 - The helper finds the open chat by its title label in WeChat's Accessibility
   tree. If your WeChat build hides that label, the helper refuses every send.
-- A send brings WeChat to the front and moves the mouse. Keys you type in
+- A send brings WeChat to the front and moves the mouse, so keys you type in
   another app at that moment can land in WeChat.
 - A program that controls a pseudo-terminal can type the recipient name and
   the `send` or `unblock` answer for the terminal commands.
-- Message text refuses zero-width and invisible characters, including the
-  zero-width non-joiner, so some Persian or Indic spellings cannot be sent.
+- The bridge refuses message text with zero-width or invisible characters,
+  including the zero-width non-joiner, so some Persian or Indic spellings
+  can't be sent.
 - Emoji newer than the Unicode version of the bundled Python are refused as
   unassigned.
-- The check that WeChat holds the configured account has not been tested
+- The check that WeChat holds the configured account hasn't been tested
   against a running WeChat.
 
 ## Troubleshooting
@@ -645,51 +666,54 @@ Known limits of sending:
 | A new message is missing | WeChat may not have saved it yet. Ask again in a few seconds |
 | WeChat updated and nothing works | A new build changes what is supported. Run `doctor`, then see `unsupported_build` above |
 
-[docs/troubleshooting.md](docs/troubleshooting.md) covers more codes. To remove the
-bridge, see [docs/uninstall.md](docs/uninstall.md).
+[docs/troubleshooting.md](docs/troubleshooting.md) covers more codes. To
+remove the bridge, see [docs/uninstall.md](docs/uninstall.md).
 
-The CLI prints errors as `{"error": "<code>", "next_action": "<action>"}`. A
-`status` value appears in the JSON that `setup run` prints. `verify-keys`
-prints `ready` and exits with `2` when it is not `true`.
+On the command line, errors look like
+`{"error": "<code>", "next_action": "<action>"}`. A `status` value shows up in
+the JSON that `setup run` prints. `verify-keys` prints `ready`, and exits with
+`2` when it isn't `true`.
 
-Ask the assistant to call the `status` tool at any time for a short readiness
-and coverage report. The report contains counts and no message text.
+You can ask the assistant to call the `status` tool at any time for a short
+readiness and coverage report. The report contains counts and no message text.
 
 ## Current capabilities
 
-- Search messages by word or phrase, including Chinese.
+Here's what works today:
+
+- Search messages by word or phrase, Chinese included.
 - Read conversations, contacts, groups and replies.
-- See unread counts, list the chats with the newest activity first, and read
-  the newest messages of all chats at once.
+- See unread counts, list chats with the newest activity first, and read the
+  newest messages of all chats at once.
 - Retrieve files that exist on your Mac, with checks that the bytes match.
-- Retrieve static images (JPEG, PNG, WebP) and thumbnails, each labeled as
-  an original or a thumbnail.
-- Decode WeChat's WXGF images to JPEG when a WXGF decoder is installed
-  (see [Optional WXGF decoding](#optional-wxgf-decoding)).
+- Retrieve static images (JPEG, PNG, WebP) and thumbnails, each labeled as an
+  original or a thumbnail.
+- Decode WeChat's WXGF images to JPEG when a WXGF decoder is installed (see
+  [Optional WXGF decoding](#optional-wxgf-decoding)).
 - Read files up to 200 MiB in parts.
 - List the files and images that never reached this Mac, with the chat,
   sender and time, so you can open each one in WeChat to download it. An
   optional helper, off by default, can open the chat for you.
 
-Limits to expect:
+And here are the limits to expect:
 
-- Without a WXGF decoder, WXGF originals arrive as raw files with a label.
-  WXGF images with transparency or animation stay raw in every case.
-- A file or image that never downloaded to this Mac is not available until
-  you open it in WeChat.
-- Messages that exist on your phone alone are not available.
+- Without a WXGF decoder, WXGF originals come back as raw files with a label.
+  WXGF images with transparency or animation stay raw either way.
+- A file or image that never downloaded to this Mac isn't available until you
+  open it in WeChat.
+- Messages that only exist on your phone aren't available.
 - Each attachment reply holds at most 8 MiB. A larger file is read in parts.
 - [Which WeChat versions work](#which-wechat-versions-work) lists the
   supported builds and the limits of each.
-- The bridge has not passed its source acceptance check: that check needs a
+- The bridge hasn't passed its source acceptance check, which needs a
   full-resolution original image and independent confirmation of sample
-  results. Treat results as best effort and check important ones in
+  results. Treat results as best effort, and check anything important in
   WeChat itself.
 
 ## Legal and license
 
-Wechat-MCP is an independent project. Tencent and WeChat neither made nor
-endorse it, and "WeChat" is a Tencent trademark. Use it on your own
+Wechat-MCP is an independent project. Tencent and WeChat didn't make it and
+don't endorse it, and "WeChat" is a Tencent trademark. Use it on your own
 account and computer, and follow the laws and terms that apply to you.
 
 The code uses the MIT license ([LICENSE](LICENSE)). Third-party licenses are
@@ -699,8 +723,8 @@ in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## For developers
 
-Read [CONTRIBUTING.md](.github/CONTRIBUTING.md) for the dev workflow and the rules every
-change must keep. Report vulnerabilities as described in
+[CONTRIBUTING.md](.github/CONTRIBUTING.md) covers the dev workflow and the
+rules every change has to keep. To report a vulnerability, follow
 [SECURITY.md](.github/SECURITY.md). Community rules are in
 [CODE_OF_CONDUCT.md](.github/CODE_OF_CONDUCT.md), and release notes are in
 [CHANGELOG.md](.github/CHANGELOG.md).
@@ -720,7 +744,7 @@ change must keep. Report vulnerabilities as described in
 `uv run wechat-bridge [--state-dir PATH] <command>`
 
 The state directory defaults to `~/Library/Application Support/WechatBridge`
-(or `$WECHAT_BRIDGE_STATE_DIR`) and must live outside this repository.
+(or `$WECHAT_BRIDGE_STATE_DIR`), and it has to live outside this repository.
 
 | Command | Purpose |
 | --- | --- |
@@ -749,15 +773,15 @@ Output is JSON. Exit codes: `0` ok, `2` blocked, not ready or any
 `BridgeError`, `1` proof failed, `3` send outcome unknown (do not resend),
 `130` interrupted.
 
-When an index build does not finish within one call, `search`, `sql`,
-`reveal`, `fetch` and `cdn-download` repeat their reads in the same process,
-for at most 30 calls or about 60 seconds. If the build still runs after that,
-the command prints `index_building` and exits `2`. A new run starts the build
-again. The MCP server keeps a build between calls.
+If an index build doesn't finish within one call, `search`, `sql`, `reveal`,
+`fetch` and `cdn-download` repeat their reads in the same process, for at most
+30 calls or about 60 seconds. If the build is still running after that, the
+command prints `index_building` and exits `2`, and a new run starts the build
+again. The MCP server keeps a build going between calls.
 
 ### MCP tools
 
-The server lists 15 tools by default: `status`, `list_conversations`,
+By default the server lists 15 tools: `status`, `list_conversations`,
 `list_contacts`, `get_group`, `search_messages`, `get_messages`,
 `recent_messages`, `get_context`, `list_attachments`,
 `list_missing_attachments`, `get_attachment`, `sql`, `list_moments`,
@@ -765,15 +789,15 @@ The server lists 15 tools by default: `status`, `list_conversations`,
 posts and notifications from `sns/sns.db`.
 
 Two optional tools bring the total to at most 17. The experimental
-`download_from_cdn` is untested and off by default (DANGER). The server lists
-it only when the option was on when the server started, so restart `serve`
+`download_from_cdn` is untested and off by default (DANGER). The server only
+lists it if the option was on when the server started, so restart `serve`
 after `enable-cdn-download`. See the caution in
 [Privacy and safety](#privacy-and-safety). With `serve --enable-send`, the
 server also lists `send_message`, which sends text messages; see
 [Send messages (optional)](#send-messages-optional).
 
 Arguments, limits, paging and error codes are in [docs/mcp.md](docs/mcp.md).
-A generic client definition:
+Here's a generic client definition:
 
 ```json
 {
@@ -788,11 +812,12 @@ A generic client definition:
 
 ### Requirements detail
 
-Python `>=3.14,<3.15`, uv, and native SQLCipher 4. Homebrew `sqlcipher` is used
-when present; otherwise `scripts/build_sqlcipher.py` builds a checksum-verified
-4.19.0 into `~/.local/share/wechat-bridge/sqlcipher-4.19.0`. That script
-downloads the source once from GitHub. The only other network access is the
-experimental CDN download, which is off by default.
+Python `>=3.14,<3.15`, uv, and native SQLCipher 4. The bridge uses Homebrew
+`sqlcipher` when it's installed; otherwise `scripts/build_sqlcipher.py` builds
+a checksum-verified 4.19.0 into
+`~/.local/share/wechat-bridge/sqlcipher-4.19.0`. That script downloads the
+source from GitHub once. The only other network access is the experimental CDN
+download, which is off by default.
 
 ### Repository layout
 
