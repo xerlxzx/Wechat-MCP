@@ -99,7 +99,7 @@ MAX_LINK_ATTRIBUTES = 1024
 # A template placeholder is $name$; a link name is a word.
 PLACEHOLDER = re.compile(r"\$(\w+)\$")
 # Leading characters ignored when deciding whether a notice body is XML.
-LEADING = "﻿ \t\r\n"
+LEADING = "\ufeff \t\r\n"
 # Markers of a WeChat XML envelope; readable notice text never contains them, nor leftover link markup.
 ENVELOPE = re.compile(r"<(?:sysmsg|msg|appmsg|\?xml)\b|<!\[CDATA\[", re.I)
 LINK_OPEN = "<_wc_custom_link_"
