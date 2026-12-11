@@ -3,13 +3,28 @@ import base64
 import json
 import re
 
+import pytest
+
 from tests.integration.test_live_repository import (COLUMNS, budget_per_call, code, conversation, factory, live_case, pages,
                                                     until_done, without_times, write)
 from tests.integration.test_shard_key_gap import drop_key
 from tests.support.golden import DIRECT_TABLE
 from tests.support.live import TEXT_INDEX, add_text_index, sync_text_index
+from wechat_bridge.adapters.wechat_4_1 import Wechat41Adapter
 from wechat_bridge.core.errors import BridgeError
 from wechat_bridge.search.live import LiveRepository
+
+
+@pytest.fixture(autouse=True)
+def windows_move_forward(monkeypatch):
+    """Each window of a filtered scan ends past its start: a window that does not would repeat forever."""
+    real = Wechat41Adapter._window
+
+    def checked(self, schema, table, above, bound):
+        found = real(self, schema, table, above, bound)
+        assert found[0] is None or above is None or found[0] > above, (table, above, found)
+        return found
+    monkeypatch.setattr(Wechat41Adapter, "_window", checked)
 
 
 def alpha_case(tmp_path, monkeypatch, *, index=True):
@@ -338,7 +353,6 @@ def test_a_compatibility_form_passes_the_prefilter(tmp_path, monkeypatch):
 
 def record_windows(monkeypatch, size):
     from wechat_bridge.adapters import wechat_4_1
-    from wechat_bridge.adapters.wechat_4_1 import Wechat41Adapter
     monkeypatch.setattr(wechat_4_1, "TEXT_INDEX_WINDOW", size)
     real, windows = Wechat41Adapter._window, []
 
