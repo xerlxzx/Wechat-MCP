@@ -157,11 +157,11 @@ of a system notice comes from plain notice text, a recall notice, or a group
 notice template filled with the member names that the notice holds. Notice
 text can contain names and group names that members chose. A member can choose
 a name that reads like a message from WeChat, so the text is never proof that
-WeChat itself wrote those words. A notice whose text can hold such values has
-`member_text` `true`. This covers every plain notice and every recall notice,
-because the bridge cannot separate a member's words from WeChat's words in
-them. A notice from a template that fills in no values has no `member_text` key.
-Other messages never have the key. The bridge removes control and format
+WeChat itself wrote those words. Every plain notice, every recall notice and
+every template notice that fills in a value has `member_text` `true`, and only a
+template notice that fills in no value has no `member_text` key. The bridge
+cannot separate a member's words from WeChat's words in plain and recall
+notices, so it marks all of them. Other messages never have the key. The bridge removes control and format
 characters from notice text and joins it into one line. Notice
 text with XML markup is refused. In a group, leading lines that name a WeChat
 user (for example `name:` before the notice) are removed. A notice or pat that
