@@ -36,8 +36,8 @@ writing.
 
 | Document | Subject |
 | --- | --- |
-| [security-review.md](security-review.md) | Security review of the codebase and its trust boundaries |
-| [architecture-review.md](architecture-review.md) | Architecture and package-structure review |
+| [security-review.md](security-review.md) | Point-in-time security review of v0.1.1 (before live reading, sending and the CDN download) |
+| [architecture-review.md](architecture-review.md) | Point-in-time architecture review of v0.1.1 |
 | [test-coverage-review.md](test-coverage-review.md) | Test coverage and hardening review |
 
 

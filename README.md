@@ -2,12 +2,12 @@
 
 Wechat-MCP lets Claude Code or Codex search the WeChat history that already
 sits on your Mac. You ask your assistant things like "find the message where
-Anna sent the invoice", and it looks through your local copy of your own chats
-and files.
+Anna sent the invoice", and it reads your chats and files where WeChat keeps
+them, at the time of each request.
 
-By default it only reads your history. It posts nothing to your account,
-talks to no cloud service, and keeps your messages on your Mac. It stays
-read-only unless you turn on sending or the experimental CDN download.
+By default it only reads. It posts nothing to your account, talks to no cloud
+service and keeps your messages on your Mac. Sending and the experimental CDN
+download change that, and both stay off until you turn them on.
 
 Three optional features stay off until you turn them on. One helper can open a
 chat in WeChat for you. It puts only the chat name into WeChat's search field,
@@ -436,12 +436,12 @@ chats.
 - Everything runs on your Mac. The program has no cloud connection and opens
   no network port. Your assistant talks to it through a local pipe. The one
   exception is the experimental CDN download below. It is off by default.
-- The bridge itself does not write to WeChat's databases. Day to day it opens
-  them read-only. It is read-only unless you turn on sending or the
-  experimental CDN download. If you turn sending on, it can send text messages
+- The bridge never writes to WeChat's databases. It opens them read-only,
+  even when sending is on. If you turn sending on, it can send text messages
   through the WeChat app (see [Send messages (optional)](#send-messages-optional)).
-  It has no way to edit or delete a message and no command that runs shell
-  commands for the assistant. The `sql` tool runs one read-only database query
+  If you turn on the CDN download, it can fetch a file from Tencent's CDN into
+  the bridge's own private folder. It has no way to edit or delete a message and no command that runs
+  shell commands for the assistant. The `sql` tool runs one read-only database query
   and can read any row, with raw WeChat IDs, paths and media fields. The
   one-time setup is different: it runs a modified copy of WeChat, as described
   below.
