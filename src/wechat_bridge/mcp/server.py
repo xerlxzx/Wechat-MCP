@@ -35,6 +35,8 @@ AttachmentId = Annotated[str, Field(strict=True, pattern=r'^attachment_[0-9a-f]{
 SqlQuery = Annotated[str, Field(strict=True, min_length=1, max_length=MAX_SQL_CHARACTERS)]
 DatabasePath = Annotated[str, Field(strict=True, min_length=1, max_length=256)]
 StrictFlag = Annotated[bool, Field(strict=True)]
+# An ISO-8601 time with a timezone; at most 64 characters, as search/query.py timestamp() accepts.
+TimeText = Annotated[str, Field(strict=True, min_length=1, max_length=64)]
 
 
 def _instructions(enable_send):
@@ -214,9 +216,10 @@ def create_server(config, *, watch=True, state_dir=None, enable_send=False, send
         return _invoke(lambda: _status_fields(ready.status(), ready.config, enable_send))
 
     @tool
-    def list_conversations(query: NameQuery = '', kind: str | None = None, limit: RecordLimit = DEFAULT_RECORDS, cursor: str | None = None) -> CallToolResult:
-        """List local conversations; default50/max200; follow next_cursor for more."""
-        return _invoke(lambda: service.queries.list_conversations(query, kind=kind, limit=limit, cursor=cursor))
+    def list_conversations(query: NameQuery = '', kind: str | None = None, unread_only: StrictFlag = False, sort: str = 'name',
+                           limit: RecordLimit = DEFAULT_RECORDS, cursor: str | None = None) -> CallToolResult:
+        """List local conversations with unread_count and last_timestamp; unread_only keeps chats with unread messages; sort='recent' puts the newest activity first (default 'name'); default50/max200; follow next_cursor for more."""
+        return _invoke(lambda: service.queries.list_conversations(query, kind=kind, unread_only=unread_only, sort=sort, limit=limit, cursor=cursor))
 
     @tool
     def list_contacts(query: NameQuery = '', limit: RecordLimit = DEFAULT_RECORDS, cursor: str | None = None) -> CallToolResult:
@@ -242,6 +245,12 @@ def create_server(config, *, watch=True, state_dir=None, enable_send=False, send
         """Read a local chronological timeline, preserving unsupported messages and unknown senders."""
         return _invoke(lambda: service.queries.get_messages(conversation_id, sender_id=sender_id, start=start, end=end,
                        type=type, limit=limit, cursor=cursor))
+
+    @tool
+    def recent_messages(start: TimeText, end: TimeText | None = None, type: str | None = None, sender_id: ContactId | None = None,
+                        order: str = 'desc', limit: RecordLimit = DEFAULT_RECORDS, cursor: str | None = None) -> CallToolResult:
+        """Messages of every conversation from start (required, ISO-8601 with timezone) to an optional end, newest first, or oldest first with order='asc'. Each message carries sender_display_name and conversation_display_name. A page with scan_incomplete true is partial: call again with its next_cursor."""
+        return _invoke(lambda: service.queries.recent_messages(start, end=end, type=type, sender_id=sender_id, order=order, limit=limit, cursor=cursor))
 
     @tool
     def get_context(message_id: MessageId, before: Neighbors = 10, after: Neighbors = 10) -> CallToolResult:

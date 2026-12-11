@@ -182,6 +182,11 @@ holder leaves no stale lock.
   (`confirmation_required` otherwise). It first takes both v0.2.0 archive
   locks without blocking and never creates them; a held lock means a v0.2.0
   server still runs and gives `archive_in_use`. It prints file names only.
+- **Session activity:** unread counts and last-activity times come from
+  `SessionTable` in `session/session.db`, in a cache of their own keyed on that
+  file. A new message re-reads only this small table; the contact list stays
+  cached on `contact.db`. Contact reads select only the username, nickname and
+  remark columns and cut names to 256 characters in SQL.
 - **Attachments:** files ≤ 200 MiB; images ≤ 50 MiB encoded/decoded and ≤ 40 M
   pixels. Static JPEG/PNG/WebP, legacy XOR and verified V1/V2 DAT decode;
   single-picture WXGF decodes to JPEG through `attachments/wxgf.py` when the

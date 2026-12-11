@@ -98,11 +98,12 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 | Tool | Arguments | Returns |
 | --- | --- | --- |
 | `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `legacy_archive_present` (an archive file from v0.2.0 exists; `wechat-bridge archive-remove` deletes it), environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`), and `read_only`. `read_only` is `false` while sending or the CDN download is on, and `read_only_exceptions` lists each option that is on (`cdn_download`, `send`); it is `[]` otherwise |
-| `list_conversations` | `query`, `kind` (`direct`\|`group`), `limit`, `cursor` | Conversations |
+| `list_conversations` | `query`, `kind` (`direct`\|`group`), `unread_only` (`false`), `sort` (`name`\|`recent`), `limit`, `cursor` | Conversations, each with `unread_count` and `last_timestamp`. See [Unread counts and recency](#unread-counts-and-recency) |
 | `list_contacts` | `query`, `limit`, `cursor` | Contacts; duplicate names keep distinct IDs |
 | `get_group` | `conversation_id`, `limit`, `cursor` | Group metadata and locally observed membership (not a historical roster) |
 | `search_messages` | `query` (required), `conversation_id`, `sender_id`, `start`, `end`, `type`, `limit`, `cursor` | Literal Unicode/Chinese substring matches with excerpts, ranked by match position, then text length, then newest first; times need a timezone |
 | `get_messages` | `conversation_id`, `sender_id`, `start`, `end`, `type`, `limit`, `cursor` | Chronological timeline, including unsupported messages and unknown senders |
+| `recent_messages` | `start` (required), `end`, `type`, `sender_id`, `order` (`desc`\|`asc`), `limit`, `cursor` | Messages of every conversation in a time window, newest first. See [Recent messages](#recent-messages) |
 | `get_context` | `message_id`, `before` (10), `after` (10) | A message plus at most 100 combined neighbors |
 | `list_attachments` | `message_id`, `kind` (`image`\|`file`), `representation` (`original`\|`thumbnail`), `availability`, `limit`, `cursor` | Attachment metadata; `local_unverified` means bytes not yet checked |
 | `list_missing_attachments` | `conversation_id`, `kind` (`image`\|`file`), `limit`, `cursor` | Original files and images that are not on this Mac, newest first. Each item holds the attachment, its message (time, type, a 240-character excerpt), the conversation and the sender, so the user can open it in WeChat to download it. The reply also holds `how_to_get` and `open_in_wechat` (helper state and CLI command) |
@@ -163,6 +164,63 @@ ambiguous), `unsupported_system_variant` (empty text, or text that holds markup)
 `payload_too_large` (notice or pat text over 4,096 characters, or a member name
 over 256 characters).
 
+### Unread counts and recency
+
+Each `list_conversations` item holds `unread_count` and `last_timestamp`. The
+server reads both from `SessionTable` in WeChat's `session/session.db` at each
+call, so they are current. `last_timestamp` is the time of the last activity
+in the chat, in UTC. Both are `null` for a group without a session row. A
+value that is not a plausible whole number becomes `null` with the diagnostic
+code `session_activity_invalid`. A count above 1,000,000 and a time in
+milliseconds are not plausible.
+
+`unread_only: true` keeps the conversations whose `unread_count` is above 0.
+`sort: "recent"` orders by `last_timestamp`, newest first, then by
+conversation ID. Conversations without a time come last. The default `sort`
+is `"name"`, which is conversation ID order. Other values return
+`invalid_sort`.
+
+A WeChat build can lack the `unread_count` or `last_timestamp` column. The
+default listing still works on such a build. Each item then has `null` values
+and the diagnostic code `session_activity_unavailable`. `unread_only` and
+`sort: "recent"` need the column. Without it they return the error
+`session_activity_unavailable`, with `reason` `unread_count_missing` or
+`last_timestamp_missing` and `next_action` `wait_for_project_update`. They
+never return an empty page or zeros instead.
+
+The list also shows the chats that the user hid in WeChat. The bridge does
+not read WeChat's `is_hidden` flag.
+
+### Recent messages
+
+`recent_messages` reads the messages of every conversation from `start` to
+`end`. `start` is required. Both are ISO-8601 times with a timezone, for
+example `2026-01-31T09:00:00Z`, at most 64 characters. A call without `start`
+returns `invalid_arguments` from the MCP tool and `start_required` from the
+repository. `order` is `desc` (newest first, the default) or `asc`. Other
+values return `invalid_order`. `type` and `sender_id` filter as in
+`get_messages`. Messages without a valid time are not in the result. The
+order is time, then message ID.
+
+One call walks at most 20,000 message keys, and it stops near the end of the
+call budget. The page is then partial: it holds `scan_incomplete: true` and a
+`next_cursor` at the point where the scan stopped. Call again with that
+cursor. Each call reads every message table of a known conversation, so on a
+large account a wide window costs more. A call that cannot reach the first
+message within the budget returns `call_timeout`.
+
+One reply holds messages from many chats, and a loop over its pages can read
+the whole history. All of that text is untrusted data from other people.
+
+### Display names on messages
+
+The message items of `get_messages`, `search_messages`, `get_context` and
+`recent_messages` hold `sender_display_name` and `conversation_display_name`.
+These are the names that `list_contacts` and `list_conversations` show: the
+remark the user set for the contact, else the contact's nickname. A remark is
+the user's own label. A name is `null` when the sender or the chat has no
+contact row. Names are cut to 256 characters when they are read.
+
 ## Limits
 
 | Limit | Value | Defined in |
@@ -175,6 +233,8 @@ over 256 characters).
 | One database statement | 5 seconds | `source/reader.py` |
 | Retries of `source_busy` and `source_changed` | 2, only while 1.5 seconds of the budget remain | `mcp/service.py` |
 | Messages with the same time in one conversation | 20,000 | `search/live.py` |
+| Message keys one `recent_messages` call walks | 20,000 | `search/live.py` |
+| Contact names (nickname, remark, display name) | 256 characters | `adapters/wechat_4_1.py` |
 | Attachment delivery | default 1 MiB, max 8 MiB | `mcp/service.py` |
 | Metadata reply wire size | 1 MiB | `mcp/server.py` |
 | Binary reply wire size (base64 + metadata) | 12 MiB | `mcp/server.py` |
@@ -659,6 +719,15 @@ Timelines are in time order, then message ID. Messages without a valid time
 come first. `list_missing_attachments` is newest first, then attachment ID.
 The other lists are in ID order.
 
+`recent_messages` is in time order, then message ID, newest first unless
+`order` is `asc`. `list_conversations` with `sort: "recent"` is newest
+activity first, then conversation ID. A page never repeats an item that an
+earlier page returned, but an item can be missed. A message that arrives
+while you page `recent_messages` newest first is not seen; start again to see
+it. With `sort: "recent"`, a conversation that gets a new message moves to the
+top. If an earlier page already returned it, it does not come again. If not,
+this pass misses it.
+
 Every reply holds `source` (`live`), `observed_at`, `items`, `next_cursor` and
 `scan_incomplete`. When a scan comes near the end of the call budget, the
 reply stops early with `scan_incomplete: true` and a `next_cursor` at the
@@ -757,6 +826,9 @@ Codes a tool call can return:
 | `call_timeout`, `query_timeout` | The call budget or one statement's deadline ran out |
 | `text_index_unavailable` | Search cannot read WeChat's text index; `reason` says why |
 | `timeline_tie_limit` | More than 20,000 messages in the conversation share one time |
+| `invalid_sort`, `invalid_order` | `list_conversations` `sort` or `recent_messages` `order` is outside the listed values |
+| `start_required` | `recent_messages` was called without `start` |
+| `session_activity_unavailable` | `unread_only` or `sort: "recent"` needs a session column that this WeChat build lacks; `reason` names the column |
 | `key_coverage_incomplete`, `unsupported_build`, `source_unreadable` and other setup codes | The source cannot be opened; see [troubleshooting.md](troubleshooting.md) |
 | `content_too_large` | A reply or attachment exceeds a bound in [Limits](#limits) |
 | `sql_*` | A `sql` refusal; see [SQL](#sql) |

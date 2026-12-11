@@ -14,6 +14,8 @@ REFUSAL_REASONS = frozenset({"invalid_version", "no_baseline", "invalid_baseline
                              "chat_not_in_recent_list", "press_failed", "open_not_confirmed",
                              "press_not_confirmed", "row_ambiguous",
                              "not_present", "key_missing", "unsupported_schema", "unreadable"})
+# session_activity_unavailable: the SessionTable column that unread_only or sort="recent" needs is missing.
+REFUSAL_REASONS = REFUSAL_REASONS | frozenset({"unread_count_missing", "last_timestamp_missing"})
 
 
 class BridgeError(Exception):
