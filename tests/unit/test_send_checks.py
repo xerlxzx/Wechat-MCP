@@ -242,14 +242,14 @@ class Directory:
 
 
 @pytest.mark.parametrize('target, other', [
-    ('Mom', 'Mom​'),                  # zero-width space
+    ('Mom', 'Mom\u200b'),                  # zero-width space
     ('Mom', 'Mom '),                       # trailing space
     ('Mom', 'mom'),                        # case
-    ('Mom', 'M om'),                  # no-break space inside
-    ('Café', 'Café'),           # NFC and NFD
+    ('Mom', 'M\u00a0om'),                  # no-break space inside
+    ('Café', 'Cafe\u0301'),           # NFC and NFD
     ('Alice', 'Ａｌｉｃｅ'),   # full-width
-    ('Mom', 'Mom‮'),                  # bidi override
-    ('Mom', 'Mom️'),                  # variation selector
+    ('Mom', 'Mom\u202e'),                  # bidi override
+    ('Mom', 'Mom\ufe0f'),                  # variation selector
 ])
 @pytest.mark.parametrize('column', ['display_name', 'remark', 'nickname'])
 def test_look_alike_names_count_as_separate_holders(target, other, column):
@@ -260,17 +260,17 @@ def test_look_alike_names_count_as_separate_holders(target, other, column):
 def test_a_distinct_name_still_counts_once_and_an_invisible_name_counts_zero():
     assert resolve_recipient(None, CONV, repository=Directory('Mom', 'Dad')).name_count == 1
     assert resolve_recipient(None, CONV, repository=Directory('Mom', None)).name_count == 1
-    assert resolve_recipient(None, CONV, repository=Directory('ㅤ', 'Dad')).name_count == 0
+    assert resolve_recipient(None, CONV, repository=Directory('\u3164', 'Dad')).name_count == 0
 
 
 def test_name_key_and_unsafe_name():
     from wechat_bridge.send.names import name_key, unsafe_name
-    assert {name_key(n) for n in ('Mom', 'mom', 'Mom ', 'M om', 'Mom​', 'Ｍｏｍ')} == {'mom'}
+    assert {name_key(n) for n in ('Mom', 'mom', 'Mom ', 'M om', 'Mom\u200b', 'Ｍｏｍ')} == {'mom'}
     assert name_key('妈妈') == '妈妈'
-    for safe in ('Alice', '妈妈', 'Team \U0001f600', '\U0001f468‍\U0001f469‍\U0001f467',
-                 '\U0001f3f3️‍\U0001f308', '\U0001f469\U0001f3fd‍\U0001f4bb', '❤️',
-                 'Café', '辻\U000e0100'):
+    for safe in ('Alice', '妈妈', 'Team \U0001f600', '\U0001f468\u200d\U0001f469\u200d\U0001f467',
+                 '\U0001f3f3\ufe0f\u200d\U0001f308', '\U0001f469\U0001f3fd\u200d\U0001f4bb', '❤\ufe0f',
+                 'Cafe\u0301', '辻\U000e0100'):
         assert not unsafe_name(safe), ascii(safe)
-    for unsafe in ('Mom​', 'Mom‮', '⁦Mom⁩', 'Mom‎', 'Mom؜', 'A‍B', '‍\U0001f600',
-                   'Mom\x1b', 'Mom ', 'ㅤ', 'Mom\U000e0041', 'Mom﻿', 'Mom­', 'Mom\ud800'):
+    for unsafe in ('Mom\u200b', 'Mom\u202e', '\u2066Mom\u2069', 'Mom\u200e', 'Mom\u061c', 'A\u200dB', '\u200d\U0001f600',
+                   'Mom\x1b', 'Mom\u2028', '\u3164', 'Mom\U000e0041', 'Mom\ufeff', 'Mom\u00ad', 'Mom\ud800'):
         assert unsafe_name(unsafe), ascii(unsafe)

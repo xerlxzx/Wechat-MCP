@@ -153,12 +153,14 @@ def test_a_control_label_that_differs_by_a_separator_is_not_a_download_control(t
     assert labels(ax) == ["target"]
 
 
-def test_the_package_source_holds_no_literal_invisible_separators():
-    # Commit 3255f4f: a literal U+2028 read as a space in review. Separators are written as escapes only.
+def test_the_package_and_test_source_hold_no_literal_invisible_separators():
+    # Commit 3255f4f: a literal U+2028 read as a space in review. Separators are written as escapes only,
+    # in the package and in the tests.
     from pathlib import Path
     import wechat_bridge
+    roots = (Path(wechat_bridge.__file__).parent, Path(__file__).resolve().parents[1])
     invisible = {chr(0x2028), chr(0x2029), chr(0x200B), chr(0xFEFF)}
-    found = [(path.name, f"U+{ord(c):04X}") for path in Path(wechat_bridge.__file__).parent.rglob("*")
+    found = [(path.name, f"U+{ord(c):04X}") for root in roots for path in root.rglob("*")
              if path.is_file() and path.suffix in (".py", ".swift")
              for c in invisible & set(path.read_text(encoding="utf-8"))]
     assert found == []
