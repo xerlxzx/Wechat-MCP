@@ -255,3 +255,50 @@ def test_the_candidate_bound_drops_old_scans_and_scans_the_message_tables_when_o
     # A ranked cursor of a search that became too broad cannot go on.
     repository._caches["search_scans"].clear()
     assert code(lambda: repository.search_messages("alpha", limit=1, cursor=ranked["next_cursor"])).code == "cursor_expired"
+
+
+def index_max(cfg):
+    from tests.support.encrypted import Engine
+    with Engine(cfg.account_root / "db_storage" / TEXT_INDEX) as reader:
+        found = {t: reader.run(f"SELECT max(rowid) AS m FROM {t}")[0]["m"]
+                 for t in ("message_fts_v4_0_content", "message_fts_v4_1_content")}
+    return {t: int(m) for t, m in found.items() if m not in (None, "")}
+
+
+def test_a_filtered_scan_moves_its_mark_past_the_rows_that_the_filter_drops(tmp_path, monkeypatch):
+    """A search in one chat reads each index row once, also the rows of other chats that SQL drops."""
+    from tests.integration.test_kept_source import index_append
+    cfg, repository = alpha_case(tmp_path, monkeypatch)
+    direct = conversation(repository, "direct")
+    assert [i["excerpt"] for i in repository.search_messages("alpha", conversation_id=direct)["items"]] == RANKED
+    for n in range(3):  # three messages of the group: the filtered scan drops them in SQL
+        index_append(cfg, f"alpha group {n}", 20 + n, "fictional-room@chatroom", "fictional-alice", 1700002000 + n)
+    assert [i["excerpt"] for i in repository.search_messages("alpha", conversation_id=direct)["items"]] == RANKED
+    (scan,) = repository._caches["search_scans"].values()
+    assert scan["high"] == index_max(cfg)
+    reads = count_index_reads(monkeypatch)
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES(8,2008,1,1,1700001500,'alpha',0)")
+    index_append(cfg, "alpha", 8, "fictional-alice", "fictional-alice", 1700001500)
+    items = repository.search_messages("alpha", conversation_id=direct)["items"]
+    assert [i["excerpt"] for i in items] == ["alpha"] + RANKED and reads == [1]
+
+
+def test_a_row_added_while_a_scan_runs_is_read_by_the_next_call(tmp_path, monkeypatch):
+    from tests.integration.test_kept_source import index_append
+    from wechat_bridge.adapters.wechat_4_1 import Wechat41Adapter
+    cfg, repository = alpha_case(tmp_path, monkeypatch)
+    real = Wechat41Adapter.text_index_bounds
+
+    def racing(self):
+        bounds = real(self)
+        monkeypatch.setattr(Wechat41Adapter, "text_index_bounds", real)
+        write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES(8,2008,1,1,1700001500,'alpha late',0)")
+        index_append(cfg, "alpha late", 8, "fictional-alice", "fictional-alice", 1700001500)
+        return bounds  # read before the new row: the row lies above the bound
+    monkeypatch.setattr(Wechat41Adapter, "text_index_bounds", racing)
+    assert "alpha late" not in [i["excerpt"] for i in repository.search_messages("alpha", limit=10)["items"]]
+    fresh = LiveRepository(cfg, adapter_factory=factory)
+    expected = fresh.search_messages("alpha", limit=10)["items"]
+    fresh.close()
+    assert "alpha late" in [i["excerpt"] for i in expected]
+    assert without_times(repository.search_messages("alpha", limit=10)["items"]) == without_times(expected)

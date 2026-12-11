@@ -246,10 +246,6 @@ class _Rows:
         return self.tables[self.table_of[position]], self.local_of[position]
 
 
-class _IndexRewritten(Exception):
-    """A text-index content table no longer holds the row a resumed scan ended on."""
-
-
 class LiveRepository:
     """Bounded read-only queries over WeChat's databases at call time; see the module docstring."""
     def __init__(self, config: Config, *, adapter_factory=None, on_call=None):
@@ -982,10 +978,10 @@ class LiveRepository:
         """The candidate scan of one search (key: its query and filters), brought up to date; None when it is too broad.
 
         A candidate is (rank, table, local_id, local_type, create_time); its text is not kept. The scan reads
-        each content table above the highest rowid it has read, so a scan cut by the call budget continues
-        in the next call, and a later call reads only the rows WeChat added since, plus the last row it
-        kept of each table: if that row changed or is gone, WeChat rewrote the table. The scan then starts
-        again, as it does when message_fts.db is replaced or after ROUND_SECONDS without use. Near the soft deadline it raises
+        each content table above the highest rowid it has read, up to the largest rowid read before it began,
+        so a scan cut by the call budget continues in the next call, and a later call reads only the rows
+        WeChat added since, even when the filters dropped every row. It starts again when
+        message_fts.db is replaced or after ROUND_SECONDS without use. Near the soft deadline it raises
         index_building.
         """
         signature = file_signature(adapter, (TEXT_INDEX_DB,))
@@ -993,7 +989,7 @@ class LiveRepository:
         scans = self._caches.setdefault('search_scans', {})
         scan = scans.pop(key, None)
         if scan is None or scan['identity'] != identity or budget.now() - scan['used'] > ROUND_SECONDS:
-            scan = {'identity': identity, 'high': {}, 'edge': {}, 'candidates': [], 'tags': set(), 'current': None, 'too_broad': False}
+            scan = {'identity': identity, 'high': {}, 'candidates': [], 'tags': set(), 'current': None, 'too_broad': False}
         scan['used'] = budget.now()
         scans[key] = scan
         while len(scans) > SEARCH_SCANS or (len(scans) > 1 and sum(len(s['candidates']) for s in scans.values()) > MAX_SEARCH_CANDIDATES):
@@ -1002,46 +998,16 @@ class LiveRepository:
             return None
         if scan['current'] == signature:
             return scan['candidates']
-        resumed = bool(scan['high'])
-        try:
-            return self._scan_index(adapter, scan, scans, signature, sessions, senders, lower, upper, type, normalized, names)
-        except _IndexRewritten:
-            # A fresh scan has no stored row to lose; a retry could repeat without end.
-            if not resumed:
-                raise BridgeError("source_changed") from None
-        # A content table no longer holds the row the scan ended on: WeChat deleted it and may have reused
-        # its rowid, so rows below the stored high row can be new. Start the scan again.
-        scan.update(candidates=[], tags=set(), high={}, edge={}, current=None)
-        return self._scan_index(adapter, scan, scans, signature, sessions, senders, lower, upper, type, normalized, names)
-
-    def _scan_index(self, adapter, scan, scans, signature, sessions, senders, lower, upper, type, normalized, names):
-        """Read the text-index rows above the stored high rows into the scan; raises _IndexRewritten, or None when too broad."""
-        candidates, tags, high, edge, tables = scan['candidates'], scan['tags'], scan['high'], scan['edge'], {}
+        candidates, tags, high, tables = scan['candidates'], scan['tags'], scan['high'], {}
         self._building = self._call
         others = sum(len(s['candidates']) for s in scans.values() if s is not scan)
-        # A resumed read starts at the stored high row of each table, not above it: that row must come back
-        # unchanged, or the table was rewritten below the high row.
-        pending = set(high)
-        count = 0  # new rows only: a call always keeps one new row before the deadline can cut it
-        rows = adapter.text_index_rows(sessions=sessions, senders=senders, lower=lower, upper=upper, type_sql=RAW_TYPE_SQL.get(type),
-                                       after={t: r - 1 for t, r in high.items()})
-        for row in rows:
-            name = row['bridge_table']
-            mark = (row['local_id'], row['local_type'], row['create_time'], row['session'], row['sender'], row['text_length'])
-            if name in pending:
-                pending.discard(name)
-                if row['bridge_rowid'] == high[name]:
-                    if edge.get(name) != mark:
-                        self._building = None
-                        raise _IndexRewritten
-                    continue  # the row the last read ended on, already read
-                self._building = None
-                raise _IndexRewritten
+        # The bound is read first, so a row that WeChat adds during the scan lies above it and is read next time.
+        bounds = adapter.text_index_bounds()
+        for count, row in enumerate(adapter.text_index_rows(sessions=sessions, senders=senders, lower=lower, upper=upper,
+                                                            type_sql=RAW_TYPE_SQL.get(type), after=dict(high), upto=bounds)):
             if count and count % SEARCH_CHECK_ROWS == 0 and budget.soft_expired():
                 raise BridgeError('index_building')
-            count += 1
-            high[name] = row['bridge_rowid']
-            edge[name] = mark
+            high[row['bridge_table']] = row['bridge_rowid']
             self._progress = self._call
             username = names.get(row['session'])
             if username is None:
@@ -1061,13 +1027,14 @@ class LiveRepository:
             while others and len(candidates) + others > MAX_SEARCH_CANDIDATES:
                 others -= len(scans.pop(next(iter(scans)))['candidates'])  # least recently used; the current scan is last
             if len(candidates) > MAX_SEARCH_CANDIDATES:
-                scan.update(candidates=[], tags=set(), high={}, edge={}, too_broad=True)
+                scan.update(candidates=[], tags=set(), high={}, too_broad=True)
                 self._building = None
                 return None
-        if pending:
-            self._building = None
-            raise _IndexRewritten  # the high row of a table is gone
         candidates.sort(key=lambda c: c[0])  # new candidates were appended; a sorted run costs one pass
+        # Every row up to each bound was read, also the rows that the filters dropped: the next scan starts above it.
+        for table, bound in bounds.items():
+            if bound is not None:
+                high[table] = max(bound, high.get(table, bound))
         scan['current'] = signature
         self._building = None  # complete: a later timeout in this call is outside any scan
         return candidates

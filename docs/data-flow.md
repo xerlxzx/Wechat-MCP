@@ -115,9 +115,11 @@ into a second store. Up to v0.2.0 an import step filled a private archive;
   (file names, inodes and salts, keys, private state, build, and the schema
   version of every open connection). A difference opens a fresh adapter, so a
   new shard, a new table or a replaced database is seen before the call reads.
-  Caches live in memory only, keyed by database file signatures. Search reads WeChat's own text index (`message_fts.db`) and
-  confirms each hit on the decoded text after NFKC normalization and case
-  folding. Cursors are authenticated and bound to the method, filters and
+  Caches live in memory only, keyed by database file signatures. Search reads
+  WeChat's own text index (`message_fts.db`) and confirms each hit on the
+  decoded text after NFKC normalization and case folding. Each search keeps its
+  place in the index in memory: a later call reads only the rows that WeChat
+  added since, also when a filter such as one conversation drops them. Cursors are authenticated and bound to the method, filters and
   limit; a cursor from v0.2.0 returns `cursor_expired`.
 - **Bounds:** query of at most 256 characters, 50 records by default and 200 at
   most, 100 combined context neighbors, a 10 s call budget (`call_timeout`).

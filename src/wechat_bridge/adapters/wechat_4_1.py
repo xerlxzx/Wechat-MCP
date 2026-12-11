@@ -1032,7 +1032,16 @@ class Wechat41Adapter:
                 return
             cursor = rows[-1]["bridge_rowid"]
 
-    def text_index_rows(self, *, sessions=None, senders=None, lower=None, upper=None, type_sql=None, after=None):
+    def text_index_bounds(self):
+        """{content table: largest rowid, or None when it is empty} of WeChat's text index, in one read transaction."""
+        db, schema, tables = self._text_index
+        with self._readers[TEXT_INDEX_DB].transaction() as tx:
+            found = {table: tx.query("SELECT max(rowid) AS high FROM " + schema.quote_table(table), max_rows=1)[0]["high"]
+                     for table in tables}
+            self.observations[db.database_id] = now_utc()
+        return found
+
+    def text_index_rows(self, *, sessions=None, senders=None, lower=None, upper=None, type_sql=None, after=None, upto=None):
         """Yield text-index rows: whole text, local_id, raw type, session and sender rows and create_time.
 
         Filters run in SQL. sessions and senders are name2id rowids (an empty tuple yields nothing),
@@ -1040,7 +1049,8 @@ class Wechat41Adapter:
         rowid order per content table. after (None by default: no change) maps a content table to the
         highest rowid already read, so a scan resumes above it, and each row then also names its content
         table (bridge_table) beside its rowid (bridge_rowid). Both are in-memory scan progress only: they
-        never go into a cursor, a result, an error or a log.
+        never go into a cursor, a result, an error or a log. upto (None: no bound) maps each content table to
+        the largest rowid to read (text_index_bounds); a table whose bound is None is not read.
         """
         if sessions == () or senders == ():
             return
@@ -1060,6 +1070,10 @@ class Wechat41Adapter:
         for table in tables:
             above = (after or {}).get(table)
             clauses, values = where + (["rowid>?"] if above is not None else []), params + ([above] if above is not None else [])
+            if upto is not None:
+                if upto.get(table) is None:
+                    continue
+                clauses, values = clauses + ["rowid<=?"], values + [upto[table]]
             for row in self._index_rows(db, schema, table, columns, " AND " + " AND ".join(clauses), values):
                 if after is not None:
                     row["bridge_table"] = table

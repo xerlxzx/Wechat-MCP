@@ -78,6 +78,10 @@ interrupt, and makes several silent gaps visible. It is still experimental.
 - While the server runs, the verified keys stay in memory and the read-only
   connections stay open. When WeChat quits during that time, SQLite keeps its
   `-wal` file instead of deleting it; WeChat reads it at its next start.
+- A search keeps its place in WeChat's text index also when its filters (for
+  example one conversation) drop the newest rows, so after a new message it
+  reads only the rows added since. On the synthetic account, a search in one
+  chat after a new message took about 96 ms instead of 287 ms.
 
 ### Fixed
 
