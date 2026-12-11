@@ -20,7 +20,7 @@ READ_PRAGMAS = frozenset((b"table_info", b"table_xinfo", b"index_list", b"index_
                          b"cipher_integrity_check", b"integrity_check"))
 TABLE_PRAGMAS = frozenset((b"table_info", b"table_xinfo", b"index_list", b"index_info"))
 FUNCTIONS = frozenset((b"count", b"max", b"min", b"sum", b"coalesce", b"ifnull", b"hex",
-                       b"length", b"lower", b"upper", b"substr", b"abs", b"typeof", b"zeroblob"))
+                       b"length", b"lower", b"upper", b"substr", b"abs", b"typeof", b"zeroblob", b"instr"))
 
 
 class ReadTransaction:

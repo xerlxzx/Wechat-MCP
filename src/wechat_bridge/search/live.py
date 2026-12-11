@@ -46,7 +46,7 @@ from ..source.keys import KEY_ERRORS, VerificationCache, use_verification_cache
 from .cursor import binding, decode_live_cursor, encode_live_cursor
 from . import moments as feed
 from .query import CONTENT_TRUST, MAX_QUERY_BYTES, attachment_availability, public_record, query_text, timestamp, valid_id, valid_limit
-from .tokenize import normalize, source_offset
+from .tokenize import filter_terms, normalize, source_offset
 
 MESSAGE_TYPES = ('text', 'image', 'file', 'reply', 'unsupported', 'voice', 'video', 'system')
 # Types that a search reads from the message tables, not from WeChat's text index, newest first.
@@ -1012,10 +1012,23 @@ class LiveRepository:
         others = sum(len(s['candidates']) for s in scans.values() if s is not scan)
         # The bound is read first, so a row that WeChat adds during the scan lies above it and is read next time.
         bounds = adapter.text_index_bounds()
-        for count, row in enumerate(adapter.text_index_rows(sessions=sessions, senders=senders, lower=lower, upper=upper,
-                                                            type_sql=RAW_TYPE_SQL.get(type), after=dict(high), upto=bounds)):
+        # SQL keeps only rows that hold a literal form of one query character (tokenize.filter_terms), so few rows
+        # may come back: the budget is checked every SEARCH_CHECK_ROWS rows read, and at the end of each window of
+        # rows that SQL covered once this call has covered SEARCH_CHECK_ROWS rows.
+        count = covered = 0
+        for row in adapter.text_index_rows(sessions=sessions, senders=senders, lower=lower, upper=upper,
+                                           type_sql=RAW_TYPE_SQL.get(type), after=dict(high), upto=bounds,
+                                           terms=filter_terms(normalized)):
+            if row.get('bridge_mark'):
+                high[row['bridge_table']] = row['bridge_rowid']
+                self._progress = self._call
+                covered += row['bridge_mark']
+                if covered >= SEARCH_CHECK_ROWS and budget.soft_expired():
+                    raise BridgeError('index_building')
+                continue
             if count and count % SEARCH_CHECK_ROWS == 0 and budget.soft_expired():
                 raise BridgeError('index_building')
+            count += 1
             high[row['bridge_table']] = row['bridge_rowid']
             self._progress = self._call
             username = names.get(row['session'])

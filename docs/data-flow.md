@@ -119,7 +119,10 @@ into a second store. Up to v0.2.0 an import step filled a private archive;
   new shard, a new table or a replaced database is seen before the call reads.
   Caches live in memory only, keyed by database file signatures. Search reads
   WeChat's own text index (`message_fts.db`) and confirms each hit on the
-  decoded text after NFKC normalization and case folding. Each search keeps its
+  decoded text after NFKC normalization and case folding. Before Python reads
+  an index row, SQL keeps only the rows that hold a literal form of one query
+  character (the character itself or a code point that normalizes to text
+  containing it), read in windows of 2,000 rows. Each search keeps its
   place in the index in memory: a later call reads only the rows that WeChat
   added since, also when a filter such as one conversation drops them. Cursors are authenticated and bound to the method, filters and
   limit; a cursor from v0.2.0 returns `cursor_expired`.

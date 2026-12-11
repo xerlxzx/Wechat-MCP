@@ -94,6 +94,13 @@ interrupt, and makes several silent gaps visible. It is still experimental.
   file. On the synthetic account the first call of a new process took about
   430 ms instead of 1.7 s. The first start after the upgrade inspects once and
   saves the new entries.
+- Search lets SQL drop the text index rows that cannot match before Python
+  reads them. SQL keeps a row only when it holds a literal form of one query
+  character: that character or a code point whose normalized form contains
+  it. On the synthetic account the first search of a process took 2.7 to
+  6.6 s in one call instead of 12 to 14 s in two calls; results are the same.
+  An index row that is not valid UTF-8 now stops a search only when it holds
+  such a form.
 
 ### Fixed
 

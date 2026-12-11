@@ -131,7 +131,7 @@ def count_index_reads(monkeypatch):
     def counted(self, **arguments):
         reads.append(0)
         for row in real(self, **arguments):
-            reads[-1] += 1
+            reads[-1] += not row.get("bridge_mark")  # a window mark is not a row
             yield row
     monkeypatch.setattr(Wechat41Adapter, "text_index_rows", counted)
     return reads
@@ -172,11 +172,12 @@ def ranked_cursor_last(token):
 
 def test_ranked_search_continues_its_candidate_scan_across_calls(tmp_path, monkeypatch):
     from wechat_bridge.search import live
+    monkeypatch.setattr(live, "filter_terms", lambda normalized: None)  # every row: the scan without the SQL prefilter
     cfg, repository = alpha_case(tmp_path, monkeypatch)
     reads = count_index_reads(monkeypatch)
     complete, _ = pages(repository.search_messages, "alpha", limit=1)
     assert [i["excerpt"] for i in complete] == RANKED
-    rows = reads[0]  # every index row: the search has no SQL filter
+    rows = reads[0]  # every index row
     del reads[:]
     cold = LiveRepository(cfg, adapter_factory=factory)
     with monkeypatch.context() as patch:
@@ -302,3 +303,84 @@ def test_a_row_added_while_a_scan_runs_is_read_by_the_next_call(tmp_path, monkey
     fresh.close()
     assert "alpha late" in [i["excerpt"] for i in expected]
     assert without_times(repository.search_messages("alpha", limit=10)["items"]) == without_times(expected)
+
+
+def plain_search(cfg, monkeypatch, *args, **arguments):
+    """A search by a new repository without the SQL prefilter: every index row goes to Python."""
+    from wechat_bridge.search import live
+    with monkeypatch.context() as patch:
+        patch.setattr(live, "filter_terms", lambda normalized: None)
+        plain = LiveRepository(cfg, adapter_factory=factory)
+        try:
+            return plain.search_messages(*args, **arguments)
+        finally:
+            plain.close()
+
+
+def test_the_prefilter_drops_rows_in_sql_and_finds_the_same_items(tmp_path, monkeypatch):
+    cfg, repository = alpha_case(tmp_path, monkeypatch)
+    reads = count_index_reads(monkeypatch)
+    filtered = repository.search_messages("alpha", limit=10)
+    unfiltered = plain_search(cfg, monkeypatch, "alpha", limit=10)
+    assert without_times(filtered["items"]) == without_times(unfiltered["items"])
+    assert [i["excerpt"] for i in filtered["items"]] == RANKED and reads[0] < reads[1]
+
+
+def test_a_compatibility_form_passes_the_prefilter(tmp_path, monkeypatch):
+    from tests.integration.test_kept_source import index_append
+    cfg, repository = alpha_case(tmp_path, monkeypatch)
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES(8,2008,1,1,1700001500,'ＡＬＰＨＡ five',0)")
+    index_append(cfg, "ＡＬＰＨＡ five", 8, "fictional-alice", "fictional-alice", 1700001500)
+    items = repository.search_messages("alpha", limit=10)["items"]
+    assert without_times(items) == without_times(plain_search(cfg, monkeypatch, "alpha", limit=10)["items"])
+    assert len(items) == len(RANKED) + 1
+
+
+def record_windows(monkeypatch, size):
+    from wechat_bridge.adapters import wechat_4_1
+    from wechat_bridge.adapters.wechat_4_1 import Wechat41Adapter
+    monkeypatch.setattr(wechat_4_1, "TEXT_INDEX_WINDOW", size)
+    real, windows = Wechat41Adapter._window, []
+
+    def recorded(self, schema, table, above, bound):
+        found = real(self, schema, table, above, bound)
+        if found[0] is not None:
+            windows.append((table, above, found[0]))
+        return found
+    monkeypatch.setattr(Wechat41Adapter, "_window", recorded)
+    return windows
+
+
+def test_a_filtered_scan_cut_at_each_window_resumes_at_its_end(tmp_path, monkeypatch):
+    from wechat_bridge.search import live
+    cfg, repository = alpha_case(tmp_path, monkeypatch)
+    expected = without_times(repository.search_messages("alpha", limit=10)["items"])
+    windows = record_windows(monkeypatch, 1)
+    monkeypatch.setattr(live, "SEARCH_CHECK_ROWS", 1)
+    monkeypatch.setattr(live.budget, "soft_expired", lambda: True)
+    cold, calls = LiveRepository(cfg, adapter_factory=factory), 0
+    while True:
+        calls += 1
+        try:
+            result = cold.search_messages("alpha", limit=10)
+            break
+        except BridgeError as error:
+            assert error.code == "index_building" and calls < 200
+    assert without_times(result["items"]) == expected
+    # Each window was read once, and each ended one call: the place moved to its end even when no row passed.
+    assert len(windows) == len(set(windows)) and calls == len(windows) + 1
+
+
+def test_sparse_rowids_cost_windows_by_rows_not_by_rowid_range(tmp_path, monkeypatch):
+    from tests.support.encrypted import Engine
+    cfg, repository = alpha_case(tmp_path, monkeypatch)
+    expected = without_times(repository.search_messages("alpha", limit=10)["items"])
+    repository.close()
+    write(cfg, TEXT_INDEX, "UPDATE message_fts_v4_0_content SET id=id*1000003;UPDATE message_fts_v4_1_content SET id=id*1000003")
+    with Engine(cfg.account_root / "db_storage" / TEXT_INDEX) as reader:
+        rows = sum(int(reader.run(f"SELECT count(*) AS n FROM message_fts_v4_{n}_content")[0]["n"]) for n in (0, 1))
+    windows = record_windows(monkeypatch, 2)
+    fresh = LiveRepository(cfg, adapter_factory=factory)
+    assert without_times(fresh.search_messages("alpha", limit=10)["items"]) == expected
+    assert rows > 4 and len(windows) <= rows // 2 + 2
+    fresh.close()

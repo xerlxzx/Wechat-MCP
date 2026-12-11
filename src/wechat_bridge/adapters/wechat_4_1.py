@@ -98,6 +98,8 @@ TEXT_INDEX_COLUMNS = {"id": "INTEGER", **{f"c{i}": "" for i in range(7)}}
 # Characters of indexed text read per row in a page: 200 x 8192 x 4 bytes stays inside the reader's 8 MiB
 # result limit. A longer text is read again on its own.
 TEXT_INDEX_PREFIX = 8192
+# Rows of one content table that one filtered read of the text index covers (text_index_rows with terms).
+TEXT_INDEX_WINDOW = 2000
 TEXT_INDEX_STATUSES = {"verified": "available", "missing_key": "key_missing", "busy": "busy"}
 # Names are cut in SQL, so one oversized contact row cannot push a page over the reader's result limit.
 MAX_NAME_CHARACTERS = 256
@@ -1103,7 +1105,19 @@ class Wechat41Adapter:
             self.observations[db.database_id] = now_utc()
         return found
 
-    def text_index_rows(self, *, sessions=None, senders=None, lower=None, upper=None, type_sql=None, after=None, upto=None):
+    def _window(self, schema, table, above, bound):
+        """(last rowid, rows) of the next TEXT_INDEX_WINDOW rows above `above` (None: from the start), up to bound."""
+        clauses, values = (["rowid>?"], [above]) if above is not None else ([], [])
+        if bound is not None:
+            clauses, values = clauses + ["rowid<=?"], values + [bound]
+        with self._readers[TEXT_INDEX_DB].transaction() as tx:
+            row = tx.query("SELECT max(r) AS e,count(*) AS n FROM (SELECT rowid AS r FROM " + schema.quote_table(table)
+                           + (" WHERE " + " AND ".join(clauses) if clauses else "") + " ORDER BY rowid LIMIT ?)",
+                           tuple(values) + (TEXT_INDEX_WINDOW,), max_rows=1)[0]
+        return row["e"], row["n"]
+
+    def text_index_rows(self, *, sessions=None, senders=None, lower=None, upper=None, type_sql=None, after=None, upto=None,
+                        terms=None):
         """Yield text-index rows: whole text, local_id, raw type, session and sender rows and create_time.
 
         Filters run in SQL. sessions and senders are name2id rowids (an empty tuple yields nothing),
@@ -1113,6 +1127,11 @@ class Wechat41Adapter:
         table (bridge_table) beside its rowid (bridge_rowid). Both are in-memory scan progress only: they
         never go into a cursor, a result, an error or a log. upto (None: no bound) maps each content table to
         the largest rowid to read (text_index_bounds); a table whose bound is None is not read.
+        terms (None: every row) keeps only the rows whose whole text holds one of these strings
+        (search/tokenize.filter_terms), so SQL drops rows that cannot match before Python decodes them. Such a
+        read covers TEXT_INDEX_WINDOW rows of a table at a time, so each statement stays short, and after each
+        window yields a mark {bridge_table, bridge_rowid: the last rowid it covered, bridge_mark: the number of
+        rows it covered}, so a scan keeps its place when no row passed. Use terms only with after.
         """
         if sessions == () or senders == ():
             return
@@ -1126,16 +1145,16 @@ class Wechat41Adapter:
                 where.append("typeof(c6)='integer' AND c6" + operator + "?"); params.append(value)
         if type_sql is not None:
             where.append("(" + type_sql.replace("local_type", "c3") + ")")
+        if terms:
+            where.append("(" + " OR ".join("instr(c0,?)>0" for _ in terms) + ")"); params += list(terms)
         columns = (f"substr(c0,1,{TEXT_INDEX_PREFIX}) AS text,length(c0) AS text_length,c1 AS local_id,c3 AS local_type,"
                    "c4 AS session,c5 AS sender,c6 AS create_time")
         reader = self._readers[TEXT_INDEX_DB]
-        for table in tables:
-            above = (after or {}).get(table)
+
+        def rows(table, above, bound):
             clauses, values = where + (["rowid>?"] if above is not None else []), params + ([above] if above is not None else [])
-            if upto is not None:
-                if upto.get(table) is None:
-                    continue
-                clauses, values = clauses + ["rowid<=?"], values + [upto[table]]
+            if bound is not None:
+                clauses, values = clauses + ["rowid<=?"], values + [bound]
             for row in self._index_rows(db, schema, table, columns, " AND " + " AND ".join(clauses), values):
                 if after is not None:
                     row["bridge_table"] = table
@@ -1144,6 +1163,17 @@ class Wechat41Adapter:
                         row["text"] = tx.query("SELECT c0 FROM " + schema.quote_table(table) + " WHERE rowid=?",
                                                (row["bridge_rowid"],), max_rows=1)[0]["c0"]
                 yield row
+        for table in tables:
+            above, bound = (after or {}).get(table), None if upto is None else upto.get(table)
+            if upto is not None and bound is None:
+                continue
+            if not terms:
+                yield from rows(table, above, bound)
+                continue
+            while (window := self._window(schema, table, above, bound))[0] is not None:
+                yield from rows(table, above, window[0])
+                yield {"bridge_table": table, "bridge_rowid": window[0], "bridge_mark": window[1]}
+                above = window[0]
 
     def _resolve_reply(self, reply, username):
         from .replies import resolve_replies

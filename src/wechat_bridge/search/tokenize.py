@@ -1,4 +1,5 @@
-"""NFKC/casefolded literal matching and the map from a normalized match back to the original text."""
+"""NFKC/casefolded literal matching, the map from a normalized match back to the original text, and the search prefilter."""
+import functools
 import unicodedata
 
 
@@ -50,3 +51,59 @@ def source_offset(text, normalized_offset):
             position += 1
             seen = True
     return len(text)
+
+
+# ---- search prefilter -----------------------------------------------------------------------------------------------
+# A text whose normalized form contains a character c holds c itself or a code point whose forms contain c (one of its
+# preimages). So a search can let SQL keep only the rows that contain one of them (instr) before Python normalizes the
+# rest. Composition can join a sequence into a new character, so only a character without any decomposition is chosen.
+
+# A query whose best character has more literal forms than this is not filtered: so many instr() calls cost more.
+MAX_FILTER_TERMS = 128
+
+
+def _forms(char):
+    """Every character that the normalized forms of one code point can hold, decomposed too: an over-approximation."""
+    folded = unicodedata.normalize('NFKD', char).casefold()
+    return (set(unicodedata.normalize('NFKD', folded)) | set(unicodedata.normalize('NFKD', normalize(char)))
+            | set(unicodedata.normalize('NFKD', char.casefold())) | set(normalize(char)))
+
+
+@functools.cache
+def _preimages():
+    """{c: the code points other than c whose forms hold c}; built once per process, in about 0.2 s.
+
+    A code point without a decomposition whose case folding is itself has no other form, so it is skipped.
+    Hangul syllables decompose by rule, not by table, so they are expanded too.
+    """
+    table, decomposition = {}, unicodedata.decomposition
+    for code in range(0x110000):
+        if 0xD800 <= code <= 0xDFFF:
+            continue
+        char = chr(code)
+        if not decomposition(char) and char.casefold() == char and not 0xAC00 <= code <= 0xD7A3:
+            continue
+        for part in _forms(char):
+            if part != char:
+                table.setdefault(part, set()).add(char)
+    return {part: frozenset(chars) for part, chars in table.items()}
+
+
+def filter_terms(normalized):
+    """Strings of which a text holds at least one if its normalized form contains `normalized`; None: no filter.
+
+    Takes the character of the normalized query with the fewest literal forms (itself and its preimages). Gives
+    None when no character qualifies (white space, control characters and characters with a decomposition do
+    not) or when the best one has more than MAX_FILTER_TERMS forms.
+    """
+    table, best = _preimages(), None
+    for char in sorted(set(normalized)):
+        if (char.isspace() or unicodedata.category(char) in ('Cc', 'Cs')
+                or unicodedata.normalize('NFKD', char) != char):
+            continue
+        terms = table.get(char, frozenset()) | {char}
+        if best is None or len(terms) < len(best):
+            best = terms
+    if best is None or len(best) > MAX_FILTER_TERMS:
+        return None
+    return tuple(sorted(best))
