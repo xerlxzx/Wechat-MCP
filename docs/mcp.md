@@ -106,7 +106,7 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 | `recent_messages` | `start` (required), `end`, `type`, `sender_id`, `order` (`desc`\|`asc`), `limit`, `cursor` | Messages of every conversation in a time window, newest first. See [Recent messages](#recent-messages) |
 | `get_context` | `message_id`, `before` (10), `after` (10) | A message plus at most 100 combined neighbors |
 | `list_attachments` | `message_id`, `kind` (`image`\|`file`), `representation` (`original`\|`thumbnail`), `availability`, `limit`, `cursor` | Attachment metadata; `local_unverified` means bytes not yet checked |
-| `list_missing_attachments` | `conversation_id`, `kind` (`image`\|`file`), `limit`, `cursor` | Original files and images that are not on this Mac, newest first. Each item holds the attachment, its message (time, type, a 240-character excerpt), the conversation and the sender, so the user can open it in WeChat to download it. The reply also holds `how_to_get` and `open_in_wechat` (helper state and CLI command) |
+| `list_missing_attachments` | `conversation_id`, `kind` (`image`\|`file`), `limit`, `cursor` | Original files and images that are not on this Mac, newest first. Each item holds the attachment, its message (time, type, a 240-character excerpt), the conversation and the sender, so the user can open it in WeChat to download it. The reply also holds `how_to_get` and `open_in_wechat` (helper state and CLI commands, including `fetch_command`) |
 | `get_attachment` | `attachment_id`, `representation` (`auto`\|`source`\|`decoded`), `max_bytes`, `offset` | Verified bytes plus metadata (hashes, labels, resource URI). Source replies also carry `offset`, `total_size` and `next_offset` |
 | `sql` | `query` (required), one of `database` or `conversation_id`, `raw` (`false`) | Rows of one read-only SQL statement on the source databases, with raw source values. See [SQL](#sql) |
 | `list_moments` | `author_id`, `query`, `start`, `end`, `limit`, `cursor` | Moments posts, newest first, with the newest 5 comments and first 10 likes of each. See [Moments](#moments) |
@@ -401,6 +401,86 @@ window it also counts the lists, the pressable rows, the rows with a line break
 and whether the window holds the recent-chat list. It also counts which
 space, line break and control characters the row texts hold, as code points
 such as `U+000A`. It prints no text.
+
+### Getting a missing original: CDN option or fetch
+
+The bridge has two ways to get an original that `list_missing_attachments`
+lists. Both are off by default, and both are untested on a real WeChat.
+
+- The [experimental CDN download](#experimental-cdn-download) asks the Tencent
+  CDN for the file from this Mac. WeChat plays no part. It works for images
+  and files, and as an MCP tool too.
+- `wechat-bridge fetch ATTACHMENT_ID` asks WeChat to download the file. It
+  opens the chat through the `offspace` path and presses the download control
+  of the file in that chat, as a person would click it. The bridge itself sends
+  no network request; WeChat downloads the file as it does after a click. It
+  works for files only, one attachment ID per call, and only from the CLI.
+
+`fetch` needs the helper on in the `offspace` mode
+(`wechat-bridge ui-automation on --mode offspace`) and Accessibility
+permission, like `reveal`. The steps:
+
+1. It checks the switch and the mode before it reads anything. Another mode
+   stops with `ui_automation_unverified` and reason `mode_not_offspace`.
+2. It reads the attachment live. An image or another kind stops with
+   `unsupported_kind`. A file that is already on this Mac stops with
+   `attachment_already_local`; read it with `get_attachment`.
+3. It opens the chat with the `offspace` steps above: one press on the row of
+   the chat in the recent-chat list. This marks the chat read in WeChat.
+4. It finds the one chat window whose header is the chat name, and the one
+   message list in it.
+5. It looks for the one message row that shows the file name. It uses the
+   same rule as the `offspace` row match: a label counts when it is the file
+   name, or the file name followed by a line break or tab. A space or any
+   other character after the name does not count. Case counts. Two rows with
+   the file name, or a label that starts with the file name and goes on in
+   another way, stop the helper with `ui_element_ambiguous`.
+6. It stops with `download_in_progress` when that row shows a progress
+   indicator or a cancel or pause control.
+7. It looks in that row for the one download control: a button with the
+   `AXPress` action whose labels are all `Download` or `下载`. A control with
+   an open, show or preview label never counts. The row itself is never
+   pressed, because its own press opens the file.
+8. It reads the row and the control again, then presses the control once. It
+   never presses again.
+9. It reads the attachment live once a second for up to 60 seconds, until the
+   original resolves and its size and digest match the message.
+
+On success it reports `status` `downloaded`, `confirmed` true, `availability`
+`original_available`, `new_window`, `focus_changed` and the conversation and
+message. The result never holds the file name or any row text. Read the file
+with `get_attachment`.
+
+`wechat-bridge fetch ATTACHMENT_ID --dry-run` runs every check and presses
+nothing, not even the chat row. Open the chat in its own window first, for
+example with `reveal`. It reports `status` `dry_run` when it finds exactly one
+download control. Run it once before the first real `fetch` on a new WeChat
+build.
+
+`fetch` is not an MCP tool in v0.3.0. It moves WeChat's chat list and presses
+controls in WeChat, so a person starts it from a terminal, as with `reveal`.
+
+Limits:
+
+- The download control labels are not verified on a real WeChat. If WeChat
+  names the control differently, `fetch` stops with
+  `download_control_missing` and presses nothing in the chat.
+- Only messages that WeChat has loaded in the chat window can be found. The
+  helper does not scroll. For an older message it stops with
+  `ui_element_not_found` and reason `file_not_in_loaded_messages`.
+- A file with the same name twice in the loaded messages stops the helper.
+- The chat window stays open on the WeChat Space. Close it there.
+- A large file can take longer than 60 seconds. The helper then stops with
+  `download_timeout`; check WeChat, then call `get_attachment` again. Do not
+  run `fetch` again while WeChat downloads.
+
+Diagnostic: `wechat-bridge ui-automation probe --chat` (helper on) is
+read-only. For each WeChat chat window it counts the roles, actions and lists,
+the message rows, the row shapes (role counts and the number of pressable
+controls), the controls by kind (`download`, `open`, `cancel`, `other`,
+`unlabeled`), the rows with exactly one download control, the rows with a
+download in progress and the separator characters in row labels as code
+points. It compares labels with the fixed words in memory and prints no text.
 
 ## SQL
 
@@ -910,6 +990,9 @@ Codes a tool call can return:
 | `key_coverage_incomplete`, `unsupported_build`, `source_unreadable` and other setup codes | The source cannot be opened; see [troubleshooting.md](troubleshooting.md) |
 | `content_too_large` | A reply or attachment exceeds a bound in [Limits](#limits) |
 | `sql_*` | A `sql` refusal; see [SQL](#sql) |
+| `unsupported_kind`, `attachment_already_local` | CLI `fetch` only: the attachment is not a file, or its original is already on this Mac |
+| `ui_element_not_found`, `ui_element_ambiguous` | CLI `fetch` only: no chat window, message list or file row was found, or more than one chat window, message list, file row or download control; `reason` names which |
+| `download_control_missing`, `download_in_progress`, `download_timeout` | CLI `fetch` only: the file row has no download control, WeChat already downloads it, or the file did not arrive within 60 seconds of the press |
 | `cdn_download_disabled` | `download_from_cdn` ran while the CDN option is off (the default) |
 | `cdn_fields_missing` | The message XML has no absolute download URL or no usable AES key |
 | `cdn_url_refused` | The URL or a DNS answer failed a check in [Experimental CDN download](#experimental-cdn-download) |

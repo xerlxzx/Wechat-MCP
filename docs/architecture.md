@@ -48,6 +48,7 @@ invariant; read it before editing the module.
 | `ui_automation.py` | Optional macOS Accessibility helper behind `reveal`; off by default, state in `ui-automation.json`. | none |
 | `offspace.py` | The `offspace` path of the helper: find WeChat's windows on any Space, press the one recent-chat row with the name, confirm the chat window. See [mcp.md](mcp.md#the-offspace-path). | none |
 | `macos_ax.py` | ctypes binding to the macOS Accessibility API for `offspace.py`: reads and `AXPress` only, through the private `_AXUIElementCreateWithRemoteToken`. | none |
+| `ax_fetch.py` | CLI `fetch`: open the chat through `offspace.py`, press the one checked download control of a missing file, confirm the file through a live read. See [mcp.md](mcp.md#getting-a-missing-original-cdn-option-or-fetch). | none |
 
 Shared foundation modules live in the `core/` package and import nothing above
 it. The top-level modules `cli.py` and `proof.py` sit above the layers they

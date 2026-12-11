@@ -728,6 +728,8 @@ The state directory defaults to `~/Library/Application Support/WechatBridge`
 | `send-unblock --conversation-id ID` | Allow sends to a chat again after an `unconfirmed` send, after you type `unblock` |
 | `ui-automation on\|off\|status\|probe [--mode background\|focus\|offspace] [--offspace]` | Turn the optional WeChat-opening helper on or off (off by default); `background` and `offspace` never take focus; on WeChat 4.2, or with WeChat on another Space, use `--mode offspace`; `probe` is a read-only diagnostic, and `probe --offspace` reads the windows that the `offspace` path uses |
 | `reveal MESSAGE_ID` | Open the conversation of a message in WeChat; needs the helper on and Accessibility permission |
+| `fetch ATTACHMENT_ID [--dry-run]` | Ask WeChat to download one missing original file: opens the chat and presses the file's download control once, then confirms the file through a live read. Files only; needs the helper on with `--mode offspace` and Accessibility permission; untested on a real WeChat. `--dry-run` presses nothing; see [docs/mcp.md](docs/mcp.md#getting-a-missing-original-cdn-option-or-fetch) |
+| `ui-automation probe --chat` | Read-only: count the message rows and controls of WeChat chat windows that `fetch` reads; prints no text |
 | `enable-cdn-download` | DANGER: turn on the experimental CDN download. Never tested on a real account. Works only in a terminal, after it shows the risks and you type the exact phrase |
 | `disable-cdn-download` | Turn the CDN download off. Needs no confirmation |
 | `cdn-download ATTACHMENT_ID [--output FOLDER]` | DANGER: download one missing original from the Tencent CDN as a new 0600 file (needs the option on; untested) |

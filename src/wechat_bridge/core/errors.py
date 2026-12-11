@@ -16,6 +16,10 @@ REFUSAL_REASONS = frozenset({"invalid_version", "no_baseline", "invalid_baseline
                              "not_present", "key_missing", "unsupported_schema", "unreadable"})
 # session_activity_unavailable: the SessionTable column that unread_only or sort="recent" needs is missing.
 REFUSAL_REASONS = REFUSAL_REASONS | frozenset({"unread_count_missing", "last_timestamp_missing"})
+# fetch (ax_fetch.py): the check that stopped the download through Accessibility.
+REFUSAL_REASONS |= {"mode_not_offspace", "file_name_unavailable", "chat_window_not_found", "chat_window_ambiguous",
+                    "message_list_not_found", "message_list_ambiguous", "file_not_in_loaded_messages",
+                    "file_row_ambiguous", "download_control_ambiguous"}
 
 
 class BridgeError(Exception):

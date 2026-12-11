@@ -60,6 +60,8 @@ In scope:
 - Anything that lets the optional `reveal` helper type message text, set a
   value in WeChat, press more than the one control it checked, or close, move
   or raise a WeChat window
+- Anything that lets `fetch` press a control other than the one download
+  control it checked, press a message row, or press more than once per call
 - Supply-chain issues in pinned dependencies or the SQLCipher build script
 
 Out of scope:
@@ -215,6 +217,19 @@ against such a process.
   account. It may not work, and it may break the WeChat terms of use. The
   message XML is untrusted, so the URL in it is checked before any request. A
   file it downloads comes from the network; treat it as untrusted.
+- `fetch` is untested on a real WeChat. Its download control labels
+  (`Download`, `下载`) are not verified. Run `fetch --dry-run` and
+  `ui-automation probe --chat` first on a new build.
+- `fetch` marks the chat read in WeChat, because it opens the chat. It leaves
+  the chat window open on the WeChat Space.
+- `fetch` and the `offspace` path of `reveal` never raise or activate WeChat.
+  WeChat or macOS can still bring WeChat to the front after a press. The
+  result then reports `focus_changed` true, and the helper presses nothing
+  more.
+- `fetch` matches the file row by file name. Two files with the same name in
+  the loaded messages stop it, but a file with the same name and other content
+  can be the one it finds. The live read afterwards checks size and digest
+  against the message, so a wrong file is never reported as downloaded.
 - **Retrieved content can try to steer your assistant.** A message can contain
   text written as instructions. Each returned record carries
   `"content_trust": "untrusted_external"`, but a client must act on that
