@@ -437,3 +437,53 @@ def test_a_new_row_that_takes_the_rowid_of_a_deleted_newest_row_is_found(tmp_pat
         assert reader.run("SELECT max(id) AS m FROM message_fts_v4_1_content")[0]["m"] == newest  # the rowid is taken again
     items = repository.search_messages("fresh", **filters)["items"]
     assert [i["excerpt"] for i in items] == ["fresh append"]
+
+
+def test_a_scan_cut_at_the_call_deadline_keeps_its_progress(tmp_path, monkeypatch):
+    """A call that ends at its hard deadline keeps the scan's place: no read of this call follows the cut."""
+    from wechat_bridge.core import budget
+    cfg, repository = alpha_case(tmp_path, monkeypatch)
+    real_rows, real_now, offset = Wechat41Adapter.text_index_rows, budget.now, [0.0]
+    monkeypatch.setattr(budget, "now", lambda: real_now() + offset[0])
+
+    def cut(self, **arguments):
+        for count, row in enumerate(real_rows(self, **arguments)):
+            if count == 2:
+                offset[0] += 20  # past this call's deadline, so the reader refuses any later statement of the call
+                raise BridgeError("call_timeout")
+            yield row
+    monkeypatch.setattr(Wechat41Adapter, "text_index_rows", cut)
+    outcomes = []
+    for _ in range(12):
+        with budget.call_budget(10):
+            try:
+                result = repository.search_messages("alpha", limit=10)
+                break
+            except BridgeError as error:
+                outcomes.append(error.code)
+    else:
+        pytest.fail(f"the scan did not complete: {outcomes}")
+    assert outcomes and set(outcomes) == {"index_building"}
+    assert [i["excerpt"] for i in result["items"]] == RANKED
+
+
+def test_a_row_replaced_right_after_the_scan_read_it_is_found(tmp_path, monkeypatch):
+    """The identity at the scan's place comes from the read that set the place, not from a later read."""
+    from tests.integration.test_kept_source import append_message
+    from tests.support.encrypted import Engine
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    real = LiveRepository._scan_above
+
+    def replaced_after(self, *args):
+        found = real(self, *args)
+        monkeypatch.setattr(LiveRepository, "_scan_above", real)
+        with Engine(cfg.account_root / "db_storage" / TEXT_INDEX) as writer:
+            newest = writer.run("SELECT max(id) AS m FROM message_fts_v4_1_content")[0]["m"]
+            writer.run(f"DELETE FROM message_fts_v4_1_content WHERE id={newest}")
+        append_message(cfg)
+        with Engine(cfg.account_root / "db_storage" / TEXT_INDEX) as reader:
+            assert reader.run("SELECT max(id) AS m FROM message_fts_v4_1_content")[0]["m"] == newest
+        return found
+    monkeypatch.setattr(LiveRepository, "_scan_above", replaced_after)
+    assert repository.search_messages("fresh")["items"] == []
+    assert [i["excerpt"] for i in repository.search_messages("fresh")["items"]] == ["fresh append"]

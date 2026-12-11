@@ -1109,32 +1109,39 @@ class Wechat41Adapter:
                 return
             cursor = rows[-1]["bridge_rowid"]
 
+    @staticmethod
+    def _row_identity(tx, schema, table, rowid):
+        """(local_id, session, sender, create_time) of the text-index row at rowid, or None when there is none."""
+        rows = tx.query("SELECT c1,c4,c5,c6 FROM " + schema.quote_table(table) + " WHERE rowid=?", (rowid,), max_rows=1)
+        return (rows[0]["c1"], rows[0]["c4"], rows[0]["c5"], rows[0]["c6"]) if rows else None
+
     def text_index_bounds(self):
-        """{content table: largest rowid, or None when it is empty} of WeChat's text index, in one read transaction."""
+        """{content table: (largest rowid, _row_identity of that row), or None when it is empty} of WeChat's text
+        index, in one read transaction."""
         db, schema, tables = self._text_index
+        found = {}
         with self._readers[TEXT_INDEX_DB].transaction() as tx:
-            found = {table: tx.query("SELECT max(rowid) AS high FROM " + schema.quote_table(table), max_rows=1)[0]["high"]
-                     for table in tables}
+            for table in tables:
+                high = tx.query("SELECT max(rowid) AS high FROM " + schema.quote_table(table), max_rows=1)[0]["high"]
+                found[table] = None if high is None else (high, self._row_identity(tx, schema, table, high))
             self.observations[db.database_id] = now_utc()
         return found
 
     def text_index_rows_at(self, places):
-        """{content table: (local_id, session, sender, create_time) of the row at that rowid, or None when it is gone}.
+        """{content table: _row_identity of the row at that rowid, or None when it is gone}.
 
         places maps content tables to rowids (a scan's place). One read transaction, one statement per table.
         """
         db, schema, tables = self._text_index
-        found = {}
         with self._readers[TEXT_INDEX_DB].transaction() as tx:
-            for table, rowid in places.items():
-                rows = tx.query("SELECT c1,c4,c5,c6 FROM " + schema.quote_table(table) + " WHERE rowid=?", (rowid,),
-                                max_rows=1) if table in tables else []
-                found[table] = (rows[0]["c1"], rows[0]["c4"], rows[0]["c5"], rows[0]["c6"]) if rows else None
+            found = {table: self._row_identity(tx, schema, table, rowid) if table in tables else None
+                     for table, rowid in places.items()}
             self.observations[db.database_id] = now_utc()
         return found
 
     def _window(self, schema, table, above, bound):
-        """(last rowid, rows) of the next TEXT_INDEX_WINDOW rows above `above` (None: from the start), up to bound."""
+        """(last rowid, rows, _row_identity of the last row) of the next TEXT_INDEX_WINDOW rows above `above`
+        (None: from the start), up to bound, in one read transaction."""
         clauses, values = (["rowid>?"], [above]) if above is not None else ([], [])
         if bound is not None:
             clauses, values = clauses + ["rowid<=?"], values + [bound]
@@ -1142,7 +1149,8 @@ class Wechat41Adapter:
             row = tx.query("SELECT max(r) AS e,count(*) AS n FROM (SELECT rowid AS r FROM " + schema.quote_table(table)
                            + (" WHERE " + " AND ".join(clauses) if clauses else "") + " ORDER BY rowid LIMIT ?)",
                            tuple(values) + (TEXT_INDEX_WINDOW,), max_rows=1)[0]
-        return row["e"], row["n"]
+            identity = None if row["e"] is None else self._row_identity(tx, schema, table, row["e"])
+        return row["e"], row["n"], identity
 
     def text_index_rows(self, *, sessions=None, senders=None, lower=None, upper=None, type_sql=None, after=None, upto=None,
                         terms=None):
@@ -1160,7 +1168,8 @@ class Wechat41Adapter:
         longer than TEXT_INDEX_FILTER_BYTES // len(terms) bytes is kept without the check. Such a
         read covers TEXT_INDEX_WINDOW rows of a table at a time, so each statement stays short, and after each
         window yields a mark {bridge_table, bridge_rowid: the last rowid it covered, bridge_mark: the number of
-        rows it covered}, so a scan keeps its place when no row passed. Use terms only with after.
+        rows it covered, bridge_at: _row_identity of that last row, read before the window's rows}, so a scan
+        keeps its place when no row passed. Use terms only with after.
         """
         if sessions == () or senders == ():
             return
@@ -1205,7 +1214,7 @@ class Wechat41Adapter:
                 continue
             while (window := self._window(schema, table, above, bound))[0] is not None:
                 yield from rows(table, above, window[0])
-                yield {"bridge_table": table, "bridge_rowid": window[0], "bridge_mark": window[1]}
+                yield {"bridge_table": table, "bridge_rowid": window[0], "bridge_mark": window[1], "bridge_at": window[2]}
                 above = window[0]
 
     def _resolve_reply(self, reply, username):

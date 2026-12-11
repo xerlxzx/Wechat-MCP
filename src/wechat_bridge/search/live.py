@@ -1009,25 +1009,25 @@ class LiveRepository:
             return None
         if scan['current'] == signature:
             return scan['candidates']
+        # scan['at'] holds the identity of the row at each place, read no later than the scan read that row, so a
+        # row deleted or replaced after it was read differs here, and one changed before it was read only costs
+        # a new scan.
         if scan['high'] and adapter.text_index_rows_at(scan['high']) != scan['at']:
             scan = scans[key] = {'identity': identity, 'high': {}, 'at': {}, 'candidates': [], 'tags': set(),
                                  'current': None, 'too_broad': False, 'used': scan['used']}
-        try:
-            return self._scan_above(adapter, scan, scans, sessions, senders, lower, upper, type, normalized, names, signature)
-        finally:
-            # The rows at the scan's place, so the next call sees whether one of them was deleted or replaced.
-            try:
-                scan['at'] = adapter.text_index_rows_at(scan['high']) if scan['high'] else {}
-            except BridgeError:
-                scan['identity'] = None  # unknown: the next call starts the scan again
+        return self._scan_above(adapter, scan, scans, sessions, senders, lower, upper, type, normalized, names, signature)
 
     def _scan_above(self, adapter, scan, scans, sessions, senders, lower, upper, type, normalized, names, signature):
-        """Read the index rows above the scan's place into its candidates (_search_scan); None when too broad."""
-        candidates, tags, high, tables = scan['candidates'], scan['tags'], scan['high'], {}
+        """Read the index rows above the scan's place into its candidates (_search_scan); None when too broad.
+
+        Each place in scan['high'] and its row identity in scan['at'] change together, from the same read.
+        """
+        candidates, tags, high, at, tables = scan['candidates'], scan['tags'], scan['high'], scan['at'], {}
         self._building = self._call
         others = sum(len(s['candidates']) for s in scans.values() if s is not scan)
         # The bound is read first, so a row that WeChat adds during the scan lies above it and is read next time.
-        bounds = adapter.text_index_bounds()
+        newest = adapter.text_index_bounds()
+        bounds = {table: None if found is None else found[0] for table, found in newest.items()}
         # SQL keeps only rows that hold a literal form of one query character (tokenize.filter_terms), so few rows
         # may come back: the budget is checked every SEARCH_CHECK_ROWS rows read, and at the end of each window of
         # rows that SQL covered once this call has covered SEARCH_CHECK_ROWS rows.
@@ -1036,7 +1036,7 @@ class LiveRepository:
                                            type_sql=RAW_TYPE_SQL.get(type), after=dict(high), upto=bounds,
                                            terms=filter_terms(normalized)):
             if row.get('bridge_mark'):
-                high[row['bridge_table']] = row['bridge_rowid']
+                high[row['bridge_table']], at[row['bridge_table']] = row['bridge_rowid'], row['bridge_at']
                 self._progress = self._call
                 covered += row['bridge_mark']
                 if covered >= SEARCH_CHECK_ROWS and budget.soft_expired():
@@ -1046,6 +1046,7 @@ class LiveRepository:
                 raise BridgeError('index_building')
             count += 1
             high[row['bridge_table']] = row['bridge_rowid']
+            at[row['bridge_table']] = (row['local_id'], row['session'], row['sender'], row['create_time'])
             self._progress = self._call
             username = names.get(row['session'])
             if username is None:
@@ -1065,14 +1066,14 @@ class LiveRepository:
             while others and len(candidates) + others > MAX_SEARCH_CANDIDATES:
                 others -= len(scans.pop(next(iter(scans)))['candidates'])  # least recently used; the current scan is last
             if len(candidates) > MAX_SEARCH_CANDIDATES:
-                scan.update(candidates=[], tags=set(), high={}, too_broad=True)
+                scan.update(candidates=[], tags=set(), high={}, at={}, too_broad=True)
                 self._building = None
                 return None
         candidates.sort(key=lambda c: c[0])  # new candidates were appended; a sorted run costs one pass
         # Every row up to each bound was read, also the rows that the filters dropped: the next scan starts above it.
-        for table, bound in bounds.items():
-            if bound is not None:
-                high[table] = max(bound, high.get(table, bound))
+        for table, found in newest.items():
+            if found is not None and found[0] >= high.get(table, found[0]):
+                high[table], at[table] = found
         scan['current'] = signature
         self._building = None  # complete: a later timeout in this call is outside any scan
         return candidates
