@@ -197,6 +197,61 @@ def test_each_refusal_in_the_chat_presses_only_the_chat_row(tmp_path, rows, expe
     assert not path.exists()
 
 
+def padded(*tail, pad=210):
+    """A file bubble whose download control comes first and whose later parts lie past ROW_ELEMENTS."""
+    return card(button("Download", label="download"), *(El("AXStaticText", value=f"x{i}") for i in range(pad)), *tail)
+
+
+def nested(leaf, levels):
+    for _ in range(levels):
+        leaf = El("AXGroup", leaf)
+    return leaf
+
+
+TOO_LARGE = {"error": "ui_element_ambiguous", "reason": "row_too_large"}
+
+
+@pytest.mark.parametrize("rows", [
+    (padded(button("Cancel")),),                                  # a cancel control past the element cap
+    (padded(button("Download", label="second")),),                # a second download control past the cap
+    (card(button("Download", label="download"), nested(El("AXProgressIndicator"), 7)),),  # progress past the depth
+    (download_card(), text_row("Synthetic caption"), El("AXGroup", *(text_row("x") for _ in range(120)))),
+])
+def test_a_row_too_large_to_read_whole_is_refused_before_the_download_press(tmp_path, rows):
+    case, aid, path = fetch_case(tmp_path)
+    ax = StepAX({50: main_window(*standard_rows())}, callbacks=(opens(*rows),))
+    assert error_of(lambda: run_fetch(case, aid, ax)) == TOO_LARGE
+    assert labels(ax) == ["target"]
+    assert not path.exists()
+
+
+def test_the_row_bounds_are_exact():
+    session = offspace._Session(FakeAX({}), Clock(), Clock().sleep)
+    # The card holds 3 elements before its controls: itself, the name and the size.
+    full = card(*(El("AXStaticText", value=f"x{i}") for i in range(ax_fetch.ROW_ELEMENTS - 3)))
+    nodes, truncated = ax_fetch._subtree(session, full)
+    assert (len(nodes), truncated) == (ax_fetch.ROW_ELEMENTS, False)
+    over = card(*(El("AXStaticText", value=f"x{i}") for i in range(ax_fetch.ROW_ELEMENTS - 2)))
+    assert ax_fetch._subtree(session, over)[1] is True
+    # The card is at depth 0 and its children at depth 1: a leaf at ROW_DEPTH is read, a child below it is not.
+    assert ax_fetch._subtree(session, card(nested(El("AXStaticText"), ax_fetch.ROW_DEPTH - 1)))[1] is False
+    assert ax_fetch._subtree(session, card(nested(El("AXStaticText"), ax_fetch.ROW_DEPTH)))[1] is True
+    # A message box is never read into, so its children never make a row too large.
+    assert ax_fetch._subtree(session, card(nested(El("AXTextArea", El("AXStaticText")), ax_fetch.ROW_DEPTH - 1)))[1] \
+        is False
+
+
+def test_a_row_at_the_bounds_still_downloads(tmp_path):
+    case, aid, path = fetch_case(tmp_path)
+    # 4 elements of the card and its control, ROW_DEPTH in the chain down to depth ROW_DEPTH, and the rest flat.
+    row = card(button("Download", label="download"), nested(El("AXStaticText", value="x"), ax_fetch.ROW_DEPTH - 1),
+               *(El("AXStaticText", value=f"x{i}") for i in range(ax_fetch.ROW_ELEMENTS - 4 - ax_fetch.ROW_DEPTH)))
+    assert ax_fetch._subtree(offspace._Session(FakeAX({}), Clock(), Clock().sleep), row)[1] is False
+    ax = StepAX({50: main_window(*standard_rows())}, callbacks=(opens(row), writes(path)))
+    assert run_fetch(case, aid, ax)["status"] == "downloaded"
+    assert labels(ax) == ["target", "download"]
+
+
 def test_the_pressable_bubble_itself_is_never_pressed_even_with_a_download_label(tmp_path):
     case, aid, _ = fetch_case(tmp_path)
     bubble = El("AXGroup", El("AXStaticText", value=FILE_NAME), description="Download", actions=("AXPress",),

@@ -13,7 +13,9 @@ non-network path next to the CDN option, and it is UNTESTED on a real WeChat. St
 5. Exactly one row of that list has a label that matches the file name by the offspace row rule
    (offspace._row_matches): the exact name, or the name followed by a line break or tab
    (offspace.ROW_SEPARATORS). Case counts; both sides are NFC. Any other label that starts with the
-   file name and goes on makes the match ambiguous.
+   file name and goes on makes the match ambiguous. Every row is read whole: a row with more than
+   ROW_ELEMENTS elements or deeper than ROW_DEPTH levels is refused (row_too_large), so no check below
+   decides on a partial view of a row.
 6. The row shows no download in progress: no progress indicator and no cancel or pause control.
 7. Exactly one control of that row is a download control: role AXButton, action AXPress, and every
    label it has is in DOWNLOAD_LABELS. The row itself is never pressed: its own press most likely
@@ -68,17 +70,29 @@ def _labels(session, element) -> list:
     return out
 
 
-def _subtree(session, row) -> list:
-    """(element, role) for the row and its descendants, depth and size bounded; editable controls are never read."""
-    nodes, stack = [], [(row, 0)]
+def _subtree(session, row) -> tuple:
+    """(nodes, truncated): (element, role) for the row and its descendants, depth and size bounded; editable
+    controls are never read. truncated is True when an element lies past ROW_ELEMENTS or ROW_DEPTH."""
+    nodes, stack, truncated = [], [(row, 0)], False
     while stack and len(nodes) < ROW_ELEMENTS:
         element, depth = stack.pop()
         role = session.ax.attribute(element, "AXRole")
         nodes.append((element, role))
-        if role in offspace.EDITABLE_ROLES or depth >= ROW_DEPTH:
+        if role in offspace.EDITABLE_ROLES:
             continue
-        children = session.ax.attribute(element, "AXChildren") or []
-        stack.extend((child, depth + 1) for child in reversed(children) if child is not None)
+        children = [child for child in session.ax.attribute(element, "AXChildren") or [] if child is not None]
+        if depth >= ROW_DEPTH:
+            truncated = truncated or bool(children)
+            continue
+        stack.extend((child, depth + 1) for child in reversed(children))
+    return nodes, truncated or bool(stack)
+
+
+def _row_nodes(session, row) -> list:
+    """The row's subtree; a row too large to read whole is refused, so no check decides on a partial view."""
+    nodes, truncated = _subtree(session, row)
+    if truncated:
+        raise BridgeError("ui_element_ambiguous", reason="row_too_large")
     return nodes
 
 
@@ -86,7 +100,7 @@ def _row_match(session, row, file_name: str) -> tuple:
     """(matches, near) for one row, by the offspace row rule: a label equals the file name, or starts with it
     and a line break or tab; near is a label that starts with the file name and goes on in any other way."""
     matches = near = False
-    for element, role in _subtree(session, row):
+    for element, role in _row_nodes(session, row):
         if role in offspace.EDITABLE_ROLES:
             continue
         for label in _labels(session, element):
@@ -116,7 +130,7 @@ def _control_kind(session, element, role) -> str | None:
 def _download_controls(session, row) -> tuple:
     """(download controls, in_progress) among the row's descendants; the row itself never counts."""
     controls, in_progress = [], False
-    for element, role in _subtree(session, row)[1:]:
+    for element, role in _row_nodes(session, row)[1:]:
         if role in PROGRESS_ROLES:
             in_progress = True
         kind = _control_kind(session, element, role)
@@ -331,7 +345,7 @@ def probe_chat_windows(ax=None, *, clock=time.monotonic, sleep=time.sleep) -> di
                     continue
                 rows += 1
                 pressable_rows += "AXPress" in session.ax.action_names(row)
-                subtree = _subtree(session, row)
+                subtree = _subtree(session, row)[0]
                 row_roles = Counter(role for _, role in subtree
                                     if isinstance(role, str) and offspace.AX_TOKEN.fullmatch(role))
                 kinds = [kind for el, role in subtree[1:] for kind in [_control_kind(session, el, role)] if kind]

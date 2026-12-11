@@ -434,7 +434,10 @@ permission, like `reveal`. The steps:
    name, or the file name followed by a line break or tab. A space or any
    other character after the name does not count. Case counts. Two rows with
    the file name, or a label that starts with the file name and goes on in
-   another way, stop the helper with `ui_element_ambiguous`.
+   another way, stop the helper with `ui_element_ambiguous`. It reads each
+   row whole. A row with more than 200 elements, or more than 6 levels below
+   the row, stops the helper with `ui_element_ambiguous` and reason
+   `row_too_large`.
 6. It stops with `download_in_progress` when that row shows a progress
    indicator or a cancel or pause control.
 7. It looks in that row for the one download control: a button with the
@@ -991,7 +994,7 @@ Codes a tool call can return:
 | `content_too_large` | A reply or attachment exceeds a bound in [Limits](#limits) |
 | `sql_*` | A `sql` refusal; see [SQL](#sql) |
 | `unsupported_kind`, `attachment_already_local` | CLI `fetch` only: the attachment is not a file, or its original is already on this Mac |
-| `ui_element_not_found`, `ui_element_ambiguous` | CLI `fetch` only: no chat window, message list or file row was found, or more than one chat window, message list, file row or download control; `reason` names which |
+| `ui_element_not_found`, `ui_element_ambiguous` | CLI `fetch` only: no chat window, message list or file row was found, or more than one chat window, message list, file row or download control, or a message row too large to read whole; `reason` names which |
 | `download_control_missing`, `download_in_progress`, `download_timeout` | CLI `fetch` only: the file row has no download control, WeChat already downloads it, or the file did not arrive within 60 seconds of the press |
 | `cdn_download_disabled` | `download_from_cdn` ran while the CDN option is off (the default) |
 | `cdn_fields_missing` | The message XML has no absolute download URL or no usable AES key |
