@@ -89,15 +89,15 @@ records a build as accepted:
   schemas, so a build that adds a table (for example, to move messages) is
   refused instead of reporting a stale archive as `ok`. Message tables match
   by pattern, so a new chat adds nothing. One exception: a new table in
-  `contact/contact.db`, `session/session.db` or `hardlink/hardlink.db` that
-  the bridge never reads is ignored, unless its name starts with `Msg` or
-  with the name of a table the bridge reads there, less any version number
-  (for example `contact_v2` or `file_hardlink_info_v5`, which may hold moved
-  data). WeChat 4.2.1 added such an ignorable table to `session/session.db`.
-  The table stays out of `adapter-schemas.json`, so each refresh finds it
-  again and reports it as `ignored_new_tables` (a count for each database, no
-  names) in `archive-status` and the `status` tool. A new table in a message
-  shard or in `message/message_resource.db` is still refused.
+  `session/session.db` that the bridge never reads is ignored, unless its
+  name starts with `Msg` or `SessionTable` (WeChat 4.2.1 added such a table).
+  If sessions moved to a new table, the message table of a new chat would map
+  to no conversation, and the refresh would still fail with
+  `message_table_mapping_incomplete`. The table stays out of
+  `adapter-schemas.json`, so later refreshes on an unlisted build find it
+  again and report it as `ignored_new_tables` (a count for each database, no
+  names) in `archive-status` and the `status` tool, until a listed build
+  records it. A new table in any other required database is still refused.
 - Every interpreted table (contacts, chat rooms and members, sessions, message
   resources, hard links, and each shard's `Name2Id` and message tables) has a
   shape (columns, declared types, primary key, rowid alias) that already

@@ -50,13 +50,14 @@ INTERPRETED_TABLES = {"contact/contact.db": frozenset(("contact", "chat_room", "
                       "message/message_resource.db": frozenset(("ChatName2Id", "MessageResourceInfo", "MessageResourceDetail")),
                       "hardlink/hardlink.db": frozenset(("dir2id", "file_hardlink_info_v4", "image_hardlink_info_v4")),
                       "message/message_<n>.db": frozenset(("Name2Id", "Msg_<hash>"))}
-# On the provisional path, a new table in one of these databases is ignored when the bridge never reads it:
-# WeChat adds such tables (4.2.1 added one to session.db) without moving the data the bridge reads. A new table
-# in a message shard or in message_resource.db, a table named like a message table or like a new version of an
-# interpreted table (contact_v2, file_hardlink_info_v5), and any change to an interpreted table still refuse.
-# An ignored table stays out of the saved schema record, so every later open finds and reports it again, and
-# versions without this rule still refuse it.
-IGNORABLE_TABLE_DATABASES = frozenset(("contact/contact.db", "session/session.db", "hardlink/hardlink.db"))
+# On the provisional path, a new table in session.db is ignored when the bridge never reads it: WeChat 4.2.1
+# added one without moving the data the bridge reads. If sessions moved to a new table, a new chat's message
+# table would map to no conversation and the import would still fail (message_table_mapping_incomplete). A new
+# table in any other required database, a table named like a message table or like SessionTable, and any
+# change to an interpreted table still refuse. An ignored table stays out of the saved schema record, so later
+# provisional opens find and report it again (until a listed build records it), and versions without this
+# rule still refuse it.
+IGNORABLE_TABLE_DATABASES = frozenset(("session/session.db",))
 CONTACT = {"id": "INTEGER", "username": "TEXT", "nick_name": "TEXT", "remark": "TEXT"}
 ROOM = {"id": "INTEGER", "username": "TEXT", "owner": "TEXT", "ext_buffer": "BLOB"}
 MEMBER = {"room_id": "INTEGER", "member_id": "INTEGER"}

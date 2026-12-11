@@ -11,16 +11,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 ### Changed
 
 - On a WeChat build that is not on the supported list, a new table in the
-  contact, session or hard-link database that the bridge never reads no
-  longer stops refreshes. WeChat 4.2.1 added such a table to the session
-  database, so 0.2.0 refused it with `unsupported_build` and `new_table`. The
-  table stays out of `adapter-schemas.json`, so versions without this rule
-  still refuse it, and `archive-status` and the `status` tool report it as
-  `ignored_new_tables`, a count for each database. A new table in a message
-  database or in `message/message_resource.db`, a table whose name starts
-  with `Msg` or looks like a new version of a table the bridge reads (for
-  example `contact_v2`), and any change to a table the bridge reads are still
-  refused.
+  session database that the bridge never reads no longer stops refreshes.
+  WeChat 4.2.1 added such a table, so 0.2.0 refused it with
+  `unsupported_build` and `new_table`. The table stays out of
+  `adapter-schemas.json`, so versions without this rule still refuse it, and
+  `archive-status` and the `status` tool report it as `ignored_new_tables`, a
+  count for each database. A new table in any other database, a session table
+  whose name starts with `Msg` or `SessionTable`, and any change to a table
+  the bridge reads are still refused.
   See `docs/compatibility.md`.
 
 ## [0.2.0] - 2026-12-10

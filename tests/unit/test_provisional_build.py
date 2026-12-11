@@ -401,6 +401,9 @@ def test_a_new_table_the_bridge_never_reads_is_ignored_and_reported_at_every_ope
     ("contact/contact.db", "CREATE TABLE contact_v2(id INTEGER PRIMARY KEY, username TEXT)"),
     ("session/session.db", "CREATE TABLE SessionTable2(username TEXT PRIMARY KEY)"),
     ("hardlink/hardlink.db", "CREATE TABLE file_hardlink_info_v5(md5 TEXT PRIMARY KEY)"),
+    ("contact/contact.db", "CREATE TABLE chatroom_v2(id INTEGER PRIMARY KEY, username TEXT)"),
+    ("contact/contact.db", "CREATE TABLE contact_label(id INTEGER PRIMARY KEY, name TEXT)"),
+    ("hardlink/hardlink.db", "CREATE TABLE media_hardlink_info_v5(md5 TEXT PRIMARY KEY)"),
 ])
 def test_a_new_table_that_could_hold_messages_is_still_refused(tmp_path, monkeypatch, relative, sql):
     cfg = baseline_case(tmp_path)
