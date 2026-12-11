@@ -63,10 +63,12 @@ MAX_FILTER_TERMS = 128
 
 
 def _forms(char):
-    """Every character that the normalized forms of one code point can hold, decomposed too: an over-approximation."""
-    folded = unicodedata.normalize('NFKD', char).casefold()
-    return (set(unicodedata.normalize('NFKD', folded)) | set(unicodedata.normalize('NFKD', normalize(char)))
-            | set(unicodedata.normalize('NFKD', char.casefold())) | set(normalize(char)))
+    """Every character that the normalized forms of one code point can hold, decomposed too: an over-approximation.
+
+    Its decomposed parts case folded (a part can end up in another composition) and its own normalized form.
+    """
+    return (set(unicodedata.normalize('NFKD', unicodedata.normalize('NFKD', char).casefold()))
+            | set(unicodedata.normalize('NFKD', normalize(char))))
 
 
 @functools.cache
