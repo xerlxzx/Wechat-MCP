@@ -115,6 +115,20 @@ def _bounded(value: str | None, limit: int = MAX_NOTICE_TEXT) -> str:
     return value
 
 
+def _one_line(value: str) -> str:
+    """The value as one line: control and line or paragraph separator characters become spaces, format characters
+    (bidi, zero-width, all of category Cf) are dropped, and whitespace runs collapse to one space. Linear time.
+    """
+    cleaned = []
+    for char in value:
+        category = unicodedata.category(char)
+        if category in ("Cc", "Zl", "Zp"):
+            cleaned.append(" ")
+        elif category != "Cf":
+            cleaned.append(char)
+    return " ".join("".join(cleaned).split())
+
+
 def _looks_like_element(value: str) -> bool:
     """True when the value starts with "<" and ends with ">", so it may be markup; a linear check that fails closed."""
     return value.startswith("<") and value.endswith(">")
@@ -156,23 +170,27 @@ def _link_labels(text: str) -> str:
 
 
 def readable(text: str | None) -> str:
-    """Notice text with in-notice action links reduced to their labels.
+    """Notice text as one line (see _one_line) with in-notice action links reduced to their labels.
 
-    Raises payload_too_large past MAX_NOTICE_TEXT characters, and unsupported_system_variant for an empty value,
-    one that may be wholly an element, or one that still holds an XML envelope or link markup, so raw XML never
-    becomes text.
+    The text can hold values that members chose (names, group names), so a line break in one never starts a line
+    that looks like a second notice. Raises payload_too_large past MAX_NOTICE_TEXT characters, and
+    unsupported_system_variant for an empty value, one that may be wholly an element, or one that still holds an XML
+    envelope or link markup, so raw XML never becomes text. The checks run after cleaning, so a dropped format
+    character cannot hide markup.
     """
-    value = _link_labels(_bounded(text)).strip()
+    value = _one_line(_link_labels(_bounded(text)))
     if not value or _looks_like_element(value) or ENVELOPE.search(value) or LEFTOVER_LINK.search(value):
         raise BridgeError("unsupported_system_variant")
     return value
 
 
-def _fill_template(content) -> str:
+def _fill_template(content) -> tuple[str, bool]:
     """Fill a sysmsgtemplate's template from its link_list in one pass over the template.
 
     Every placeholder needs exactly one link of a known kind whose names are all present; anything else raises
-    unsupported_system_template, so a name is never guessed. Output is bounded by MAX_NOTICE_TEXT characters.
+    unsupported_system_template, so a name is never guessed. Each member value is made one line (see _one_line)
+    before it is checked or used. Output is bounded by MAX_NOTICE_TEXT characters. Returns the text and whether it
+    holds a member-chosen value, which is true when any placeholder was filled.
     """
     template = _bounded(content.findtext("template"))
     links = {}
@@ -186,7 +204,7 @@ def _fill_template(content) -> str:
             raise BridgeError("unsupported_system_template")
         kind = link.get("type")
         if kind == "link_profile":
-            names = [_bounded(member.findtext("nickname"), MAX_NICKNAME).strip() for member in link.findall("memberlist/member")]
+            names = [_one_line(_bounded(member.findtext("nickname"), MAX_NICKNAME)) for member in link.findall("memberlist/member")]
             if not names or not all(names) or any(_looks_like_element(n) for n in names):
                 raise BridgeError("unsupported_system_template")
             separator = _bounded(link.findtext("separator")) or "、"
@@ -202,27 +220,34 @@ def _fill_template(content) -> str:
     size = sum(len(piece) if index % 2 == 0 else len(values[piece]) for index, piece in enumerate(pieces))
     if size > MAX_NOTICE_TEXT:
         raise BridgeError("payload_too_large")
-    return readable("".join(piece if index % 2 == 0 else values[piece] for index, piece in enumerate(pieces)))
+    filled = "".join(piece if index % 2 == 0 else values[piece] for index, piece in enumerate(pieces))
+    return readable(filled), bool(values)
 
 
-def system_text(data: bytes) -> str:
-    """Readable text of an XML system notice (local_type 10000 body starting with "<").
+def system_notice(data: bytes) -> tuple[str, bool]:
+    """Readable text of an XML system notice (local_type 10000 body starting with "<") and its member_text flag.
 
-    Supports recall notices (revokemsg) and filled templates (sysmsgtemplate). Raises unsupported_system_message for
-    a root other than sysmsg, unsupported_system_type for any other sysmsg type, and the parse_xml codes.
+    Supports recall notices (revokemsg) and filled templates (sysmsgtemplate). Recall text can name a member and
+    cannot be split from WeChat's own words, so it is always marked. Raises unsupported_system_message for a root
+    other than sysmsg, unsupported_system_type for any other sysmsg type, and the parse_xml codes.
     """
     root = parse_xml(data)
     if root.tag != "sysmsg":
         raise BridgeError("unsupported_system_message")
     kind = root.get("type")
     if kind == "revokemsg":
-        return readable(root.findtext("revokemsg/content"))
+        return readable(root.findtext("revokemsg/content")), True
     if kind == "sysmsgtemplate":
         content = root.find("sysmsgtemplate/content_template")
         if content is None:
             raise BridgeError("unsupported_system_template")
         return _fill_template(content)
     raise BridgeError("unsupported_system_type")
+
+
+def system_text(data: bytes) -> str:
+    """Readable text of an XML system notice; see system_notice."""
+    return system_notice(data)[0]
 
 
 def pat_text(title: str | None) -> str:
@@ -233,15 +258,7 @@ def pat_text(title: str | None) -> str:
     payload_too_large past MAX_NOTICE_TEXT characters and unsupported_pat_variant for an empty value or one that
     holds markup.
     """
-    value = _bounded(title)
-    cleaned = []
-    for char in value:
-        category = unicodedata.category(char)
-        if category in ("Cc", "Zl", "Zp"):
-            cleaned.append(" ")
-        elif category != "Cf":
-            cleaned.append(char)
-    value = " ".join("".join(cleaned).split())
+    value = _one_line(_bounded(title))
     if not value or _looks_like_element(value) or ENVELOPE.search(value) or LEFTOVER_LINK.search(value):
         raise BridgeError("unsupported_pat_variant")
     return value
@@ -255,12 +272,13 @@ def _is_username(head: str, username: str | None, shard_usernames) -> bool:
             and (head.startswith("wxid_") or head.endswith(("@chatroom", "@openim"))))
 
 
-def notice_text(text: str, kind: str, username: str | None, shard_usernames=()) -> str:
-    """Readable text of a local_type 10000 notice body.
+def notice_parts(text: str, kind: str, username: str | None, shard_usernames=()) -> tuple[str, bool]:
+    """Readable one-line text of a local_type 10000 notice body and its member_text flag.
 
     In a group, at most MAX_NOTICE_PREFIXES leading "name:\\n" lines that name a source username are removed. An
-    XML body is read by system_text; XML behind any other prefix raises unsupported_system_prefix; plain text goes
-    through readable.
+    XML body is read by system_notice; XML behind any other prefix raises unsupported_system_prefix; plain text goes
+    through readable. Plain text (for example a group rename) can hold member-chosen values that cannot be split
+    from WeChat's own words, so it is always marked.
     """
     body = text.lstrip(LEADING)
     for _ in range(MAX_NOTICE_PREFIXES if kind == "group" else 0):
@@ -269,10 +287,15 @@ def notice_text(text: str, kind: str, username: str | None, shard_usernames=()) 
             break
         body = rest.lstrip(LEADING)
     if body.startswith("<"):
-        return system_text(body.encode())
+        return system_notice(body.encode())
     if ENVELOPE.search(body):
         raise BridgeError("unsupported_system_prefix")
-    return readable(body)
+    return readable(body), True
+
+
+def notice_text(text: str, kind: str, username: str | None, shard_usernames=()) -> str:
+    """Readable one-line text of a local_type 10000 notice body; see notice_parts."""
+    return notice_parts(text, kind, username, shard_usernames)[0]
 
 
 def decode_message(row, source, identities) -> Message:
@@ -300,7 +323,7 @@ def decode_message(row, source, identities) -> Message:
         data = decode_payload(row.get("message_content"), row.get("WCDB_CT_message_content"))
         text = payload_text(data)
         if notice:
-            text = notice_text(text, kind, username, row.get("bridge_shard_usernames", ()))
+            text, member_text = notice_parts(text, kind, username, row.get("bridge_shard_usernames", ()))
         elif kind == "group" and ":\n" in text:
             prefix, rest = text.split(":\n", 1)
             if sender.status == "ok" and prefix == sender.source_username:
@@ -315,7 +338,8 @@ def decode_message(row, source, identities) -> Message:
                 codes.append(error.code)
         base_type = raw_type & 0xffffffff if type(raw_type) is int else None
         if notice:
-            message = replace(message, type="system", text=text)
+            # member_text: the text holds values that members chose, so it is never proof that WeChat wrote it.
+            message = replace(message, type="system", text=text, member_text=member_text)
         elif raw_type == 1:
             message = replace(message, type="text", text=text)
         elif base_type == 3:

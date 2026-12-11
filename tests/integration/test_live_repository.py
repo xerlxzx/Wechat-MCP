@@ -131,6 +131,10 @@ def test_system_and_pat_types_are_separate_and_exclude_other_messages(tmp_path, 
     notices, _ = pages(repository.get_messages, group, type="system", limit=1)
     assert [(i["source_type"], i["type"], i["text"], i["sender_id"]) for i in notices] == [
         ("10000", "system", "fictional-alice patted the group notice board", None)]
+    # Plain notice text can hold member-chosen values: the result says so. Other results never carry the key.
+    assert [i.get("member_text") for i in notices] == [True]
+    every = repository.get_messages(group, limit=100)["items"]
+    assert all("member_text" not in i for i in every if i["type"] != "system") and len(every) > len(notices)
     pats, _ = pages(repository.get_messages, group, type="pat", limit=1)
     assert [(i["source_type"], i["type"], i["text"]) for i in pats] == [
         (str((62 << 32) | 49), "pat", '"Alice" patted "Bob"'), ("49", "pat", '"Alice" patted "Bob"')]

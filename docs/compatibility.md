@@ -193,7 +193,7 @@ with keys saved before the update. Setup refuses 4.2.0 with
 
 | Area | Supported | Unsupported or explicit |
 | --- | --- | --- |
-| Messages | Text, Zstandard text, image, file, reply | System variants and unknown types stay as unsupported records |
+| Messages | Text, Zstandard text, image, file, reply, pat, system notices (plain, recall and group templates) | Other system notice kinds and unknown types stay as unsupported records |
 | Replies | Local originals resolve, including across shards | Unresolved references stay explicit; quoted names are content, not identity |
 | Groups | Recorded membership and group nicknames | Groups without recorded membership report it as unsupported |
 | Images | Static JPEG/PNG/WebP, legacy XOR, verified V1/V2 DAT; single-picture WXGF (to JPEG) when the `heif` extra or `ffmpeg` is installed | Animated, alpha WXGF, other HEVC; never replaced by a first frame |
