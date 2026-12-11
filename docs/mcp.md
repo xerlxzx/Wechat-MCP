@@ -109,6 +109,9 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 | `list_missing_attachments` | `conversation_id`, `kind` (`image`\|`file`), `limit`, `cursor` | Original files and images that are not on this Mac, newest first. Each item holds the attachment, its message (time, type, a 240-character excerpt), the conversation and the sender, so the user can open it in WeChat to download it. The reply also holds `how_to_get` and `open_in_wechat` (helper state and CLI command) |
 | `get_attachment` | `attachment_id`, `representation` (`auto`\|`source`\|`decoded`), `max_bytes`, `offset` | Verified bytes plus metadata (hashes, labels, resource URI). Source replies also carry `offset`, `total_size` and `next_offset` |
 | `sql` | `query` (required), one of `database` or `conversation_id`, `raw` (`false`) | Rows of one read-only SQL statement on the source databases, with raw source values. See [SQL](#sql) |
+| `list_moments` | `author_id`, `query`, `start`, `end`, `limit`, `cursor` | Moments posts, newest first, with the newest 5 comments and first 10 likes of each. See [Moments](#moments) |
+| `get_moment` | `moment_id` | One Moments post with every parsed like and comment |
+| `list_moment_notifications` | `moment_id`, `start`, `end`, `limit`, `cursor` | Rows of the account's Moments notification table (likes and comments on posts), newest first |
 | `download_from_cdn` | `attachment_id` | DANGER: experimental and untested, off by default. Downloads one missing original from the Tencent CDN into a new private file and returns its name, size and `sha256`. See [Experimental CDN download](#experimental-cdn-download) |
 
 Filter values: message `type` is one of `text`, `image`, `file`, `reply`,
@@ -239,6 +242,9 @@ contact row. Names are cut to 256 characters when they are read.
 | Metadata reply wire size | 1 MiB | `mcp/server.py` |
 | Binary reply wire size (base64 + metadata) | 12 MiB | `mcp/server.py` |
 | `sql` call | 200 rows, 8 MiB, 5 seconds, 65,536 characters of SQL | `adapters/sql.py` |
+| Moments post body read | 256 KiB; a larger post is reported as `oversize` | `adapters/moments.py` |
+| Moments index | 200,000 posts or notifications, 50,000,000 characters of post text | `search/moments.py` |
+| Moments page | 768 KiB of JSON; a page that reaches it ends early with a `next_cursor` | `search/moments.py` |
 
 Exceeding a content bound returns `content_too_large`. A source file larger
 than `max_bytes` (up to 200 MiB for files and 50 MiB for images) can be read
@@ -468,6 +474,75 @@ Each refusal has its own code, and each code has `next_action` `fix_request`:
 
 A busy or replaced database returns the same codes as other source reads, for
 example `source_busy` or `source_changed`.
+
+## Moments
+
+`list_moments`, `get_moment` and `list_moment_notifications` read WeChat's
+Moments database, `sns/sns.db`, at call time. The `sql` tool does not accept
+this database as a target.
+
+A post holds its text, the author's contact ID and display name, the time,
+the source content type code, a link title, and a media summary. Each media
+item has the source type code, `kind_inferred` (`image`, `video` or
+`unknown`, inferred from the code), width and height. A post also holds the
+venue name and city (`location.poi_name`, `location.city`), the private flag,
+and its likes and comments. Each like and comment has the person's contact ID,
+display name, source nickname and time; a comment also has its text and the
+contact it replies to. The bridge never copies media URLs, media keys,
+tokens, hashes, file sizes, coordinates or the street address out of the
+post. It never fetches media from the network, and it does not report media
+files. The text, names and venue come from other people: every post and
+notification carries `"content_trust": "untrusted_external"`.
+
+A comment or notification that WeChat marks as deleted keeps its time and
+author, but not its text. A post that cannot be parsed is still listed, with
+`text` `null`, a `parse_status` (`oversize`, `malformed` or `partial`) and
+`diagnostic_codes`. A post that has only a feed row and no body has
+`parse_status` `summary_only` and the feed summary as its text.
+`source_read_flag` and `source_unread_flag` are stored source values, not the
+state WeChat shows now.
+
+Posts and notifications are newest first, then by ID. Items without a valid
+time come last. `query` matches the post text as a literal substring, after
+the same normalization as message search. `start` and `end` need a timezone.
+In a notification, `kind_inferred` (`like`, `comment` or `unknown`) is
+inferred from the source type code, and `involves_me` is the source's
+`is_relative_me` flag.
+
+The server keeps a small index of the Moments database in memory: one entry
+per post or notification, with its time, ID, author and post text. It never
+writes this index to disk. Each page reads its rows again from the database,
+so a page shows each post as it is now. The index is built again when
+`sns.db` changes. A build that does not finish within one call returns an
+empty page with `scan_incomplete: true` and a `next_cursor`; call again with
+that cursor, and the build continues. `get_moment` returns `call_timeout` in
+that case; call it again.
+
+Moments are optional. A missing, keyless or unreadable `sns.db` fails only the
+three Moments tools, with `moments_unavailable` and a `reason`:
+
+| `reason` | Cause | `next_action` |
+| --- | --- | --- |
+| `not_present` | WeChat has not created `sns.db` yet | `ask_user` |
+| `key_missing` | No saved key opens `sns.db` | `run_verify_keys` |
+| `unreadable` | The saved key or the file does not open | `run_verify_keys` |
+| `unsupported_schema` | A Moments table lacks a column the bridge reads | `wait_for_project_update` |
+
+`verify-keys` adds the key from a saved master secret when it can. Its output
+holds a `moments` object with `available`, `error`, `reason` and
+`next_action`. When `sns.db` still has no working key, only that object says
+`ask_user_consent_for_setup` (or `wait_for_project_update` on a build that
+setup refuses). The top-level `next_action` of `verify-keys` ignores
+`sns.db`. A locked `sns.db` gives `source_busy`.
+
+Moments results never carry `key_coverage_incomplete`, because the Moments
+tools read no message shard.
+
+`status` holds `moments_status` (`available`, `not_present`, `key_missing`,
+`busy`, `unsupported_schema` or `unreadable`) and a `moments` object with
+`available`, `error`, `reason` and `next_action`. The `moments` object never
+changes the top-level `next_action`. It is `null` when the source cannot be
+opened at all.
 
 ## Experimental CDN download
 
@@ -825,6 +900,9 @@ Codes a tool call can return:
 | `source_busy`, `source_changed` | WeChat held a lock or replaced a database during the call, and two retries did not help. `source_busy` also comes when another call of the server held the source for the whole budget of this call |
 | `call_timeout`, `query_timeout` | The call budget or one statement's deadline ran out |
 | `text_index_unavailable` | Search cannot read WeChat's text index; `reason` says why |
+| `moments_unavailable` | The Moments tools cannot read `sns/sns.db`; `reason` says why. See [Moments](#moments) |
+| `moment_not_found` | The `moment_id` is not in WeChat's Moments database now |
+| `moments_feed_limit` | The Moments database holds more posts or notifications than the index bound in [Limits](#limits) |
 | `timeline_tie_limit` | More than 20,000 messages in the conversation share one time |
 | `invalid_sort`, `invalid_order` | `list_conversations` `sort` or `recent_messages` `order` is outside the listed values |
 | `start_required` | `recent_messages` was called without `start` |

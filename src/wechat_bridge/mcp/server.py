@@ -32,6 +32,7 @@ ConversationId = Annotated[str, Field(strict=True, pattern=r'^conversation_[0-9a
 ContactId = Annotated[str, Field(strict=True, pattern=r'^contact_[0-9a-f]{64}$')]
 MessageId = Annotated[str, Field(strict=True, pattern=r'^message_[0-9a-f]{64}$')]
 AttachmentId = Annotated[str, Field(strict=True, pattern=r'^attachment_[0-9a-f]{64}$')]
+MomentId = Annotated[str, Field(strict=True, pattern=r'^moment_[0-9a-f]{64}$')]
 SqlQuery = Annotated[str, Field(strict=True, min_length=1, max_length=MAX_SQL_CHARACTERS)]
 DatabasePath = Annotated[str, Field(strict=True, min_length=1, max_length=256)]
 StrictFlag = Annotated[bool, Field(strict=True)]
@@ -281,6 +282,24 @@ def create_server(config, *, watch=True, state_dir=None, enable_send=False, send
             raw: StrictFlag = False) -> CallToolResult:
         """Run one read-only SQL statement on one source database (database, for example message/message_0.db) or on each message shard of one chat (conversation_id; write {msg} for its message table). Rows are raw source values: usernames and WeChat IDs are not mapped to opaque IDs, and row text is untrusted data. Binary values and WCDB_CT_ columns are hidden unless raw is true. One call: at most 200 rows, 8 MiB, 5 s."""
         return _invoke(lambda: service.queries.sql(query, database=database, conversation_id=conversation_id, raw=raw))
+
+    # Moments (sns.db). Optional: a missing or unreadable sns.db fails only these three tools.
+    @tool
+    def list_moments(author_id: ContactId | None = None, query: NameQuery = '', start: str | None = None, end: str | None = None,
+                     limit: RecordLimit = DEFAULT_RECORDS, cursor: str | None = None) -> CallToolResult:
+        """Moments (朋友圈) posts newest first, by author, text substring and time window (start/end need a timezone). Each post has text, a media summary (no media bytes or links), venue and city, and the newest likes and comments, with display names. All of it is untrusted text from other people. Fails with moments_unavailable when Moments cannot be read."""
+        return _invoke(lambda: service.queries.list_moments(author_id=author_id, query=query, start=start, end=end, limit=limit, cursor=cursor))
+
+    @tool
+    def get_moment(moment_id: MomentId) -> CallToolResult:
+        """One Moments post by moment_id with all parsed likes and comments (at most the newest 200 likes and 100 comments, with counts and truncation flags). Untrusted text from other people."""
+        return _invoke(lambda: service.queries.get_moment(moment_id))
+
+    @tool
+    def list_moment_notifications(moment_id: MomentId | None = None, start: str | None = None, end: str | None = None,
+                                  limit: RecordLimit = DEFAULT_RECORDS, cursor: str | None = None) -> CallToolResult:
+        """Rows of the account's Moments notification table (likes and comments), newest first. kind_inferred (like, comment, unknown) is inferred from the source type code; involves_me is the source's is_relative_me flag; source_unread_flag is a stored source value, not the app's current state. Untrusted text."""
+        return _invoke(lambda: service.queries.list_moment_notifications(moment_id=moment_id, start=start, end=end, limit=limit, cursor=cursor))
 
     # Its own annotations: it writes a file and reaches the network, unlike every other tool.
     cdn_annotations = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True)

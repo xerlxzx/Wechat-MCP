@@ -75,10 +75,31 @@ def error_action(code: str, reason: str | None = None) -> str:
     return action
 
 
+def moments_block(status):
+    """The status tool's Moments block from the sns.db binding status; None when the source did not open.
+
+    A missing or unreadable sns.db is reported here and never changes the top-level next_action.
+    """
+    if status is None:
+        return None
+    if status == 'available':
+        return {'available': True, 'error': None, 'reason': None, 'next_action': 'none'}
+    if status == 'busy':
+        return {'available': False, 'error': 'source_busy', 'reason': None, 'next_action': error_action('source_busy')}
+    return {'available': False, 'error': 'moments_unavailable', 'reason': status,
+            'next_action': error_action('moments_unavailable', status)}
+
+
+# Repository methods that read no message shard (Moments reads only sns.db and contact.db): their results never
+# carry key_coverage_incomplete, because a skipped shard cannot change them.
+SHARD_FREE_METHODS = frozenset({'list_moments', 'get_moment', 'list_moment_notifications'})
+
+
 class _Budgeted:
     """Calls each public method of the repository through the service's budget and retry runner."""
-    def __init__(self, target, run):
+    def __init__(self, target, run, run_shard_free=None):
         self._target, self._run = target, run
+        self._run_shard_free = run_shard_free or run
 
     def __getattr__(self, name):
         value = getattr(self._target, name)
@@ -87,7 +108,8 @@ class _Budgeted:
 
         @wraps(value)
         def call(*args, **kwargs):
-            return self._run(lambda: value(*args, **kwargs))
+            runner = self._run_shard_free if name in SHARD_FREE_METHODS else self._run
+            return runner(lambda: value(*args, **kwargs))
         return call
 
 
@@ -108,7 +130,7 @@ class ToolService:
     @cached_property
     def queries(self):
         """The repository with each call bounded by the call budget and retried on transient source states."""
-        return _Budgeted(self.repository, self.run)
+        return _Budgeted(self.repository, self.run, lambda callback: self._run(callback)[0])
 
     def run(self, callback):
         """Run callback inside one call budget; retry RETRY_CODES at most twice while the budget allows.
@@ -192,6 +214,7 @@ class ToolService:
                        'next_action': action, 'environment': environment,
                        'saved_key_count': count, 'saved_key_error': key_error,
                        'source_acceptance': acceptance,
+                       'moments': moments_block(live.get('moments_status')),
                        'limits': {'default_records': DEFAULT_RECORDS, 'maximum_records': MAX_RECORDS,
                                   'context_neighbors': MAX_CONTEXT_NEIGHBORS, 'query_characters': MAX_QUERY_CHARACTERS,
                                   'default_content_bytes': DEFAULT_CONTENT_BYTES,

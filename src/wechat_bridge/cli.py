@@ -84,6 +84,30 @@ def keys_verified_action(cfg) -> str:
         return "none"
 
 
+def moments_key_block(inventory, coverage, state_dir: Path) -> dict:
+    """The verify-keys Moments block from the key status of sns.db: available, error, reason and next_action.
+
+    Only this block asks for a capture when sns.db has no working key after the master secret was tried.
+    """
+    from .adapters.moments import SNS_DB
+    status = next((item.status for db, item in zip(inventory.databases, coverage.databases)
+                   if db.relative_path == SNS_DB), None)
+    if status == "verified":
+        return {"available": True, "error": None, "reason": None, "next_action": "none"}
+    if status == "busy":
+        return {"available": False, "error": "source_busy", "reason": None, "next_action": for_error("source_busy")}
+    if status is None:
+        reason, action = "not_present", for_error("moments_unavailable", reason="not_present")
+    elif status in ("missing_key", "replaced", "key_or_format_mismatch"):
+        # Only a capture can add the key now.
+        reason, action = ("key_missing" if status == "missing_key" else "unreadable"), error_action("partial_coverage", state_dir)
+    elif status == "unsupported":
+        reason, action = "unreadable", for_error("unsupported_cipher_version")
+    else:
+        reason, action = "unreadable", for_error("source_unreadable")
+    return {"available": False, "error": "moments_unavailable", "reason": reason, "next_action": action}
+
+
 def setup_outcome_action(status: str, recovery_status: str, state_dir: Path) -> str:
     """Action for a setup run: recovery trouble first, then the capture status, else run_verify_keys."""
     for code in (recovery_status, status):
@@ -392,6 +416,8 @@ def main(argv: list[str] | None = None) -> int:
                     for db, item in zip(inventory.databases, coverage.databases)):
                 # The master secret could not add a key the tools need (the text index or a shard): only a capture can.
                 result["next_action"] = error_action("partial_coverage", args.state_dir)
+            # Moments are optional: sns.db never changes the top-level next_action, only its own block.
+            result["moments"] = moments_key_block(inventory, coverage, args.state_dir)
             print(json.dumps(result))
             return 0 if coverage.ready else 2
         else:

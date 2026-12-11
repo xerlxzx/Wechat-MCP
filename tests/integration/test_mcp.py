@@ -16,6 +16,8 @@ TOOLS = {'status', 'list_conversations', 'list_contacts', 'get_group', 'search_m
          'download_from_cdn'}
 # Unread counts, recency and recent_messages.
 TOOLS |= {'recent_messages'}
+# Moments.
+TOOLS |= {'list_moments', 'get_moment', 'list_moment_notifications'}
 
 
 async def exercise(client):
