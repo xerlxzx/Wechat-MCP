@@ -95,6 +95,32 @@ def test_index_building_comes_only_after_kept_progress_and_ends_by_repeating(tmp
     assert error is None and result["message"]["message_id"] == newest
 
 
+def test_a_timeout_after_a_completed_build_stays_call_timeout(tmp_path, monkeypatch):
+    # A busy chat adds a row before each call. The build reads it and completes; a later timeout in the
+    # same call has nothing to continue, so it must not tell the caller to repeat the call.
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    direct = conversation(repository, "direct")
+    newest = repository.get_messages(direct)["items"][-1]["message_id"]
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES(3,2003,1,1,1700000900,'Fresh',0)")
+    real = LiveRepository._scan_rows
+
+    def then_timeout(self, *args):
+        assert real(self, *args) is True and self._building is None
+        raise BridgeError("call_timeout")
+    monkeypatch.setattr(LiveRepository, "_scan_rows", then_timeout)
+    assert code(lambda: repository.get_context(newest)).code == "call_timeout"
+
+
+def test_a_growing_scan_drops_older_scans_to_keep_the_candidate_bound(tmp_path, monkeypatch):
+    from wechat_bridge.search import live
+    _, repository = alpha_case(tmp_path, monkeypatch)
+    monkeypatch.setattr(live, "MAX_SEARCH_CANDIDATES", 4)
+    repository.search_messages("alpha", start="2023-01-01T00:00:00Z")  # 4 candidates kept
+    repository.search_messages("alpha")  # a second scan that grows to 4: the first is dropped while it grows
+    scans = repository._caches["search_scans"]
+    assert len(scans) == 1 and sum(len(s["candidates"]) for s in scans.values()) <= 4
+
+
 def count_index_reads(monkeypatch):
     """Count the text-index rows that each search reads; returns the list of per-read row counts."""
     from wechat_bridge.adapters.wechat_4_1 import Wechat41Adapter

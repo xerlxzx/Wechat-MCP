@@ -55,7 +55,7 @@ SCAN_POINT_FILL = 'f' * 48
 CONTACT_DB, SESSION_DB = 'contact/contact.db', 'session/session.db'
 # Ranked search keeps the candidates of its text-index scans in memory, so a scan cut by the call budget goes
 # on in the next identical call and later pages rank without a new scan. At most SEARCH_SCANS scans are kept,
-# least recently used dropped first, and together at most MAX_SEARCH_CANDIDATES candidates (about 400 bytes
+# least recently used dropped first (also while a scan grows), and together at most MAX_SEARCH_CANDIDATES candidates (about 400 bytes
 # each, so about 40 MB). A single scan over that bound is dropped, and its search scans the message tables
 # instead, newest first.
 SEARCH_SCANS = 4
@@ -239,6 +239,7 @@ class LiveRepository:
         self._call, self._rounds = None, {}
         # The token of the last call that kept index or search scan progress for the next call (see _source).
         self._progress = None
+        self._building = None  # the call whose index build or search scan is unfinished right now
         # Key verification results per database file, reused across calls (source/keys.py).
         self._verified = VerificationCache()
         self._hmac = {'account': None, 'contact': {}, 'conversation': {}}
@@ -281,9 +282,11 @@ class LiveRepository:
                 # A key that stopped opening its database must be verified again on the next call.
                 if error.code in KEY_ERRORS:
                     self._verified.clear()
-                # The budget ran out after an index build or a search scan kept progress: the next identical
-                # call continues it, so the caller repeats the call instead of narrowing it.
-                if error.code == 'call_timeout' and self._progress is self._call:
+                # The budget ran out inside an unfinished index build or search scan, after this call kept
+                # progress: the next identical call continues it, so the caller repeats the call instead of
+                # narrowing it. A timeout after every build completed stays call_timeout, so a busy chat that
+                # adds a row before each call cannot turn a slow call into an endless repeat.
+                if error.code == 'call_timeout' and self._progress is self._call and self._building is self._call:
                     raise BridgeError('index_building') from None
                 raise
             finally:
@@ -426,6 +429,7 @@ class LiveRepository:
         # No signature until the scan completes: a call_timeout keeps the rows read so far, and the next call
         # resumes above each table's high-water local_id.
         rows.signature = None
+        self._building = self._call
         account = adapter.inventory.account_id
         where = None
         if kind == 'attachments':
@@ -465,6 +469,7 @@ class LiveRepository:
             rows.high[table] = high if seen is None else max(high or seen, seen)
             self._progress = self._call
         rows.signature = signature
+        self._building = None  # complete: a later timeout in this call is outside any build
         return True
 
     def _resources(self, adapter, *, force=None):
@@ -912,6 +917,8 @@ class LiveRepository:
         if scan['current'] == signature:
             return scan['candidates']
         candidates, tags, high, tables = scan['candidates'], scan['tags'], scan['high'], {}
+        self._building = self._call
+        others = sum(len(s['candidates']) for s in scans.values() if s is not scan)
         for count, row in enumerate(adapter.text_index_rows(sessions=sessions, senders=senders, lower=lower, upper=upper,
                                                             type_sql=RAW_TYPE_SQL.get(type), after=dict(high))):
             if count and count % SEARCH_CHECK_ROWS == 0 and budget.soft_expired():
@@ -933,11 +940,15 @@ class LiveRepository:
             created = row['create_time'] if valid_time(row['create_time']) else NO_TIME
             # Only the fields that rank and locate the candidate are kept, not its text.
             candidates.append(((position + 1, len(text), -created, tag), table, row['local_id'], row['local_type'], row['create_time']))
+            while others and len(candidates) + others > MAX_SEARCH_CANDIDATES:
+                others -= len(scans.pop(next(iter(scans)))['candidates'])  # least recently used; the current scan is last
             if len(candidates) > MAX_SEARCH_CANDIDATES:
                 scan.update(candidates=[], tags=set(), high={}, too_broad=True)
+                self._building = None
                 return None
         candidates.sort(key=lambda c: c[0])  # new candidates were appended; a sorted run costs one pass
         scan['current'] = signature
+        self._building = None  # complete: a later timeout in this call is outside any scan
         return candidates
 
     def _search(self, adapter, people, normalized, conversation, sender_id, lower, upper, type, limit, last, bound, accept, key):
