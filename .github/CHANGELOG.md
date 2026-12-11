@@ -90,8 +90,9 @@ interrupt, and makes several silent gaps visible. It is still experimental.
 - A new message no longer rebuilds the conversation list. The list is built
   again only when a chat is added, removed or moved in WeChat's session table,
   or when the contacts change; unread counts and times are read on each call
-  as before. On the synthetic account, `list_conversations` after a new
-  message took about 37 ms instead of 87 ms.
+  as before. The `observed_at` in each conversation's `sources` is the time
+  of that build, so it can be older than the call. On the synthetic account,
+  `list_conversations` after a new message took about 37 ms instead of 87 ms.
 - A new process reuses the schemas saved in `adapter-schemas.json` while the
   database file and its schema version are unchanged, instead of inspecting
   every database again. Each entry of that file now also holds the database's
