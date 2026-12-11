@@ -108,6 +108,9 @@ interrupt, and makes several silent gaps visible. It is still experimental.
   character: that character or a code point whose normalized form contains
   it. On the synthetic account the first search of a process took 2.7 to
   6.6 s in one call instead of 12 to 14 s in two calls; results are the same.
+  The table of these forms costs about 0.15 s and 8 MB to build once per
+  process. A search with fewer than 20,000 index rows to read does not build
+  it; while the table does not exist, such a search reads as in 0.3.0.
   A row longer than 16 KiB divided by the number of literal forms skips this
   check and goes to Python as before, so the check scans at most about 16 KiB
   of each row, however many forms the query has (most Latin letters have 40

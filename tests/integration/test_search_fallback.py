@@ -487,3 +487,16 @@ def test_a_row_replaced_right_after_the_scan_read_it_is_found(tmp_path, monkeypa
     monkeypatch.setattr(LiveRepository, "_scan_above", replaced_after)
     assert repository.search_messages("fresh")["items"] == []
     assert [i["excerpt"] for i in repository.search_messages("fresh")["items"]] == ["fresh append"]
+
+
+def test_a_small_read_does_not_build_the_filter_table(tmp_path, monkeypatch):
+    """The filter table costs about 0.15 s once per process; a scan of few rows reads them without it."""
+    from wechat_bridge.search import live, tokenize
+    monkeypatch.setattr(live, "SEARCH_FILTER_MIN_ROWS", 20000)
+    cfg, repository = alpha_case(tmp_path, monkeypatch)
+    tokenize._preimages.cache_clear()
+    small = [i["excerpt"] for i in repository.search_messages("alpha", limit=10)["items"]]
+    assert small == RANKED and not tokenize.filter_ready()
+    monkeypatch.setattr(live, "SEARCH_FILTER_MIN_ROWS", 0)
+    assert [i["excerpt"] for i in repository.search_messages("alpha one", limit=10)["items"]] == ["alpha one"]
+    assert tokenize.filter_ready()

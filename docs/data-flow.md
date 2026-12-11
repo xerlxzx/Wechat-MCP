@@ -125,7 +125,10 @@ into a second store. Up to v0.2.0 an import step filled a private archive;
   character (the character itself or a code point that normalizes to text
   containing it), read in windows of 2,000 rows. A row longer than 16 KiB
   divided by the number of those forms skips this check, so a long row costs
-  no more than reading it. Each search keeps its
+  no more than reading it. A search with fewer than 20,000 index rows to read
+  does not build the table of forms (about 0.15 s and 8 MB, once per process);
+  while that table does not exist, it reads without the check. Each search
+  keeps its
   place in the index in memory: a later call reads only the rows that WeChat
   added since, also when a filter such as one conversation drops them. If the
   row at that place is gone or holds another message (WeChat deleted its newest

@@ -46,7 +46,7 @@ from ..source.keys import KEY_ERRORS, VerificationCache, use_verification_cache
 from .cursor import binding, decode_live_cursor, encode_live_cursor
 from . import moments as feed
 from .query import CONTENT_TRUST, MAX_QUERY_BYTES, attachment_availability, public_record, query_text, timestamp, valid_id, valid_limit
-from .tokenize import filter_terms, normalize, source_offset
+from .tokenize import filter_ready, filter_terms, normalize, source_offset
 
 MESSAGE_TYPES = ('text', 'image', 'file', 'reply', 'unsupported', 'voice', 'video', 'system')
 # Types that a search reads from the message tables, not from WeChat's text index, newest first.
@@ -72,6 +72,9 @@ SEARCH_SCANS = 4
 MAX_SEARCH_CANDIDATES = 100000
 # A candidate scan reads at least this many index rows in each call before it stops near the deadline.
 SEARCH_CHECK_ROWS = 200
+# The SQL prefilter needs a table that costs about 0.15 s and 8 MB to build once per process. A scan that has
+# fewer index rows than this to read does not build it: Python reads those rows in about the same time.
+SEARCH_FILTER_MIN_ROWS = 20000
 # Failures after which the kept adapter closes, so the next call (and the service's retry) opens a fresh one.
 REOPEN_CODES = KEY_ERRORS | frozenset(('reader_closed', 'transaction_closed', 'nested_transaction', 'setup_required',
                                        'key_coverage_incomplete', 'unsupported_build'))
@@ -1028,13 +1031,15 @@ class LiveRepository:
         # The bound is read first, so a row that WeChat adds during the scan lies above it and is read next time.
         newest = adapter.text_index_bounds()
         bounds = {table: None if found is None else found[0] for table, found in newest.items()}
+        pending = sum(max(0, bound - high.get(table, 0)) for table, bound in bounds.items() if bound is not None)
+        terms = filter_terms(normalized) if filter_ready() or pending >= SEARCH_FILTER_MIN_ROWS else None
         # SQL keeps only rows that hold a literal form of one query character (tokenize.filter_terms), so few rows
         # may come back: the budget is checked every SEARCH_CHECK_ROWS rows read, and at the end of each window of
         # rows that SQL covered once this call has covered SEARCH_CHECK_ROWS rows.
         count = covered = 0
         for row in adapter.text_index_rows(sessions=sessions, senders=senders, lower=lower, upper=upper,
                                            type_sql=RAW_TYPE_SQL.get(type), after=dict(high), upto=bounds,
-                                           terms=filter_terms(normalized)):
+                                           terms=terms):
             if row.get('bridge_mark'):
                 high[row['bridge_table']], at[row['bridge_table']] = row['bridge_rowid'], row['bridge_at']
                 self._progress = self._call

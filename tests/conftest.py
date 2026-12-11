@@ -82,3 +82,13 @@ def no_real_accessibility(monkeypatch):
     def refuse():
         raise AssertionError("a test reached the real Accessibility layer")
     monkeypatch.setattr(offspace, "system_layer", refuse)
+
+
+@pytest.fixture(autouse=True)
+def search_filter_always_on(monkeypatch):
+    """Searches use the SQL prefilter however few index rows they read, so the synthetic cases test its SQL.
+
+    test_search_fallback's threshold test sets the real value.
+    """
+    from wechat_bridge.search import live
+    monkeypatch.setattr(live, "SEARCH_FILTER_MIN_ROWS", 0)

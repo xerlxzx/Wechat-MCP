@@ -91,6 +91,11 @@ def _preimages():
     return {part: frozenset(chars) for part, chars in table.items()}
 
 
+def filter_ready():
+    """True once this process has built the table that filter_terms reads (its first build costs about 0.15 s)."""
+    return _preimages.cache_info().currsize > 0
+
+
 def filter_terms(normalized):
     """Strings of which a text holds at least one if its normalized form contains `normalized`; None: no filter.
 
