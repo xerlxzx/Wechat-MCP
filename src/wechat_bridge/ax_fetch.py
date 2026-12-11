@@ -6,7 +6,11 @@ non-network path next to the CDN option, and it is UNTESTED on a real WeChat. St
 1. The switch is on and the mode is offspace, before any read.
 2. A live read of the attachment: it is a file (else unsupported_kind) whose original does not
    resolve on this Mac (else attachment_already_local). The conversation name and the file name
-   come from the same live source.
+   come from the same live source. WeChat gets only the name, so the name must be safe and unique by
+   the send path's rules (send/names.py): no character that can hide or reorder text (else
+   chat_name_unsafe), and no other contact or conversation whose display name, remark or nickname
+   has the same look-alike skeleton (else chat_name_ambiguous). Both are checked before any
+   Accessibility call.
 3. The offspace reveal (offspace.reveal_offspace) presses the chat's recent-chat row once and
    confirms its chat window.
 4. Exactly one chat window shows the chat name, and it holds exactly one message list.
@@ -264,7 +268,8 @@ def fetch(config, attachment_id: str, *, ax=None, service=None, clock=time.monot
 
     Raises ui_automation_disabled, or ui_automation_unverified with reason mode_not_offspace, before any
     read. Then unsupported_kind, attachment_already_local, attachment_unavailable,
-    conversation_name_unavailable or a live-read code; then the offspace and fetch Accessibility codes;
+    conversation_name_unavailable or a live-read code; then ui_element_ambiguous with reason chat_name_unsafe
+    or chat_name_ambiguous, before any Accessibility call; then the offspace and fetch Accessibility codes;
     after the press, download_timeout. ax replaces the Accessibility layer (tests pass a fake).
     """
     from .search.query import CONTENT_TRUST
@@ -288,6 +293,13 @@ def fetch(config, attachment_id: str, *, ax=None, service=None, clock=time.monot
     name = service.queries.get_conversation(message["conversation_id"]).get("display_name")
     if not name:
         raise BridgeError("conversation_name_unavailable")
+    # WeChat is given only the chat name, so it must name one chat: the send path's name checks, before any press.
+    from .send.names import unsafe_name
+    from .send.recipient import resolve_recipient
+    if unsafe_name(name):
+        raise BridgeError("ui_element_ambiguous", reason="chat_name_unsafe")
+    if resolve_recipient(config, message["conversation_id"], repository=service.queries).name_count != 1:
+        raise BridgeError("ui_element_ambiguous", reason="chat_name_ambiguous")
     if not ref.original_filename:
         raise BridgeError("ui_element_not_found", reason="file_name_unavailable")
     pressed = press_download(name, ref.original_filename, ax, clock=clock, sleep=sleep, dry_run=dry_run)

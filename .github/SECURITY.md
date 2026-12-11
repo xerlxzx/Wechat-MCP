@@ -226,6 +226,10 @@ against such a process.
   WeChat or macOS can still bring WeChat to the front after a press. The
   result then reports `focus_changed` true, and the helper presses nothing
   more.
+- `fetch` gives WeChat only the chat name. It stops before any press when
+  another contact or chat has the same name, or a look-alike of it, as
+  display name, remark or nickname, or when the name holds a character that
+  can hide or reorder text.
 - `fetch` matches the file row by file name. Two files with the same name in
   the loaded messages stop it, but a file with the same name and other content
   can be the one it finds. The live read afterwards checks size and digest

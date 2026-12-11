@@ -252,6 +252,46 @@ def test_a_row_at_the_bounds_still_downloads(tmp_path):
     assert labels(ax) == ["target", "download"]
 
 
+def contact_sql(case, statement):
+    from tests.support.encrypted import Engine
+    with Engine(case.config.account_root / "db_storage/contact/contact.db") as writer:
+        writer.run(statement)
+
+
+@pytest.mark.parametrize("statement", [
+    "INSERT INTO contact VALUES(4,'fictional-carol','Carol','Fictional group')",   # remark, no chat
+    "INSERT INTO contact VALUES(4,'fictional-carol','Fictional group','Carol')",   # nickname, no chat
+    "INSERT INTO contact VALUES(4,'fictional-carol','Fictional group ','')",       # a look-alike: trailing space
+    "INSERT INTO contact VALUES(4,'fictional-carol','fictional GROUP','')",        # a look-alike: case
+])
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_chat_name_that_another_contact_holds_is_refused_before_any_ax_access(tmp_path, statement, dry_run):
+    case, aid, path = fetch_case(tmp_path)
+    contact_sql(case, statement)
+    ax = StepAX({50: main_window(*standard_rows()), 60: file_window(download_card())},
+                callbacks=(opens(download_card()), writes(path)))
+    assert error_of(lambda: run_fetch(case, aid, ax, dry_run=dry_run)) == \
+        {"error": "ui_element_ambiguous", "reason": "chat_name_ambiguous"}
+    assert ax.calls == [] and ax.reads == [] and not path.exists()
+
+
+def test_an_unrelated_contact_does_not_make_the_chat_name_ambiguous(tmp_path):
+    case, aid, path = fetch_case(tmp_path)
+    contact_sql(case, "INSERT INTO contact VALUES(4,'fictional-carol','Fictional group two','Carol')")
+    ax = StepAX({50: main_window(*standard_rows())}, callbacks=(opens(download_card()), writes(path)))
+    assert run_fetch(case, aid, ax)["status"] == "downloaded"
+    assert labels(ax) == ["target", "download"]
+
+
+@pytest.mark.parametrize("name", ["Fictional\u202egroup", "Fictional group\u200b", "Fictional\u2028group"])
+def test_a_chat_name_with_a_hidden_or_reordering_character_is_refused_before_any_ax_access(tmp_path, name):
+    case, aid, path = fetch_case(tmp_path)
+    contact_sql(case, f"UPDATE contact SET nick_name='{name}' WHERE username='fictional-room@chatroom'")
+    ax = StepAX({50: main_window(*standard_rows())}, callbacks=(opens(download_card()), writes(path)))
+    assert error_of(lambda: run_fetch(case, aid, ax)) == {"error": "ui_element_ambiguous", "reason": "chat_name_unsafe"}
+    assert ax.calls == [] and ax.reads == [] and not path.exists()
+
+
 def test_the_pressable_bubble_itself_is_never_pressed_even_with_a_download_label(tmp_path):
     case, aid, _ = fetch_case(tmp_path)
     bubble = El("AXGroup", El("AXStaticText", value=FILE_NAME), description="Download", actions=("AXPress",),

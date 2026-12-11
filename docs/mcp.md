@@ -424,7 +424,14 @@ permission, like `reveal`. The steps:
    stops with `ui_automation_unverified` and reason `mode_not_offspace`.
 2. It reads the attachment live. An image or another kind stops with
    `unsupported_kind`. A file that is already on this Mac stops with
-   `attachment_already_local`; read it with `get_attachment`.
+   `attachment_already_local`; read it with `get_attachment`. It also checks
+   the chat name, because WeChat gets only the name. A name that another
+   contact or chat also has, as display name, remark or nickname, stops the
+   helper with `ui_element_ambiguous` and reason `chat_name_ambiguous`. Names
+   that differ only in case, spaces or invisible characters count as the same
+   name. A name with a character that can hide or reorder text stops it with
+   reason `chat_name_unsafe`. These are the same rules as for
+   `send_message`.
 3. It opens the chat with the `offspace` steps above: one press on the row of
    the chat in the recent-chat list. This marks the chat read in WeChat.
 4. It finds the one chat window whose header is the chat name, and the one
@@ -994,7 +1001,7 @@ Codes a tool call can return:
 | `content_too_large` | A reply or attachment exceeds a bound in [Limits](#limits) |
 | `sql_*` | A `sql` refusal; see [SQL](#sql) |
 | `unsupported_kind`, `attachment_already_local` | CLI `fetch` only: the attachment is not a file, or its original is already on this Mac |
-| `ui_element_not_found`, `ui_element_ambiguous` | CLI `fetch` only: no chat window, message list or file row was found, or more than one chat window, message list, file row or download control, or a message row too large to read whole; `reason` names which |
+| `ui_element_not_found`, `ui_element_ambiguous` | CLI `fetch` only: no chat window, message list or file row was found, or more than one chat window, message list, file row or download control, a message row too large to read whole, or a chat name that is not unique or holds a hidden character; `reason` names which |
 | `download_control_missing`, `download_in_progress`, `download_timeout` | CLI `fetch` only: the file row has no download control, WeChat already downloads it, or the file did not arrive within 60 seconds of the press |
 | `cdn_download_disabled` | `download_from_cdn` ran while the CDN option is off (the default) |
 | `cdn_fields_missing` | The message XML has no absolute download URL or no usable AES key |
