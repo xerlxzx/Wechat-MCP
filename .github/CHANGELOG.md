@@ -72,8 +72,9 @@ interrupt, and makes several silent gaps visible. It is still experimental.
   chat, shard or replaced database still shows on the next call; the fresh
   source keeps the connections of files that did not change. A source that
   found a database busy or unreadable is not kept, so the next call checks the
-  keys again. Warm calls on
-  a large synthetic account took a few milliseconds instead of about 100.
+  keys again; while a database stays unreadable, each call opens a fresh
+  source, as 0.3.0 did. Warm calls on a large synthetic account took a few
+  milliseconds instead of about 100.
 - The in-memory schema cache keys on the schema version, not on the size and
   time of the `-wal` file, so a new message no longer causes a schema
   inspection.
@@ -108,8 +109,9 @@ interrupt, and makes several silent gaps visible. It is still experimental.
   it. On the synthetic account the first search of a process took 2.7 to
   6.6 s in one call instead of 12 to 14 s in two calls; results are the same.
   A row longer than 16 KiB divided by the number of literal forms skips this
-  check and goes to Python as before, so a query with many forms (most Latin
-  letters have 40 to 125) never costs more than reading the row. An index row
+  check and goes to Python as before, so the check scans at most about 16 KiB
+  of each row, however many forms the query has (most Latin letters have 40
+  to 125). An index row
   that is not valid UTF-8 now stops a search only when it holds such a form or
   is longer than that limit.
 
