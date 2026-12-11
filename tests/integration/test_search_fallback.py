@@ -4,6 +4,7 @@ from tests.integration.test_live_repository import (COLUMNS, budget_per_call, co
 from tests.integration.test_shard_key_gap import drop_key
 from tests.support.golden import DIRECT_TABLE
 from tests.support.live import TEXT_INDEX, add_text_index, sync_text_index
+from wechat_bridge.core.errors import BridgeError
 from wechat_bridge.search.live import LiveRepository
 
 
@@ -84,3 +85,105 @@ def test_index_building_comes_only_after_kept_progress_and_ends_by_repeating(tmp
     assert code(lambda: call(lambda: cold.get_context(newest))).code == "index_building"
     result, error = until_done(call, lambda: cold.get_context(newest, before=0, after=0))
     assert error is None and result["message"]["message_id"] == newest
+
+
+def count_index_reads(monkeypatch):
+    """Count the text-index rows that each search reads; returns the list of per-read row counts."""
+    from wechat_bridge.adapters.wechat_4_1 import Wechat41Adapter
+    real, reads = Wechat41Adapter.text_index_rows, []
+
+    def counted(self, **arguments):
+        reads.append(0)
+        for row in real(self, **arguments):
+            reads[-1] += 1
+            yield row
+    monkeypatch.setattr(Wechat41Adapter, "text_index_rows", counted)
+    return reads
+
+
+
+def follow(call, first, *args, **arguments):
+    """Items of the first page plus every page after it, following next_cursor."""
+    items, result = list(first["items"]), first
+    while result["next_cursor"] is not None:
+        result = call(*args, **arguments, cursor=result["next_cursor"])
+        items += result["items"]
+    return items
+
+
+RANKED = ["alpha two", "alpha one", "ALPHA four", "alpha three"]  # position, then length, then newest first
+
+
+def test_ranked_search_continues_its_candidate_scan_across_calls(tmp_path, monkeypatch):
+    from wechat_bridge.search import live
+    cfg, repository = alpha_case(tmp_path, monkeypatch)
+    reads = count_index_reads(monkeypatch)
+    complete, _ = pages(repository.search_messages, "alpha", limit=1)
+    assert [i["excerpt"] for i in complete] == RANKED
+    rows = reads[0]  # every index row: the search has no SQL filter
+    del reads[:]
+    cold = LiveRepository(cfg, adapter_factory=factory)
+    with monkeypatch.context() as patch:
+        patch.setattr(live, "SEARCH_CHECK_ROWS", 1)
+        patch.setattr(live.budget, "soft_expired", lambda: True)
+        calls = 0
+        while True:
+            calls += 1
+            try:
+                first = cold.search_messages("alpha", limit=1)
+                break
+            except BridgeError as error:
+                assert error.code == "index_building" and calls <= rows
+    # Each cut call kept one row and fetched one more that it did not use; no kept row was read again.
+    assert rows > 2 and calls == rows and sum(reads) == rows + calls - 1
+    assert first["search_source"] == "text_index"
+    # Later pages rank from the kept candidates and read no index row again.
+    del reads[:]
+    items = follow(cold.search_messages, first, "alpha", limit=1)
+    assert sum(reads) == 0 and without_times(items) == without_times(complete)
+
+
+def test_a_cut_candidate_scan_ends_with_index_building_and_reads_only_new_rows_later(tmp_path, monkeypatch):
+    from wechat_bridge.adapters.wechat_4_1 import Wechat41Adapter
+    cfg, repository = alpha_case(tmp_path, monkeypatch)
+    real = Wechat41Adapter.text_index_rows
+
+    def cut(self, **arguments):
+        for count, row in enumerate(real(self, **arguments)):
+            if count == 2:
+                raise BridgeError("call_timeout")  # a statement hit the call deadline after two kept rows
+            yield row
+    with monkeypatch.context() as patch:
+        patch.setattr(Wechat41Adapter, "text_index_rows", cut)
+        assert code(lambda: repository.search_messages("alpha")).code == "index_building"
+    reads = count_index_reads(monkeypatch)
+    result = repository.search_messages("alpha", limit=10)
+    assert [i["excerpt"] for i in result["items"]] == RANKED
+    rows = reads[0]
+    # A new message changes message_fts.db: WeChat appends its row, and the next call reads only that row.
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES(8,2008,1,1,1700001500,'alpha',0)")
+    write(cfg, TEXT_INDEX, "INSERT INTO message_fts_v4_1_content(c0,c1,c2,c3,c4,c5,c6) SELECT 'alpha',8,NULL,1,c4,c5,1700001500"
+          " FROM (SELECT * FROM message_fts_v4_0_content UNION ALL SELECT * FROM message_fts_v4_1_content) WHERE c0='alpha one'")
+    del reads[:]
+    result = repository.search_messages("alpha", limit=10)
+    assert [i["excerpt"] for i in result["items"]] == ["alpha"] + RANKED and reads == [1]
+    assert rows > 1
+
+
+def test_the_candidate_bound_drops_old_scans_and_scans_the_message_tables_when_one_search_is_too_broad(tmp_path, monkeypatch):
+    from wechat_bridge.search import live
+    _, repository = alpha_case(tmp_path, monkeypatch)
+    for query in ("one", "two", "three", "four", "alpha"):
+        repository.search_messages(query)
+    assert len(repository._caches["search_scans"]) == live.SEARCH_SCANS
+    ranked = repository.search_messages("alpha", limit=1)
+    monkeypatch.setattr(live, "MAX_SEARCH_CANDIDATES", 3)
+    broad = repository.search_messages("alpha", start="2023-01-01T00:00:00Z")  # a new scan, with 4 candidates
+    assert (broad["search_source"], broad["diagnostic_codes"]) == ("message_scan", ["search_candidate_limit"])
+    assert [i["excerpt"] for i in broad["items"]] == NEWEST_FIRST
+    assert "text_index_status" not in broad
+    # Kept scans fit the bound, and none holds the dropped candidates.
+    assert sum(len(s["candidates"]) for s in repository._caches["search_scans"].values()) <= 3
+    # A ranked cursor of a search that became too broad cannot go on.
+    repository._caches["search_scans"].clear()
+    assert code(lambda: repository.search_messages("alpha", limit=1, cursor=ranked["next_cursor"])).code == "cursor_expired"

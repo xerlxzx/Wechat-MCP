@@ -125,6 +125,20 @@ message, so a stale index entry is never returned. Each page holds
 `search_source`: `text_index` when the candidates came from this index, or
 `message_scan` when the search read the message tables instead.
 
+Ranking needs every candidate, so the server reads all matching index rows
+before it returns the first page. It keeps the candidates in memory, never
+their text, under a digest of the query and filters. On a large account one
+call may not read every row. The call then returns `index_building`, and the
+next call with the same query and filters goes on from the last row read.
+Repeat the call until it returns a page. Later pages, and the same search
+again, use the kept candidates and read only the index rows that WeChat added
+since. The server keeps the candidates of 4 searches, at most 100,000 in all.
+A search with more candidates than that scans the message tables instead:
+its page holds `search_source: "message_scan"` and `diagnostic_codes:
+["search_candidate_limit"]`. Add a filter or a longer query to rank it. A
+page never shows a ranked result from an unfinished read, so the ranking of a
+complete result does not change.
+
 The index needs its key in `keys.json`. When the index cannot be read for a
 reason other than a busy lock, search scans the message tables. It decodes
 each message and keeps the messages whose text holds the query, with the same
@@ -145,7 +159,8 @@ with `scan_incomplete: true` is normal.
 
 A cursor stays with the source that issued it. A `message_scan` cursor goes on
 with the scan when the index comes back. A `text_index` cursor after the index
-became unreadable returns `cursor_expired`; start again without a cursor.
+became unreadable, or after the search passed the candidate bound, returns
+`cursor_expired`; start again without a cursor.
 
 Timelines, context and attachments do not need the index. A search with
 `type` `system` or `pat` always reads system notices or pats from the message
@@ -255,6 +270,7 @@ contact row. Names are cut to 256 characters when they are read.
 | Retries of `source_busy` and `source_changed` | 2, only while 1.5 seconds of the budget remain | `mcp/service.py` |
 | Messages with the same time in one conversation | 20,000 | `search/live.py` |
 | Message keys one `recent_messages` call walks | 20,000 | `search/live.py` |
+| Ranked search candidates kept in memory | 4 searches, 100,000 candidates in all | `search/live.py` |
 | Contact names (nickname, remark, display name) | 256 characters | `adapters/wechat_4_1.py` |
 | Attachment delivery | default 1 MiB, max 8 MiB | `mcp/service.py` |
 | Metadata reply wire size | 1 MiB | `mcp/server.py` |
@@ -1002,7 +1018,7 @@ Codes a tool call can return:
 | `invalid_query`, `invalid_time_range`, `invalid_limit`, `invalid_context_limit`, `invalid_content_limit`, `invalid_id` | A value failed validation |
 | `invalid_representation`, `unsupported_representation` | `get_attachment` representation is unknown, or `decoded` was requested for a non-image |
 | `invalid_cursor` | The cursor is malformed, unauthenticated, or bound to a different method, filter set or limit |
-| `cursor_expired` | The cursor came from v0.2.0, or it is a `search_messages` cursor of WeChat's text index and the index cannot be read now. Start again without a cursor |
+| `cursor_expired` | The cursor came from v0.2.0, or it is a `search_messages` cursor of WeChat's text index and the index cannot be read now or the search passed the candidate bound. Start again without a cursor |
 | `conversation_not_found`, `message_not_found`, `attachment_not_found`, `group_not_found` | The ID is not in WeChat's databases now, after one index rebuild |
 | `source_busy`, `source_changed` | WeChat held a lock or replaced a database during the call, and two retries did not help. `source_busy` also comes when another call of the server held the source for the whole budget of this call |
 | `call_timeout`, `query_timeout` | The call budget or one statement's deadline ran out |
