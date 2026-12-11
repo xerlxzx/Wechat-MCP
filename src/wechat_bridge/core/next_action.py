@@ -153,7 +153,7 @@ _FETCH_GROUPS = {
 ERROR_ACTIONS |= {code: action for action, codes in _FETCH_GROUPS.items() for code in codes}
 
 # index builds and scans continue on the next identical call
-ERROR_ACTIONS |= {"index_building": "retry_later"}
+ERROR_ACTIONS.update({"index_building": "retry_later"})
 
 # (code, reason) pairs whose action differs from the code's own action. Each reason is a REFUSAL_REASONS word.
 REASON_ACTIONS = {

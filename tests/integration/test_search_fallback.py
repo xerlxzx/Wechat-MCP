@@ -122,6 +122,26 @@ def follow(call, first, *args, **arguments):
 RANKED = ["alpha two", "alpha one", "ALPHA four", "alpha three"]  # position, then length, then newest first
 
 
+def test_text_index_rows_resume_only_when_asked(tmp_path, monkeypatch):
+    cfg, _ = alpha_case(tmp_path, monkeypatch)
+    adapter = factory(cfg)
+    try:
+        assert adapter.bind_text_index() == "available"
+        plain = list(adapter.text_index_rows())
+        assert plain and all("bridge_table" not in row for row in plain)  # the default is unchanged
+        rows = list(adapter.text_index_rows(after={}))
+        assert [r["bridge_rowid"] for r in rows] == [r["bridge_rowid"] for r in plain]
+        first = rows[0]
+        rest = list(adapter.text_index_rows(after={first["bridge_table"]: first["bridge_rowid"]}))
+        assert [(r["bridge_table"], r["bridge_rowid"]) for r in rest] == [(r["bridge_table"], r["bridge_rowid"]) for r in rows[1:]]
+    finally:
+        adapter.close()
+
+
+def ranked_cursor_last(token):
+    return json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))[:-32])["last"]
+
+
 def test_ranked_search_continues_its_candidate_scan_across_calls(tmp_path, monkeypatch):
     from wechat_bridge.search import live
     cfg, repository = alpha_case(tmp_path, monkeypatch)
@@ -149,6 +169,10 @@ def test_ranked_search_continues_its_candidate_scan_across_calls(tmp_path, monke
     del reads[:]
     items = follow(cold.search_messages, first, "alpha", limit=1)
     assert sum(reads) == 0 and without_times(items) == without_times(complete)
+    # A ranked cursor holds the rank and an opaque tag: no content table, rowid or database ID.
+    last = ranked_cursor_last(first["next_cursor"])
+    assert [type(v) for v in last[:3]] == [int, int, int] and re.fullmatch(r"[0-9a-f]{32}", last[3]) and len(last) == 4
+    assert "message_fts" not in json.dumps(last) and "Msg_" not in json.dumps(last)
 
 
 def test_a_cut_candidate_scan_ends_with_index_building_and_reads_only_new_rows_later(tmp_path, monkeypatch):

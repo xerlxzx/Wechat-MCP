@@ -926,9 +926,11 @@ class Wechat41Adapter:
         """Yield text-index rows: whole text, local_id, raw type, session and sender rows and create_time.
 
         Filters run in SQL. sessions and senders are name2id rowids (an empty tuple yields nothing),
-        lower and upper bound create_time in seconds, type_sql is a RAW_TYPE_SQL predicate. Each row also
-        names its content table (bridge_table) and rowid (bridge_rowid), in rowid order per table; after
-        maps a content table to the highest rowid already read, so a scan resumes above it.
+        lower and upper bound create_time in seconds, type_sql is a RAW_TYPE_SQL predicate. Rows come in
+        rowid order per content table. after (None by default: no change) maps a content table to the
+        highest rowid already read, so a scan resumes above it, and each row then also names its content
+        table (bridge_table) beside its rowid (bridge_rowid). Both are in-memory scan progress only: they
+        never go into a cursor, a result, an error or a log.
         """
         if sessions == () or senders == ():
             return
@@ -949,7 +951,8 @@ class Wechat41Adapter:
             above = (after or {}).get(table)
             clauses, values = where + (["rowid>?"] if above is not None else []), params + ([above] if above is not None else [])
             for row in self._index_rows(db, schema, table, columns, " AND " + " AND ".join(clauses), values):
-                row["bridge_table"] = table
+                if after is not None:
+                    row["bridge_table"] = table
                 if row["text_length"] > TEXT_INDEX_PREFIX:
                     with reader.transaction() as tx:
                         row["text"] = tx.query("SELECT c0 FROM " + schema.quote_table(table) + " WHERE rowid=?",
