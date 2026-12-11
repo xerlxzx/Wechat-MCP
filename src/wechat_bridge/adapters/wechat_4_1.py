@@ -105,6 +105,9 @@ TEXT_INDEX_WINDOW = 2000
 # one window statement stays short however long its rows are.
 TEXT_INDEX_FILTER_BYTES = 16384
 TEXT_INDEX_STATUSES = {"verified": "available", "missing_key": "key_missing", "busy": "busy"}
+# Key coverage statuses that a later open can find verified without any change to files or keys (verify_keys maps a
+# lock or a reader failure to them). An adapter whose coverage holds one is not kept for the next call.
+TRANSIENT_KEY_STATUSES = frozenset(("busy", "unreadable"))
 # Names are cut in SQL, so one oversized contact row cannot push a page over the reader's result limit.
 MAX_NAME_CHARACTERS = 256
 # Session activity: the SessionTable columns read for unread counts and recency, and the largest plausible count.
@@ -529,10 +532,14 @@ class Wechat41Adapter:
         installed build) with the one taken before the open, and PRAGMA schema_version of every open reader with
         the version its schema was read at. Data writes change neither: each read transaction of a WAL reader
         sees the latest commit. A reader inside a transaction, a closed reader or any error counts as a change.
+        A database that the open found busy or unreadable also does: those can pass, so the next call verifies
+        the keys again, as a fresh open would.
         """
         if self._signature is None or not hasattr(self, "config"):
             return False
         try:
+            if any(item.status in TRANSIENT_KEY_STATUSES for item in self.coverage.databases):
+                return False
             if source_signature(self.config, INFO_PLIST) != self._signature:
                 return False
             for relative, reader in list(self._readers.items()):

@@ -9,7 +9,7 @@ import shutil
 
 import pytest
 
-from tests.integration.test_live_repository import COLUMNS, factory, live_case, write
+from tests.integration.test_live_repository import COLUMNS, factory, live_case, without_times, write
 from tests.support.encrypted import Engine
 from tests.support.golden import DIRECT_TABLE, TABLE_SQL
 from tests.support.live import TEXT_INDEX
@@ -431,3 +431,49 @@ def test_a_reader_of_a_changed_key_is_not_taken_over(tmp_path, monkeypatch):
     assert wechat_4_1._take_reader(old, db, entry) is reader and "contact/contact.db" not in old._readers
     reader.close()
     kept.close()
+
+
+def fail_once(monkeypatch, path, code):
+    """Make the key check of one database fail once with `code`, as a lock or a reader error would."""
+    from wechat_bridge.source import keys
+    real, failed = keys.open_source, []
+
+    def opened(db, *args, **kwargs):
+        if db.relative_path == path and not failed:
+            failed.append(path)
+            raise BridgeError(code)
+        return real(db, *args, **kwargs)
+    monkeypatch.setattr(keys, "open_source", opened)
+
+
+@pytest.mark.parametrize("code", ["source_busy", "source_query_failed"])
+def test_a_text_index_that_the_open_found_busy_or_unreadable_is_checked_again_at_the_next_call(tmp_path, monkeypatch, code):
+    cfg, _ = live_case(tmp_path, monkeypatch)
+    fail_once(monkeypatch, TEXT_INDEX, code)
+    opened = []
+    kept = LiveRepository(cfg, adapter_factory=counting(opened))
+    try:
+        assert kept.source_status()["text_index_status"] != "available"
+        assert kept.source_status()["text_index_status"] == "available" and len(opened) == 2
+        kept.source_status()
+        assert len(opened) == 2  # verified now, so the adapter is kept again
+    finally:
+        kept.close()
+
+
+def test_a_shard_that_the_open_found_unreadable_is_read_again_at_the_next_call(tmp_path, monkeypatch):
+    from wechat_bridge.mcp.service import _open_adapter
+    cfg, _ = live_case(tmp_path, monkeypatch)
+    fresh = LiveRepository(cfg, adapter_factory=_open_adapter)
+    try:
+        expected = fresh.recent_messages("2000-01-01T00:00:00Z", limit=200)["items"]
+    finally:
+        fresh.close()
+    fail_once(monkeypatch, "message/message_1.db", "source_query_failed")
+    kept = LiveRepository(cfg, adapter_factory=_open_adapter)
+    try:
+        first = kept.recent_messages("2000-01-01T00:00:00Z", limit=200)["items"]
+        assert len(first) < len(expected)  # the open left the shard out
+        assert without_times(kept.recent_messages("2000-01-01T00:00:00Z", limit=200)["items"]) == without_times(expected)
+    finally:
+        kept.close()

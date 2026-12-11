@@ -115,7 +115,8 @@ into a second store. Up to v0.2.0 an import step filled a private archive;
   and `search/cursor.py`.
 - **Does:** keeps one adapter for the process and checks it before each call
   (file names, inodes and salts, keys, private state, build, and the schema
-  version of every open connection). A difference opens a fresh adapter, so a
+  version of every open connection). A difference, or a database that the open
+  found busy or unreadable, opens a fresh adapter, so a
   new shard, a new table or a replaced database is seen before the call reads.
   Caches live in memory only, keyed by database file signatures. Search reads
   WeChat's own text index (`message_fts.db`) and confirms each hit on the

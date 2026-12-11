@@ -70,7 +70,9 @@ interrupt, and makes several silent gaps visible. It is still experimental.
   files, the saved keys, the private state, the installed build and the schema
   version of every open connection. A difference opens a fresh source, so a new
   chat, shard or replaced database still shows on the next call; the fresh
-  source keeps the connections of files that did not change. Warm calls on
+  source keeps the connections of files that did not change. A source that
+  found a database busy or unreadable is not kept, so the next call checks the
+  keys again. Warm calls on
   a large synthetic account took a few milliseconds instead of about 100.
 - The in-memory schema cache keys on the schema version, not on the size and
   time of the `-wal` file, so a new message no longer causes a schema
