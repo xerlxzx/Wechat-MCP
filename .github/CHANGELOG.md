@@ -208,8 +208,7 @@ adapted files.
 - The MCP server has 15 tools by default, and every one of them only reads.
   `download_from_cdn` is added when the CDN option was on at server start,
   and `send_message` with `serve --enable-send`, for at most 17. The project
-  is read-only unless sending or the CDN download is on, and the package
-  description says so.
+  is read-only unless sending or the CDN download is on.
 - `search_messages` and the CLI `search` find candidates in WeChat's own text
   index (`message/message_fts.db`) and check each one against the decoded
   message. Results are ranked by match position, then text length, then
