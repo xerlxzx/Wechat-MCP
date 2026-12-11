@@ -419,3 +419,21 @@ def test_sparse_rowids_cost_windows_by_rows_not_by_rowid_range(tmp_path, monkeyp
     assert without_times(fresh.search_messages("alpha", limit=10)["items"]) == expected
     assert rows > 4 and len(windows) <= rows // 2 + 2
     fresh.close()
+
+
+@pytest.mark.parametrize("in_one_chat", [True, False])
+def test_a_new_row_that_takes_the_rowid_of_a_deleted_newest_row_is_found(tmp_path, monkeypatch, in_one_chat):
+    """WeChat can delete its newest index row (a recalled message); the next row then gets the same rowid."""
+    from tests.integration.test_kept_source import append_message
+    from tests.support.encrypted import Engine
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    filters = {"conversation_id": conversation(repository, "direct")} if in_one_chat else {}
+    assert repository.search_messages("fresh", **filters)["items"] == []  # a complete scan: its place is the newest row
+    with Engine(cfg.account_root / "db_storage" / TEXT_INDEX) as writer:
+        newest = writer.run("SELECT max(id) AS m FROM message_fts_v4_1_content")[0]["m"]
+        writer.run(f"DELETE FROM message_fts_v4_1_content WHERE id={newest}")
+    append_message(cfg)
+    with Engine(cfg.account_root / "db_storage" / TEXT_INDEX) as reader:
+        assert reader.run("SELECT max(id) AS m FROM message_fts_v4_1_content")[0]["m"] == newest  # the rowid is taken again
+    items = repository.search_messages("fresh", **filters)["items"]
+    assert [i["excerpt"] for i in items] == ["fresh append"]

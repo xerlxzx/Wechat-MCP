@@ -127,7 +127,9 @@ into a second store. Up to v0.2.0 an import step filled a private archive;
   divided by the number of those forms skips this check, so a long row costs
   no more than reading it. Each search keeps its
   place in the index in memory: a later call reads only the rows that WeChat
-  added since, also when a filter such as one conversation drops them. Cursors are authenticated and bound to the method, filters and
+  added since, also when a filter such as one conversation drops them. If the
+  row at that place is gone or holds another message (WeChat deleted its newest
+  row, and a new row took the rowid), the search reads the index again. Cursors are authenticated and bound to the method, filters and
   limit; a cursor from v0.2.0 returns `cursor_expired`.
 - **Bounds:** query of at most 256 characters, 50 records by default and 200 at
   most, 100 combined context neighbors, a 10 s call budget (`call_timeout`).

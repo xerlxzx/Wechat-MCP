@@ -83,7 +83,10 @@ interrupt, and makes several silent gaps visible. It is still experimental.
 - A search keeps its place in WeChat's text index also when its filters (for
   example one conversation) drop the newest rows, so after a new message it
   reads only the rows added since. On the synthetic account, a search in one
-  chat after a new message took about 96 ms instead of 287 ms.
+  chat after a new message took about 96 ms instead of 287 ms. When WeChat
+  deletes the newest index row (for example a recalled message), a new row can
+  take its rowid; the search then sees that the row at its place changed and
+  reads the index again, where 0.3.0 could miss the new row.
 - A new message no longer rebuilds the conversation list. The list is built
   again only when a chat is added, removed or moved in WeChat's session table,
   or when the contacts change; unread counts and times are read on each call

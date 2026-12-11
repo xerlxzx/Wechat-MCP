@@ -1118,6 +1118,21 @@ class Wechat41Adapter:
             self.observations[db.database_id] = now_utc()
         return found
 
+    def text_index_rows_at(self, places):
+        """{content table: (local_id, session, sender, create_time) of the row at that rowid, or None when it is gone}.
+
+        places maps content tables to rowids (a scan's place). One read transaction, one statement per table.
+        """
+        db, schema, tables = self._text_index
+        found = {}
+        with self._readers[TEXT_INDEX_DB].transaction() as tx:
+            for table, rowid in places.items():
+                rows = tx.query("SELECT c1,c4,c5,c6 FROM " + schema.quote_table(table) + " WHERE rowid=?", (rowid,),
+                                max_rows=1) if table in tables else []
+                found[table] = (rows[0]["c1"], rows[0]["c4"], rows[0]["c5"], rows[0]["c6"]) if rows else None
+            self.observations[db.database_id] = now_utc()
+        return found
+
     def _window(self, schema, table, above, bound):
         """(last rowid, rows) of the next TEXT_INDEX_WINDOW rows above `above` (None: from the start), up to bound."""
         clauses, values = (["rowid>?"], [above]) if above is not None else ([], [])

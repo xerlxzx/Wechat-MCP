@@ -990,15 +990,17 @@ class LiveRepository:
         each content table above the highest rowid it has read, up to the largest rowid read before it began,
         so a scan cut by the call budget continues in the next call, and a later call reads only the rows
         WeChat added since, even when the filters dropped every row. It starts again when
-        message_fts.db is replaced or after ROUND_SECONDS without use. Near the soft deadline it raises
-        index_building.
+        message_fts.db is replaced, after ROUND_SECONDS without use, or when the row at its place in a table is
+        gone or holds another message (WeChat deleted the newest row, and a new row can then take its rowid).
+        Near the soft deadline it raises index_building.
         """
         signature = file_signature(adapter, (TEXT_INDEX_DB,))
         identity = tuple((entry[0], entry[1], entry[2] and entry[2][0]) for entry in signature)  # path, database ID, inode
         scans = self._caches.setdefault('search_scans', {})
         scan = scans.pop(key, None)
         if scan is None or scan['identity'] != identity or budget.now() - scan['used'] > ROUND_SECONDS:
-            scan = {'identity': identity, 'high': {}, 'candidates': [], 'tags': set(), 'current': None, 'too_broad': False}
+            scan = {'identity': identity, 'high': {}, 'at': {}, 'candidates': [], 'tags': set(), 'current': None,
+                    'too_broad': False}
         scan['used'] = budget.now()
         scans[key] = scan
         while len(scans) > SEARCH_SCANS or (len(scans) > 1 and sum(len(s['candidates']) for s in scans.values()) > MAX_SEARCH_CANDIDATES):
@@ -1007,6 +1009,20 @@ class LiveRepository:
             return None
         if scan['current'] == signature:
             return scan['candidates']
+        if scan['high'] and adapter.text_index_rows_at(scan['high']) != scan['at']:
+            scan = scans[key] = {'identity': identity, 'high': {}, 'at': {}, 'candidates': [], 'tags': set(),
+                                 'current': None, 'too_broad': False, 'used': scan['used']}
+        try:
+            return self._scan_above(adapter, scan, scans, sessions, senders, lower, upper, type, normalized, names, signature)
+        finally:
+            # The rows at the scan's place, so the next call sees whether one of them was deleted or replaced.
+            try:
+                scan['at'] = adapter.text_index_rows_at(scan['high']) if scan['high'] else {}
+            except BridgeError:
+                scan['identity'] = None  # unknown: the next call starts the scan again
+
+    def _scan_above(self, adapter, scan, scans, sessions, senders, lower, upper, type, normalized, names, signature):
+        """Read the index rows above the scan's place into its candidates (_search_scan); None when too broad."""
         candidates, tags, high, tables = scan['candidates'], scan['tags'], scan['high'], {}
         self._building = self._call
         others = sum(len(s['candidates']) for s in scans.values() if s is not scan)
