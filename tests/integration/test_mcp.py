@@ -12,8 +12,7 @@ from tests.integration.test_mcp_service import service_case
 from tests.support.images import png
 
 TOOLS = {'status', 'list_conversations', 'list_contacts', 'get_group', 'search_messages',
-         'get_messages', 'get_context', 'list_attachments', 'list_missing_attachments', 'get_attachment', 'sql',
-         'download_from_cdn'}
+         'get_messages', 'get_context', 'list_attachments', 'list_missing_attachments', 'get_attachment', 'sql'}
 # Unread counts, recency and recent_messages.
 TOOLS |= {'recent_messages'}
 # Moments.
@@ -23,10 +22,8 @@ TOOLS |= {'list_moments', 'get_moment', 'list_moment_notifications'}
 async def exercise(client):
     tools = await client.list_tools()
     assert {t.name for t in tools.tools} == TOOLS
-    assert all(t.annotations.read_only_hint for t in tools.tools if t.name != 'download_from_cdn')
-    cdn = next(t for t in tools.tools if t.name == 'download_from_cdn')
-    assert not cdn.annotations.read_only_hint and cdn.annotations.open_world_hint
-    assert cdn.description.startswith('DANGER: EXPERIMENTAL and UNTESTED.')
+    assert all(t.annotations.read_only_hint for t in tools.tools)
+    assert 'download_from_cdn' not in client.instructions
     status = await client.call_tool('status', {})
     assert status.structured_content['read_only'] is True and status.structured_content['read_only_exceptions'] == []
     assert status.structured_content['ready_for_local_queries']

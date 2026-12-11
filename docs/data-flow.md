@@ -126,7 +126,7 @@ private archive; `archive-remove` deletes what it left.
 - **Owner:** `mcp/service.py` (bytes and status, independent of protocol) and
   `mcp/server.py` (typed read-only tools over stdio, plus the experimental
   `download_from_cdn` and, with `serve --enable-send`, `send_message`; both
-  are off by default).
+  are off by default and listed only when turned on at server start).
 - **Does:** validates arguments, calls the repository, resolves attachments on
   demand, and encodes one compact JSON reply. Stdout carries protocol only.
 - **Attachments:** `attachments/resolver` opens the media file with a

@@ -749,7 +749,9 @@ Output is JSON. Exit codes: `0` ok, `2` blocked, not ready or any
 `list_attachments`, `list_missing_attachments`, `get_attachment`, `sql`,
 `list_moments`, `get_moment`, `list_moment_notifications` (Moments posts and
 notifications, read from `sns/sns.db`), and the experimental
-`download_from_cdn` (DANGER: untested, off by default, see the caution in
+`download_from_cdn` (DANGER: untested, off by default, listed only when the
+option was on when the server started, so restart `serve` after
+`enable-cdn-download`; see the caution in
 [Privacy and safety](#privacy-and-safety)). With `serve --enable-send`, one
 more tool, `send_message`, sends text messages; see
 [Send messages (optional)](#send-messages-optional). Arguments, limits, paging

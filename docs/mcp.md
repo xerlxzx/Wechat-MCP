@@ -89,7 +89,10 @@ imported yet.
 All tools except `download_from_cdn` and `send_message` are annotated
 read-only, non-destructive, idempotent and closed-world. `download_from_cdn` is
 annotated not read-only, not idempotent and open-world, because it writes a
-file and reaches the network. `send_message`, present only with
+file and reaches the network. `serve` lists it only when the CDN option was on
+when the server started. After `enable-cdn-download`, restart `serve` (start a
+new agent session) to get the tool. It still checks the option at each call.
+`send_message`, present only with
 `serve --enable-send`, is annotated destructive, non-idempotent and open-world.
 Unknown arguments return `invalid_arguments`, as do SDK argument-validation
 failures (the caller's rejected value is not echoed). Opaque IDs have the form
@@ -97,7 +100,7 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `legacy_archive_present` (an archive file from v0.2.0 exists) with `legacy_archive_hint` only then; the archive never sets `next_action`, because it can hold messages that WeChat no longer has, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`), and `read_only`. `read_only` is `false` while sending or the CDN download is on, and `read_only_exceptions` lists each option that is on (`cdn_download`, `send`); it is `[]` otherwise |
+| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `legacy_archive_present` (an archive file from v0.2.0 exists) with `legacy_archive_hint` only then; the archive never sets `next_action`, because it can hold messages that WeChat no longer has, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`), and `read_only`. `read_only` is `false` while `send_message` or `download_from_cdn` is registered, and `read_only_exceptions` lists each one (`cdn_download`, `send`); it is `[]` otherwise |
 | `list_conversations` | `query`, `kind` (`direct`\|`group`), `unread_only` (`false`), `sort` (`name`\|`recent`), `limit`, `cursor` | Conversations, each with `unread_count` and `last_timestamp`. See [Unread counts and recency](#unread-counts-and-recency) |
 | `list_contacts` | `query`, `limit`, `cursor` | Contacts; duplicate names keep distinct IDs |
 | `get_group` | `conversation_id`, `limit`, `cursor` | Group metadata and locally observed membership (not a historical roster) |
@@ -112,7 +115,7 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 | `list_moments` | `author_id`, `query`, `start`, `end`, `limit`, `cursor` | Moments posts, newest first, with the newest 5 comments and first 10 likes of each. See [Moments](#moments) |
 | `get_moment` | `moment_id` | One Moments post with every parsed like and comment |
 | `list_moment_notifications` | `moment_id`, `start`, `end`, `limit`, `cursor` | Rows of the account's Moments notification table (likes and comments on posts), newest first |
-| `download_from_cdn` | `attachment_id` | DANGER: experimental and untested, off by default. Downloads one missing original from the Tencent CDN into a new private file and returns its name, size and `sha256`. See [Experimental CDN download](#experimental-cdn-download) |
+| `download_from_cdn` | `attachment_id` | DANGER: experimental and untested, off by default. Listed only when the option was on at server start. Downloads one missing original from the Tencent CDN into a new private file and returns its name, size and `sha256`. See [Experimental CDN download](#experimental-cdn-download) |
 
 Filter values: message `type` is one of `text`, `image`, `file`, `reply`,
 `unsupported`, `voice`, `video`, `system`, `pat`; attachment `availability` is one of
@@ -653,7 +656,9 @@ does not stop another program that runs as the same user. That program can
 fake a terminal or write `cdn-download.json` itself.
 
 `download_from_cdn` (MCP) and `wechat-bridge cdn-download ATTACHMENT_ID
-[--output FOLDER]` (CLI) download one image or file:
+[--output FOLDER]` (CLI) download one image or file. The MCP server registers
+the tool only if the option was on when `serve` started, so restart `serve`
+after `enable-cdn-download`. The CLI needs no restart.
 
 1. The bridge reads the message XML of the attachment from the local source.
 2. It takes the download URL and the AES key from the XML. For an image it uses

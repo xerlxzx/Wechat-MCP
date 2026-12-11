@@ -74,6 +74,7 @@ def test_the_cdn_download_also_turns_read_only_off(case, enable_send):
     async def scenario():
         server = create_server(case.config, enable_send=enable_send, send_driver=Fake())
         async with Client(server) as client:
+            assert 'download_from_cdn' in {t.name for t in (await client.list_tools()).tools}
             status = (await client.call_tool('status', {})).structured_content
             assert status['cdn_download']['enabled'] is True and status['read_only'] is False
             assert status['read_only_exceptions'] == (['cdn_download', 'send'] if enable_send else ['cdn_download'])
