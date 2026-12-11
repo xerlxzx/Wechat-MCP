@@ -82,6 +82,11 @@ interrupt, and makes several silent gaps visible. It is still experimental.
   example one conversation) drop the newest rows, so after a new message it
   reads only the rows added since. On the synthetic account, a search in one
   chat after a new message took about 96 ms instead of 287 ms.
+- A new message no longer rebuilds the conversation list. The list is built
+  again only when a chat is added, removed or moved in WeChat's session table,
+  or when the contacts change; unread counts and times are read on each call
+  as before. On the synthetic account, `list_conversations` after a new
+  message took about 37 ms instead of 87 ms.
 
 ### Fixed
 

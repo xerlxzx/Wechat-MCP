@@ -10,7 +10,8 @@ idle connections of unchanged files; a failure that points at the source closes 
 connection, so a retry opens every file again. So new shards, tables and replaced databases are seen at
 once. Message data needs no check: each read transaction of a WAL reader sees the latest commit. In-memory
 caches (never on disk) map opaque IDs back to source rows and hold contacts, conversations and other
-per-database reads. Each cache is keyed by the stat signature of exactly the databases it was built from.
+per-database reads. Each cache is keyed by the stat signature of exactly the databases it was built from;
+the conversation list keys on the SessionTable rows that name the chats instead of session.db's stat (_people).
 A cache hit is only a candidate: the row is decoded and its ID recomputed before it is returned, and a miss
 rebuilds the affected index once before any *_not_found. A rebuild goes into a separate object, so the old
 index keeps answering until it completes. A build cut by the call budget keeps its progress, the call ends
@@ -395,7 +396,12 @@ class LiveRepository:
         return value
 
     def _people(self, adapter):
-        """Contacts plus conversations; conversations are keyed on contact.db and session.db together."""
+        """Contacts plus conversations.
+
+        Conversations are keyed on contact.db, the identity of session.db and the SessionTable rows that name
+        them (_session). A new message changes unread counts and times, which the activity read gives, but
+        not these rows, so the list is not built again.
+        """
         contacts = self._contacts(adapter)
 
         def build():
@@ -412,7 +418,10 @@ class LiveRepository:
                 grouped.setdefault(conversation.conversation_id, []).append(conversation)
             return {'records': records, 'by_id': {r['conversation_id']: r for r in records}, 'grouped': grouped,
                     'tables': {table_of(c.source_username): c.source_username for c in conversations}}
-        value = self._cached('conversations', file_signature(adapter, (CONTACT_DB, SESSION_DB)), build)
+        # session.db's database ID and file identity: a replaced file gives new source IDs even with the same rows.
+        identity = [(d.database_id, d.file_identity) for d in adapter.inventory.databases if d.relative_path == SESSION_DB]
+        key = (file_signature(adapter, (CONTACT_DB,)), identity, getattr(adapter, 'parse_status', None), self._session(adapter)[2])
+        value = self._cached('conversations', key, build)
         adapter._conversations = value['grouped']
         return contacts, value
 
@@ -1443,6 +1452,10 @@ class LiveRepository:
 
     # ---- unread counts, recency and recent_messages ---------------------------------------------------------------
 
+    def _session(self, adapter):
+        """(missing columns, activity by username, first rows) of SessionTable; read again when session.db changes."""
+        return self._cached('activity', file_signature(adapter, (SESSION_DB,)), adapter.session_activity)
+
     def _activity(self, adapter, *, unread_only=False, recent=False):
         """(missing columns, {username: (unread_count, last_timestamp, sort, codes)}) of SessionTable.
 
@@ -1450,7 +1463,7 @@ class LiveRepository:
         only this small table. Raises session_activity_unavailable, with the missing column as reason, when
         unread_only or recent needs a column this build lacks: an empty page or zeros would look like an answer.
         """
-        missing, activity = self._cached('activity', file_signature(adapter, (SESSION_DB,)), adapter.session_activity)
+        missing, activity, _ = self._session(adapter)
         for column, needed in (('unread_count', unread_only), ('last_timestamp', recent)):
             if needed and column in missing:
                 raise BridgeError('session_activity_unavailable', reason=column + '_missing')

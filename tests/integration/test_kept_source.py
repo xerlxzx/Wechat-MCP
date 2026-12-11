@@ -161,9 +161,19 @@ def drop_session(cfg):
     write(cfg, "session/session.db", "DELETE FROM SessionTable WHERE username='fictional-alice'")
 
 
+def new_session(cfg):
+    write(cfg, "session/session.db", "INSERT INTO SessionTable VALUES('fictional-bob',0)")
+
+
+def reinsert_session(cfg):
+    """The same chat in a new SessionTable row: its source row (sources[].local_id) changes."""
+    write(cfg, "session/session.db", "UPDATE SessionTable SET rowid=rowid+10 WHERE username='fictional-alice'")
+
+
 # (change, a new adapter opens, the change shows in some result). No read shows SessionTable.type.
 @pytest.mark.parametrize("change, reopens, visible", [
     (append_message, False, True), (session_type, False, False), (group_member, False, True), (drop_session, False, True),
+    (new_session, False, True), (reinsert_session, False, True),
     (new_chat, True, True), (new_shard, True, True), (replace_contacts, True, True)])
 def test_a_kept_adapter_sees_each_change(tmp_path, monkeypatch, change, reopens, visible):
     cfg, _ = live_case(tmp_path, monkeypatch)

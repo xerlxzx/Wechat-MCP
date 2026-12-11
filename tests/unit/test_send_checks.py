@@ -172,6 +172,7 @@ def test_lookup_closes_the_adapter_on_failure(tmp_path):
         config, inventory = cfg, SimpleNamespace(databases=())
         def conversations(self): raise BridgeError('source_busy')
         def contacts(self): return iter(())
+        def session_activity(self): return (), {}, ()
         def _rooms(self): return None
         def close(self): closed.append(True)
     assert code(lambda: resolve_recipient(cfg, CONV, adapter_factory=lambda c: Adapter())) == 'source_busy'

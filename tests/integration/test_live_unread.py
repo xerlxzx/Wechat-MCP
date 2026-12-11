@@ -139,6 +139,26 @@ def test_a_new_message_rereads_session_activity_but_not_contacts(tmp_path, monke
     assert reads == {"contacts": 1, "activity": 4}
 
 
+def test_a_new_message_does_not_build_the_conversation_list_again(tmp_path, monkeypatch):
+    """Only new, removed or moved SessionTable rows change the list; unread counts and times come from the activity read."""
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    with_activity(cfg)
+    real, builds = Wechat41Adapter.conversations, []
+
+    def counted(self):
+        builds.append(1)
+        yield from real(self)
+    monkeypatch.setattr(Wechat41Adapter, "conversations", counted)
+    first = repository.list_conversations()["items"]
+    for unread in (5, 6):
+        write(cfg, "session/session.db", f"UPDATE SessionTable SET unread_count={unread},last_timestamp={1700000900 + unread}"
+                                         " WHERE username='fictional-room@chatroom'")
+        assert by_kind(repository.list_conversations()["items"])["group"]["unread_count"] == unread
+    assert len(builds) == 1
+    write(cfg, "session/session.db", "INSERT INTO SessionTable(username,type) VALUES('fictional-bob',0)")
+    assert len(repository.list_conversations()["items"]) == len(first) + 1 and len(builds) == 2
+
+
 def test_names_are_cut_in_sql_and_an_oversized_name_does_not_break_the_listing(tmp_path, monkeypatch):
     cfg, repository = live_case(tmp_path, monkeypatch)
     # About 2 MB of name in one row; WeChat's own limit is not known.

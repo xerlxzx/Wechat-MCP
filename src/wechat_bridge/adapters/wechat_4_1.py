@@ -633,20 +633,22 @@ class Wechat41Adapter:
         return found[0]
 
     def session_activity(self):
-        """(missing columns, {username: session_activity() values}) of SessionTable, read at call time.
+        """(missing columns, {username: session_activity() values}, rows) of SessionTable, read at call time.
 
         missing names the SESSION_ACTIVITY_COLUMNS that this build's SessionTable lacks. Only username and
         the activity columns that exist are read. The first row of a username wins, as in conversations().
+        rows is ((username, rowid), ...) of those first rows in rowid order: what conversations() reads.
         """
         present = frozenset(name for name, _ in self._schemas["session/session.db"].table("SessionTable").columns)
         missing = tuple(c for c in SESSION_ACTIVITY_COLUMNS if c not in present)
         columns = ",".join(("username", *(c for c in SESSION_ACTIVITY_COLUMNS if c in present)))
-        found = {}
+        found, rows = {}, []
         for row in self._rows("session/session.db", "SessionTable", columns=columns):
             username = self._username(row["username"])
             if username not in found:
                 found[username] = session_activity(row, present)
-        return missing, found
+                rows.append((username, row["bridge_rowid"]))
+        return missing, found, tuple(rows)
 
     def memberships(self, conversation_id):
         """Yield recorded group members. Unparsed nickname data becomes diagnostic codes, never guessed names."""
