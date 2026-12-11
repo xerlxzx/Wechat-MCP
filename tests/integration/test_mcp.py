@@ -24,6 +24,10 @@ async def exercise(client):
     assert {t.name for t in tools.tools} == TOOLS
     assert all(t.annotations.read_only_hint for t in tools.tools)
     assert 'download_from_cdn' not in client.instructions
+    assert 'Keep calling while next_cursor is not null.' in client.instructions
+    assert 'On index_building, repeat the same call.' in client.instructions
+    search_tool = next(t for t in tools.tools if t.name == 'search_messages')
+    assert 'on index_building repeat the same call' in search_tool.description
     status = await client.call_tool('status', {})
     assert status.structured_content['read_only'] is True and status.structured_content['read_only_exceptions'] == []
     assert status.structured_content['ready_for_local_queries']
