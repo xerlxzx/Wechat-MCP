@@ -482,3 +482,23 @@ def test_a_shard_that_the_open_found_unreadable_is_read_again_at_the_next_call(t
         assert without_times(kept.recent_messages("2000-01-01T00:00:00Z", limit=200)["items"]) == without_times(expected)
     finally:
         kept.close()
+
+
+def test_a_kept_provisional_adapter_stops_when_wechat_adds_a_table(tmp_path, monkeypatch):
+    """On an unlisted build, a table that WeChat adds while the server runs ends reading, as a fresh open would."""
+    from tests.support.proof import installed_build
+    from tests.unit.test_provisional_build import UNKNOWN_BUILD, UNKNOWN_VERSION, baseline_case, source
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = baseline_case(tmp_path)
+    installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
+    kept = LiveRepository(cfg, adapter_factory=open_adapter)
+    kept.list_contacts()
+    kept.list_contacts()
+    assert kept._adapter is not None and kept._adapter.version.endswith("+provisional")
+    with Engine(source(cfg, "contact/contact.db")) as writer:
+        writer.run("CREATE TABLE contact_v2(id INTEGER PRIMARY KEY, username TEXT)")
+    with pytest.raises(BridgeError) as caught:
+        kept.list_contacts()
+    assert (caught.value.code, caught.value.reason) == ("unsupported_build", "new_table")
+    assert kept._adapter is None
+    kept.close()
