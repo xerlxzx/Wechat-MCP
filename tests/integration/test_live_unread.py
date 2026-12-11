@@ -73,8 +73,9 @@ def test_a_missing_activity_column_is_an_error_not_an_empty_page(tmp_path, monke
     error = code(lambda: call(repository))
     assert (error.code, error.reason) == ("session_activity_unavailable", reason)
     # The default listing still answers; each item says why its value is null.
-    items = repository.list_conversations()["items"]
-    assert all(i[missing] is None and "session_activity_unavailable" in i["diagnostic_codes"] for i in items)
+    page = repository.list_conversations()
+    assert page["diagnostic_codes"] == ["session_activity_unavailable"]
+    assert all(i[missing] is None and "session_activity_unavailable" not in i["diagnostic_codes"] for i in page["items"])
     from wechat_bridge.core.next_action import for_error
     assert for_error("session_activity_unavailable", reason=reason) == "wait_for_project_update"
 
@@ -83,8 +84,11 @@ def test_without_both_columns_every_option_that_needs_them_fails(tmp_path, monke
     _, repository = live_case(tmp_path, monkeypatch)
     assert code(lambda: repository.list_conversations(unread_only=True)).reason == "unread_count_missing"
     assert code(lambda: repository.list_conversations(sort="recent")).reason == "last_timestamp_missing"
-    items = repository.list_conversations()["items"]
+    page = repository.list_conversations()
+    items = page["items"]
     assert items and all(i["unread_count"] is None and i["last_timestamp"] is None for i in items)
+    assert page["diagnostic_codes"] == ["session_activity_unavailable"]
+    assert not any("session_activity_unavailable" in i["diagnostic_codes"] for i in items)
 
 
 @pytest.mark.parametrize("unread, last", [(-1, 1700000000), (1_000_001, 1700000000), (1, 1700000000000), (1, -5), ("'7'", "'x'")])
@@ -274,6 +278,25 @@ def test_recent_messages_work_limit_gives_partial_pages_that_page_on(tmp_path, m
     assert all(r["scan_incomplete"] for r in results[:-1]) and results[-1]["scan_incomplete"] is False
 
 
+@pytest.mark.parametrize("order", ["desc", "asc"])
+def test_recent_messages_work_limit_cutting_inside_a_group_of_equal_times_repeats_and_skips_nothing(tmp_path, monkeypatch, order):
+    from wechat_bridge.search import live
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    many_conversations(cfg, 6, 3)
+    # Every chat gets the same three times, so each time is a tie group of 6 messages across chats.
+    write(cfg, "message/message_1.db", ";".join(
+        f"UPDATE Msg_{hashlib.md5(f'fictional-many-{n}'.encode()).hexdigest()} SET create_time=1700100000+local_id" for n in range(6)))
+    full = [i["message_id"] for i in repository.recent_messages(START, order=order, limit=200)["items"]]
+    assert len(full) == 18 + 10  # the 6 chats plus the 10 dated golden messages
+    for cut in (1, 4, 5, 6, 7):  # inside a group, on its last key, and past it
+        monkeypatch.setattr(live, "MAX_RECENT_KEYS", cut)
+        items, results = pages(repository.recent_messages, START, order=order, limit=200)
+        ids = [i["message_id"] for i in items]
+        assert ids == full, cut
+        assert len(set(ids)) == len(ids)
+        assert any(r["scan_incomplete"] for r in results[:-1])
+
+
 def test_recent_messages_near_the_deadline_returns_partial_pages(tmp_path, monkeypatch):
     from wechat_bridge.search import live
     cfg, repository = live_case(tmp_path, monkeypatch)
@@ -339,3 +362,43 @@ def test_mcp_missing_column_error_carries_reason_and_next_action(tmp_path, monke
             assert error == {"error": "session_activity_unavailable", "next_action": "wait_for_project_update",
                              "reason": "last_timestamp_missing"}
     asyncio.run(scenario())
+
+
+# ---- sort by name ---------------------------------------------------------------------------------------------------
+
+def rename(cfg, direct, group):
+    write(cfg, "contact/contact.db", f"UPDATE contact SET nick_name='{direct}' WHERE username='fictional-alice';"
+                                     f"UPDATE contact SET nick_name='{group}' WHERE username='fictional-room@chatroom'")
+
+
+@pytest.mark.parametrize("direct, group, expected", [
+    ("Bravo", "alpha", ["group", "direct"]),  # a case-sensitive sort puts "Bravo" first
+    ("alpha", "Bravo", ["direct", "group"]),
+])
+def test_name_sort_orders_by_casefolded_display_name_and_pages_with_id_only_cursors(tmp_path, monkeypatch, direct, group, expected):
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    rename(cfg, direct, group)
+    assert [i["kind"] for i in repository.list_conversations()["items"]] == expected
+    items, results = pages(repository.list_conversations, limit=1)
+    assert [i["kind"] for i in items] == expected and len(results) == 2
+    payload = base64.urlsafe_b64decode(results[0]["next_cursor"] + "==")[:-32]
+    assert json.loads(payload)["last"] == [items[0]["conversation_id"]]
+    assert "alpha" not in payload.decode().lower() and "bravo" not in payload.decode().lower()
+
+
+def test_equal_names_fall_back_to_conversation_id(tmp_path, monkeypatch):
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    rename(cfg, "Same", "same")
+    ids = [i["conversation_id"] for i in repository.list_conversations()["items"]]
+    assert ids == sorted(ids)
+    assert [i["conversation_id"] for i in pages(repository.list_conversations, limit=1)[0]] == ids
+
+
+def test_a_name_sort_cursor_for_an_unknown_conversation_expires(tmp_path, monkeypatch):
+    from wechat_bridge.search.live import binding
+    _, repository = live_case(tmp_path, monkeypatch)
+    bound = binding("conversations", {"kind": None, "query": ""}, 1)
+    gone = repository._token(bound, ["conversation_" + "0" * 64])
+    assert code(lambda: repository.list_conversations(limit=1, cursor=gone)).code == "cursor_expired"
+    wrong_shape = repository._token(bound, ["alpha", "conversation_" + "0" * 64])
+    assert code(lambda: repository.list_conversations(limit=1, cursor=wrong_shape)).code == "invalid_cursor"

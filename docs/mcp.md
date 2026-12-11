@@ -183,12 +183,14 @@ milliseconds are not plausible.
 `unread_only: true` keeps the conversations whose `unread_count` is above 0.
 `sort: "recent"` orders by `last_timestamp`, newest first, then by
 conversation ID. Conversations without a time come last. The default `sort`
-is `"name"`, which is conversation ID order. Other values return
-`invalid_sort`.
+is `"name"`: display name without regard to case, then conversation ID.
+Other values return `invalid_sort`. The `next_cursor` holds only the ID of the
+last conversation. If that conversation has left the list before the next
+call, the call returns `cursor_expired`: start again without a cursor.
 
 A WeChat build can lack the `unread_count` or `last_timestamp` column. The
-default listing still works on such a build. Each item then has `null` values
-and the diagnostic code `session_activity_unavailable`. `unread_only` and
+default listing still works on such a build. Each item then has `null` values,
+and the page has `diagnostic_codes` with `session_activity_unavailable` once. `unread_only` and
 `sort: "recent"` need the column. Without it they return the error
 `session_activity_unavailable`, with `reason` `unread_count_missing` or
 `last_timestamp_missing` and `next_action` `wait_for_project_update`. They
@@ -987,7 +989,7 @@ Codes a tool call can return:
 | `moments_unavailable` | The Moments tools cannot read `sns/sns.db`; `reason` says why. See [Moments](#moments) |
 | `moment_not_found` | The `moment_id` is not in WeChat's Moments database now |
 | `moments_feed_limit` | The Moments database holds more posts or notifications than the index bound in [Limits](#limits) |
-| `timeline_tie_limit` | More than 20,000 messages in the conversation share one time |
+| `timeline_tie_limit` | More than 20,000 messages share one time, in one conversation or, for `recent_messages`, across all chats |
 | `invalid_sort`, `invalid_order` | `list_conversations` `sort` or `recent_messages` `order` is outside the listed values |
 | `start_required` | `recent_messages` was called without `start` |
 | `session_activity_unavailable` | `unread_only` or `sort: "recent"` needs a session column that this WeChat build lacks; `reason` names the column |
