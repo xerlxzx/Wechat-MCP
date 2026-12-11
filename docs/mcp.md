@@ -994,7 +994,6 @@ Codes a tool call can return:
 | `moments_unavailable` | The Moments tools cannot read `sns/sns.db`; `reason` says why. See [Moments](#moments) |
 | `moment_not_found` | The `moment_id` is not in WeChat's Moments database now |
 | `moments_feed_limit` | The Moments database holds more posts or notifications than the index bound in [Limits](#limits) |
-| `index_building` | `get_moment` ran out of time while the Moments index build continued. Repeat the same call; each call continues the build |
 | `timeline_tie_limit` | More than 20,000 messages in the conversation share one time |
 | `invalid_sort`, `invalid_order` | `list_conversations` `sort` or `recent_messages` `order` is outside the listed values |
 | `start_required` | `recent_messages` was called without `start` |
