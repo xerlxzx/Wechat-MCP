@@ -327,7 +327,9 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
         adapter.identities = IdentityLookup(inventory.account_id, load_identity_key(config))
         # Counts only: a table name could be derived from private data.
         adapter.ignored_new_tables = {path: sum(1 for p, _ in ignored if p == path) for path in sorted({p for p, _ in ignored})}
-        if not skipped and not saved.unchanged(schemas):
+        # The parsed saved file is freed here, so it is not in memory while _record_schemas reads the file again.
+        unchanged, saved = saved.unchanged(schemas), None
+        if not skipped and not unchanged:
             # A partial open is never the baseline for provisional builds. Each schema carries the key under which
             # a later process may reuse it (_SavedSchemas). An ignored table stays out of the record; its
             # database's saved fingerprint then differs, so that schema is inspected again at the next start.

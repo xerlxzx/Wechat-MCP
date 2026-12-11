@@ -156,3 +156,21 @@ def test_a_new_table_in_the_same_process_is_inspected_without_reading_the_file(t
         writer.run("CREATE TABLE bridge_test_extra(id INTEGER PRIMARY KEY)")
     opened_schemas(cfg)
     assert inspections == ["session/session.db"] and loads == []
+
+
+def test_the_parsed_saved_file_is_freed_before_the_record_is_written(tmp_path, monkeypatch, inspections):
+    import gc
+    cfg, _ = live_case(tmp_path, monkeypatch)
+    opened_schemas(cfg)
+    new_process(monkeypatch)
+    write(cfg, "session/session.db", "CREATE TABLE bridge_test_extra(id INTEGER PRIMARY KEY)")
+    alive, real = [], wechat_4_1._record_schemas
+
+    def record(config, value):
+        gc.collect()
+        alive.extend(o for o in gc.get_objects() if isinstance(o, wechat_4_1._SavedSchemas) and o._found is not None)
+        return real(config, value)
+    monkeypatch.setattr(wechat_4_1, "_record_schemas", record)
+    opened_schemas(cfg)
+    # The parsed file holds every saved descriptor: it must not be in memory while the record reads the file again.
+    assert alive == []
