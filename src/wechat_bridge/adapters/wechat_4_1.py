@@ -922,11 +922,13 @@ class Wechat41Adapter:
                 return
             cursor = rows[-1]["bridge_rowid"]
 
-    def text_index_rows(self, *, sessions=None, senders=None, lower=None, upper=None, type_sql=None):
+    def text_index_rows(self, *, sessions=None, senders=None, lower=None, upper=None, type_sql=None, after=None):
         """Yield text-index rows: whole text, local_id, raw type, session and sender rows and create_time.
 
         Filters run in SQL. sessions and senders are name2id rowids (an empty tuple yields nothing),
-        lower and upper bound create_time in seconds, type_sql is a RAW_TYPE_SQL predicate.
+        lower and upper bound create_time in seconds, type_sql is a RAW_TYPE_SQL predicate. Each row also
+        names its content table (bridge_table) and rowid (bridge_rowid), in rowid order per table; after
+        maps a content table to the highest rowid already read, so a scan resumes above it.
         """
         if sessions == () or senders == ():
             return
@@ -944,7 +946,10 @@ class Wechat41Adapter:
                    "c4 AS session,c5 AS sender,c6 AS create_time")
         reader = self._readers[TEXT_INDEX_DB]
         for table in tables:
-            for row in self._index_rows(db, schema, table, columns, " AND " + " AND ".join(where), params):
+            above = (after or {}).get(table)
+            clauses, values = where + (["rowid>?"] if above is not None else []), params + ([above] if above is not None else [])
+            for row in self._index_rows(db, schema, table, columns, " AND " + " AND ".join(clauses), values):
+                row["bridge_table"] = table
                 if row["text_length"] > TEXT_INDEX_PREFIX:
                     with reader.transaction() as tx:
                         row["text"] = tx.query("SELECT c0 FROM " + schema.quote_table(table) + " WHERE rowid=?",
