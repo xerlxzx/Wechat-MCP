@@ -44,7 +44,7 @@ def test_unknown_column_and_missing_membership_are_partial(tmp_path):
 
 
 def test_schema_pagination_and_fingerprint_ignore_private_table_hashes(tmp_path):
-    from wechat_bridge.adapters.schema import inspect_schema
+    from wechat_bridge.adapters.schema import SchemaCache, read_schema
     from wechat_bridge.source.discovery import discover
     from wechat_bridge.source.reader import open_source
     cfg = account_case(tmp_path)
@@ -53,7 +53,7 @@ def test_schema_pagination_and_fingerprint_ignore_private_table_hashes(tmp_path)
         for n in range(205):
             w.run(f"CREATE TABLE auxiliary_{n}(a TEXT)")
     with open_source(db, KEY, config=cfg) as r:
-        schema = inspect_schema(r)
+        schema = read_schema(r, SchemaCache())
     assert len(schema.tables) == 208
     assert len(schema.fingerprint) == 64
 

@@ -2,7 +2,13 @@
 
 Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
 
-Each call opens a fresh adapter, so new shards, tables and replaced databases are seen at once. In-memory
+One adapter, with its open read-only connections, serves the calls of the process. Before each call it is
+checked (Wechat41Adapter.is_current): the database files, their inodes and salts, the saved keys and other
+private state, the installed build and the schema version of every open connection must be as they were when
+it opened. A difference or an error in the check makes the call open a fresh adapter, which takes over the
+idle connections of unchanged files; a failure that points at the source closes the adapter and every
+connection, so a retry opens every file again. So new shards, tables and replaced databases are seen at
+once. Message data needs no check: each read transaction of a WAL reader sees the latest commit. In-memory
 caches (never on disk) map opaque IDs back to source rows and hold contacts, conversations and other
 per-database reads. Each cache is keyed by the stat signature of exactly the databases it was built from.
 A cache hit is only a candidate: the row is decoded and its ID recomputed before it is returned, and a miss
@@ -17,6 +23,7 @@ from bisect import bisect_left, bisect_right
 from contextlib import contextmanager
 from dataclasses import asdict
 import hashlib
+import inspect
 import hmac
 import heapq
 from itertools import groupby
@@ -64,6 +71,16 @@ SEARCH_SCANS = 4
 MAX_SEARCH_CANDIDATES = 100000
 # A candidate scan reads at least this many index rows in each call before it stops near the deadline.
 SEARCH_CHECK_ROWS = 200
+# Failures after which the kept adapter closes, so the next call (and the service's retry) opens a fresh one.
+REOPEN_CODES = KEY_ERRORS | frozenset(('reader_closed', 'transaction_closed', 'nested_transaction', 'setup_required',
+                                       'key_coverage_incomplete', 'unsupported_build'))
+
+
+def reopen_after(error):
+    """True when a failure can mean the source changed or a connection is unusable (any source_* code)."""
+    return not isinstance(error, BridgeError) or error.code in REOPEN_CODES or error.code.startswith('source_')
+
+
 RESOURCE_DB, HARDLINK_DB = 'message/message_resource.db', 'hardlink/hardlink.db'
 
 
@@ -235,9 +252,15 @@ class _IndexRewritten(Exception):
 
 class LiveRepository:
     """Bounded read-only queries over WeChat's databases at call time; see the module docstring."""
-    def __init__(self, config: Config, *, adapter_factory=None):
+    def __init__(self, config: Config, *, adapter_factory=None, on_call=None):
         self.config = config
         self._factory = adapter_factory or open_adapter
+        # A factory that takes reuse= keeps the connections of unchanged files when the source changed (_open).
+        self._reuses = 'reuse' in inspect.signature(self._factory).parameters
+        # Called with the adapter at the start of every call (the service counts skipped shards with it).
+        self._on_call = on_call
+        # The adapter kept across calls; only an adapter with is_current() is kept (see _source).
+        self._adapter = None
         self._key = load_identity_key(config)
         self._lock = threading.Lock()
         self._caches = {}
@@ -264,41 +287,86 @@ class LiveRepository:
         finally:
             self._lock.release()
 
+    def close(self):
+        """Close the kept adapter and its connections; the next call opens a fresh one. Safe to call twice."""
+        with self._lock:
+            self._drop()
+
+    def _drop(self):
+        adapter, self._adapter = self._adapter, None
+        if adapter is not None:
+            adapter.close()
+
+    def _open(self, old=None):
+        """A freshly opened adapter, kept for later calls when it can check itself and is still current.
+
+        old (optional) is the kept adapter that stopped being current: the open may take over its idle
+        connections to unchanged files, and the rest close here.
+        """
+        try:
+            with use_verification_cache(self._verified):
+                adapter = self._factory(self.config, reuse=old) if old is not None and self._reuses else self._factory(self.config)
+        except BridgeError as error:
+            if error.code in KEY_ERRORS:
+                self._verified.clear()
+            raise
+        finally:
+            if old is not None:
+                old.close()
+        identities = getattr(adapter, 'identities', None)
+        if identities is not None:
+            # The per-username HMAC results depend only on account and key: keep them across adapters.
+            if self._hmac['account'] != (identities.account_id, identities._key):
+                self._hmac = {'account': (identities.account_id, identities._key), 'contact': {}, 'conversation': {}}
+            identities._contact_ids, identities._conversation_ids = self._hmac['contact'], self._hmac['conversation']
+        # Kept only if it can check itself and nothing changed while it opened; otherwise it serves this call only.
+        if callable(getattr(adapter, 'is_current', None)) and adapter.is_current():
+            self._adapter = adapter
+        return adapter
+
     @contextmanager
     def _source(self):
-        """A fresh adapter for one call, under the repository lock; its readers close when the call ends."""
+        """The adapter for one call, under the repository lock: the kept one if it is still current, else a fresh one.
+
+        A failure that can mean the source changed (reopen_after) closes it, so a retry opens a fresh adapter.
+        An adapter that cannot check itself serves one call and closes, as every adapter did before.
+        """
         with self._locked():
             self._call = object()
+            adapter, old = self._adapter, None
+            if adapter is not None and not adapter.is_current():
+                old, adapter, self._adapter = adapter, None, None
+            if adapter is None:
+                adapter = self._open(old)
+            else:
+                adapter.begin_call()
+            keep = adapter is self._adapter
             try:
-                with use_verification_cache(self._verified):
-                    adapter = self._factory(self.config)
-            except BridgeError as error:
-                if error.code in KEY_ERRORS:
-                    self._verified.clear()
-                raise
-            try:
-                identities = getattr(adapter, 'identities', None)
-                if identities is not None:
-                    # The per-username HMAC results depend only on account and key: keep them across calls.
-                    if self._hmac['account'] != (identities.account_id, identities._key):
-                        self._hmac = {'account': (identities.account_id, identities._key), 'contact': {}, 'conversation': {}}
-                    identities._contact_ids, identities._conversation_ids = self._hmac['contact'], self._hmac['conversation']
+                if self._on_call is not None:
+                    self._on_call(adapter)
                 yield adapter
-            except BridgeError as error:
-                # A key that stopped opening its database must be verified again on the next call.
-                if error.code in KEY_ERRORS:
+            except BaseException as error:
+                if isinstance(error, BridgeError) and error.code in KEY_ERRORS:
+                    # A key that stopped opening its database must be verified again on the next call.
                     self._verified.clear()
+                if reopen_after(error):
+                    keep = False
                 # The budget ran out inside an unfinished index build or search scan, after this call kept
                 # progress: the next identical call continues it, so the caller repeats the call instead of
                 # narrowing it. A timeout after every build completed stays call_timeout, so a busy chat that
                 # adds a row before each call cannot turn a slow call into an endless repeat.
-                if error.code == 'call_timeout' and self._progress is self._call and self._building is self._call:
+                if (isinstance(error, BridgeError) and error.code == 'call_timeout' and self._progress is self._call
+                        and self._building is self._call):
                     raise BridgeError('index_building') from None
                 raise
             finally:
-                close = getattr(adapter, 'close', None)
-                if close is not None:
-                    close()
+                idle = getattr(adapter, 'idle', None)
+                if not keep or (idle is not None and not idle()):
+                    if adapter is self._adapter:
+                        self._adapter = None
+                    close = getattr(adapter, 'close', None)
+                    if close is not None:
+                        close()
 
     def _cached(self, name, signature, build):
         hit = self._caches.get(name)

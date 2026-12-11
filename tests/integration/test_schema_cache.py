@@ -1,22 +1,23 @@
-"""Schema inspection runs once per database file state, not on every adapter open."""
+"""Schema inspection runs once per database file and schema version, not on every adapter open."""
+from types import SimpleNamespace
+
 import pytest
 
 from tests.integration.test_live_repository import factory, live_case, write
 from wechat_bridge.adapters import schema as schema_module
-from wechat_bridge.adapters import wechat_4_1
-from wechat_bridge.adapters.schema import SchemaCache
+from wechat_bridge.adapters.schema import SchemaCache, SchemaDescriptor
 
 
 @pytest.fixture
 def inspections(monkeypatch):
-    """Count inspect_schema calls by database path, on a fresh cache."""
+    """Count inspect_tables calls by database path, on a fresh cache."""
     calls = []
-    real = wechat_4_1.inspect_schema
+    real = schema_module.inspect_tables
 
-    def counted(reader):
-        calls.append(reader.db.relative_path)
-        return real(reader)
-    monkeypatch.setattr(wechat_4_1, "inspect_schema", counted)
+    def counted(tx, db, version):
+        calls.append(db.relative_path)
+        return real(tx, db, version)
+    monkeypatch.setattr(schema_module, "inspect_tables", counted)
     monkeypatch.setattr(schema_module, "SCHEMA_CACHE", SchemaCache())
     return calls
 
@@ -39,6 +40,16 @@ def test_an_unchanged_file_reuses_its_schema(tmp_path, monkeypatch, inspections)
     assert inspections == []
 
 
+def test_a_data_write_does_not_inspect_again(tmp_path, monkeypatch, inspections):
+    cfg, _ = live_case(tmp_path, monkeypatch)
+    factory(cfg).close()
+    inspections.clear()
+    write(cfg, "session/session.db", "UPDATE SessionTable SET username=username")
+    with factory(cfg) as adapter:
+        assert adapter.schema_versions["session/session.db"] is not None
+    assert inspections == []
+
+
 def test_a_changed_file_is_inspected_again(tmp_path, monkeypatch, inspections):
     cfg, _ = live_case(tmp_path, monkeypatch)
     factory(cfg).close()
@@ -52,17 +63,18 @@ def test_a_changed_file_is_inspected_again(tmp_path, monkeypatch, inspections):
     assert inspections == []
 
 
-def test_the_cache_is_bounded_and_skips_unreadable_files(tmp_path):
-    from types import SimpleNamespace
+def test_the_cache_is_bounded_and_keyed_on_file_and_version():
     cache = SchemaCache(limit=2)
-    db = SimpleNamespace(database_id="db", salt_hex="00")
-    assert cache.signature(db, tmp_path / "missing.db") is None
-    assert schema_module.cached_schema(db, tmp_path / "missing.db", lambda: "inspected", cache) == "inspected"
-    assert len(cache) == 0
-    for name in ("a.db", "b.db", "c.db"):
-        (tmp_path / name).write_bytes(b"x")
-        assert schema_module.cached_schema(db, tmp_path / name, lambda: name, cache) == name
-    assert len(cache) == 2
-    assert schema_module.cached_schema(db, tmp_path / "a.db", lambda: "again", cache) == "again"
-    (tmp_path / "b.db-wal").write_bytes(b"w")
-    assert schema_module.cached_schema(db, tmp_path / "b.db", lambda: "after wal", cache) == "after wal"
+
+    def db(path, inode=1, salt="00"):
+        return SimpleNamespace(database_id="db-" + path, relative_path=path, salt_hex=salt, file_identity=(1, inode))
+
+    def descriptor(path, version):
+        return SchemaDescriptor("db-" + path, path, (), "f", "t", version)
+    for path in ("a.db", "b.db", "c.db"):
+        cache.put(db(path), descriptor(path, 7))
+    assert len(cache) == 2 and cache.get(db("a.db"), 7) is None  # least recently used first out
+    assert cache.get(db("b.db"), 7).schema_version == 7
+    assert cache.get(db("b.db"), 8) is None  # a schema change
+    assert cache.get(db("b.db", inode=2), 7) is None  # a replaced file
+    assert cache.get(db("b.db", salt="01"), 7) is None  # a new incarnation

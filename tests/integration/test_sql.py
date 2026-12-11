@@ -384,7 +384,7 @@ def test_cli_prints_rows_and_refusals_with_next_action(account, capsys):
 
 
 def test_sql_reuses_the_live_layer_without_a_conversation_scan(account, monkeypatch):
-    """Each call takes the live layer's adapter; the conversation comes from its cached index."""
+    """Each call takes the live layer's kept adapter; the conversation comes from its cached index."""
     from wechat_bridge.adapters import wechat_4_1
     from wechat_bridge.search.live import LiveRepository
     chat = conversation(account)
@@ -404,6 +404,8 @@ def test_sql_reuses_the_live_layer_without_a_conversation_scan(account, monkeypa
     first = repository.sql(query, conversation_id=chat)
     second = repository.sql(query, conversation_id=chat)
     assert first == second and first["results"]
-    assert len(opened) == 3 and len(scans) == 1  # One scan for list_conversations, none for sql.
+    assert len(opened) == 1 and len(scans) == 1  # One adapter for every call; one scan for list_conversations, none for sql.
     assert schemas.stat().st_mtime_ns == written
-    assert all(not adapter._readers for adapter in opened)  # The call closed its readers.
+    assert all(adapter.idle() for adapter in opened)  # No read transaction stays open between calls.
+    repository.close()
+    assert all(not adapter._readers for adapter in opened)  # close() closes the kept readers.

@@ -19,13 +19,13 @@ from ..core.clock import now_utc
 from ..core.config import Config, read_private_json, write_private_json
 from ..core.errors import BridgeError
 from ..core.validate import require_int_range
-from ..source.discovery import discover, source_path, MESSAGE_SHARD
+from ..source.discovery import discover, source_signature, MESSAGE_SHARD
 from ..source.keys import load_manifest, verify_keys
 from ..source.reader import open_source
 from ..source.release import INFO_PLIST, SUPPORTED_RELEASES, read_installed_release
 from .identity import IdentityLookup, load_identity_key
 from .models import Contact, Conversation, Membership, SourceRef
-from .schema import SchemaDescriptor, MSG_TABLE, cached_schema, inspect_schema
+from .schema import SchemaDescriptor, MSG_TABLE, read_schema
 from .wire import parse_fields
 
 ADAPTER_VERSION = "wechat-4.1.15-4.2.0-270102-270135-270348-v5"
@@ -244,7 +244,7 @@ def _recorded_signature(config: Config) -> set:
     return shapes
 
 
-def open_adapter(config: Config, *, build: str | None = None, skip_unreadable_shards: bool = False):
+def open_adapter(config: Config, *, build: str | None = None, skip_unreadable_shards: bool = False, reuse=None):
     """Discover, verify the saved keys and return a bound adapter; never runs setup or touches WeChat.
 
     An installed build missing from SUPPORTED_RELEASES is tried provisionally (see
@@ -255,22 +255,30 @@ def open_adapter(config: Config, *, build: str | None = None, skip_unreadable_sh
     out and counted in adapter.unreadable_shard_count; a core database without one, or no readable
     shard, still raises key_coverage_incomplete. Without it every required database needs a key.
     Raises setup_required, source_busy, key_coverage_incomplete, unsupported_build or source_version_unavailable.
+    The adapter keeps every reader it opened and carries the file signature taken before the open began
+    (Wechat41Adapter.is_current). reuse (optional) is the adapter that this open replaces: the open takes over
+    its idle readers of the same files under the same keys (_take_reader), and the caller closes the rest.
     """
+    # First, so a change made while this open runs shows as a difference at the next check.
+    try:
+        signature = source_signature(config, INFO_PLIST)
+    except OSError:
+        signature = None  # The open below raises the proper code; this adapter is never kept.
     if build is not None:
-        return _open_adapter(config, build, skip_unreadable_shards=skip_unreadable_shards)
+        return _open_adapter(config, build, skip_unreadable_shards=skip_unreadable_shards, signature=signature, reuse=reuse)
     build, version = read_installed_release(INFO_PLIST)
     if not isinstance(build, str) or not isinstance(version, str):
         raise BridgeError("unsupported_build")
     if build in SUPPORTED_RELEASES:
         if SUPPORTED_RELEASES[build] != version:
             raise BridgeError("unsupported_build")
-        return _open_adapter(config, build, skip_unreadable_shards=skip_unreadable_shards)
+        return _open_adapter(config, build, skip_unreadable_shards=skip_unreadable_shards, signature=signature, reuse=reuse)
     if not PROVISIONAL_VERSION.fullmatch(version) or not PROVISIONAL_BUILD.fullmatch(build):
         raise BridgeError("unsupported_build", reason="invalid_version")
     recorded = _recorded_signature(config)
     try:
         return _open_adapter(config, build, provisional_version=version, recorded=recorded,
-                             skip_unreadable_shards=skip_unreadable_shards)
+                             skip_unreadable_shards=skip_unreadable_shards, signature=signature, reuse=reuse)
     except BridgeError as error:
         if error.code in PROVISIONAL_REFUSALS:
             raise BridgeError("unsupported_build", reason=PROVISIONAL_REFUSALS[error.code]) from None
@@ -278,7 +286,7 @@ def open_adapter(config: Config, *, build: str | None = None, skip_unreadable_sh
 
 
 def _open_adapter(config: Config, build: str, *, provisional_version: str | None = None, recorded: set | None = None,
-                  skip_unreadable_shards: bool = False):
+                  skip_unreadable_shards: bool = False, signature=None, reuse=None):
     inventory = discover(config)
     path = config.state_dir / "keys.json"
     if not path.exists():
@@ -292,36 +300,67 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
     skipped = _unreadable_shards(inventory, coverage)
     owners = {d.database_id: d.relative_path for d in inventory.databases}
     entries = {e.database_id: e for e in coverage.verified_entries if owners.get(e.database_id) == e.relative_path}
-    schemas = []
-    for db in inventory.databases:
-        if db.required and db.relative_path not in skipped:
-            schemas.append(_schema(db, entries[db.database_id], config))
-    adapter = select_adapter(build, tuple(schemas), provisional_version=provisional_version)
-    ignored = set()
-    if provisional_version is not None:
-        unknown = _schema_signature([s.private_dict() for s in schemas]) - recorded
-        ignored = {tuple(json.loads(entry)[1:]) for entry in unknown if _ignorable(entry)}
-        unknown = {entry for entry in unknown if not _ignorable(entry)}
-        if unknown:
-            new_table = any(json.loads(entry)[0] == "table" for entry in unknown)
-            raise BridgeError("unsupported_build", reason="new_table" if new_table else "schema_changed")
-    adapter.config, adapter.inventory, adapter.coverage = config, inventory, coverage
-    adapter._keys = entries
-    adapter._dbs = {d.relative_path: d for d in inventory.databases if d.required and d.relative_path not in skipped}
-    adapter.skipped_shards, adapter.unreadable_shard_count = skipped, len(skipped)
-    adapter.identities = IdentityLookup(inventory.account_id, load_identity_key(config))
-    # Counts only: a table name could be derived from private data.
-    adapter.ignored_new_tables = {path: sum(1 for p, _ in ignored if p == path) for path in sorted({p for p, _ in ignored})}
-    if not skipped:
-        # A partial open is never the baseline for provisional builds.
-        records = []
-        for schema in schemas:
-            record = schema.private_dict()
-            if any(path == record["relative_path"] for path, _ in ignored):
-                record["tables"] = [t for t in record["tables"] if (record["relative_path"], t["name"]) not in ignored]
-            records.append(record)
-        _record_schemas(config, {"version": 1, "adapter_version": adapter.version, "schemas": records})
+    # Each required database opens once: the reader that reads its schema stays open for the adapter's reads.
+    readers, schemas = {}, []
+    try:
+        for db in inventory.databases:
+            if db.required and db.relative_path not in skipped:
+                entry = entries[db.database_id]
+                reader = _take_reader(reuse, db, entry) or open_source(db, entry.raw_key, config=config, profile=entry.profile)
+                readers[db.relative_path] = reader
+                schemas.append(read_schema(reader))
+        adapter = select_adapter(build, tuple(schemas), provisional_version=provisional_version)
+        ignored = set()
+        if provisional_version is not None:
+            unknown = _schema_signature([s.private_dict() for s in schemas]) - recorded
+            ignored = {tuple(json.loads(entry)[1:]) for entry in unknown if _ignorable(entry)}
+            unknown = {entry for entry in unknown if not _ignorable(entry)}
+            if unknown:
+                new_table = any(json.loads(entry)[0] == "table" for entry in unknown)
+                raise BridgeError("unsupported_build", reason="new_table" if new_table else "schema_changed")
+        adapter.config, adapter.inventory, adapter.coverage = config, inventory, coverage
+        adapter._keys = entries
+        adapter._dbs = {d.relative_path: d for d in inventory.databases if d.required and d.relative_path not in skipped}
+        adapter.skipped_shards, adapter.unreadable_shard_count = skipped, len(skipped)
+        adapter.identities = IdentityLookup(inventory.account_id, load_identity_key(config))
+        # Counts only: a table name could be derived from private data.
+        adapter.ignored_new_tables = {path: sum(1 for p, _ in ignored if p == path) for path in sorted({p for p, _ in ignored})}
+        if not skipped:
+            # A partial open is never the baseline for provisional builds.
+            records = []
+            for schema in schemas:
+                record = schema.private_dict()
+                if any(path == record["relative_path"] for path, _ in ignored):
+                    record["tables"] = [t for t in record["tables"] if (record["relative_path"], t["name"]) not in ignored]
+                records.append(record)
+            _record_schemas(config, {"version": 1, "adapter_version": adapter.version, "schemas": records})
+    except BaseException:
+        _close_readers(readers)
+        raise
+    adapter._readers.update(readers)
+    adapter.schema_versions.update((s.relative_path, s.schema_version) for s in schemas)
+    adapter._signature = signature
     return adapter
+
+
+def _take_reader(old, db, entry):
+    """The idle reader of the same file under the same key from the adapter `old`, taken out of it; else None.
+
+    Same file: path, database ID, salt and file identity (device, inode) all match, so a replaced file is
+    opened again. Its schema is read again by the caller (read_schema), so a changed schema is seen.
+    """
+    readers = getattr(old, "_readers", None)
+    reader = readers.get(db.relative_path) if readers else None
+    before = getattr(old, "_keys", {}).get(db.database_id)
+    if (reader is None or before is None or not reader.ptr or reader.in_transaction
+            or (before.raw_key, before.profile) != (entry.raw_key, entry.profile)):
+        return None
+    was = reader.db
+    if (was.account_id, was.relative_path, was.database_id, was.salt_hex, was.file_identity) != (
+            db.account_id, db.relative_path, db.database_id, db.salt_hex, db.file_identity):
+        return None
+    reader.db = db
+    return readers.pop(db.relative_path)
 
 
 def _unreadable_shards(inventory, coverage) -> frozenset:
@@ -339,18 +378,6 @@ def _unreadable_shards(inventory, coverage) -> frozenset:
             or any(not MESSAGE_SHARD.fullmatch(path) for path in skipped) or set(shards) <= skipped):
         raise BridgeError("key_coverage_incomplete")
     return skipped
-
-
-def _schema(db, key, config: Config) -> SchemaDescriptor:
-    """One database's schema; an unchanged file reuses the inspection of an earlier call (schema.SCHEMA_CACHE)."""
-    def inspect():
-        with open_source(db, key.raw_key, config=config, profile=key.profile) as reader:
-            return inspect_schema(reader)
-    try:
-        path = source_path(db, config)
-    except BridgeError:
-        return inspect()  # open_source raises the same code.
-    return cached_schema(db, path, inspect)
 
 
 def _record_schemas(config: Config, value: dict) -> None:
@@ -420,9 +447,52 @@ class Wechat41Adapter:
         self._hardlink_maps = None   # see attachments/mapping.py
         self._text_index_status = None  # see bind_text_index
         self._text_index = None
-        # One open reader per relative path, reused for every read of this adapter.
+        # One open reader per relative path, reused for every read of this adapter, and the schema version that
+        # each reader's schema was read at. open_adapter fills both and sets the file signature (is_current).
         self._readers = {}
+        self.schema_versions = {}
+        self._signature = None
         self._finalizer = weakref.finalize(self, _close_readers, self._readers)
+
+    def is_current(self) -> bool:
+        """True while nothing that open_adapter read has changed, so this adapter can serve another call.
+
+        Compares the file signature (source/discovery.py source_signature: files, keys, private state and the
+        installed build) with the one taken before the open, and PRAGMA schema_version of every open reader with
+        the version its schema was read at. Data writes change neither: each read transaction of a WAL reader
+        sees the latest commit. A reader inside a transaction, a closed reader or any error counts as a change.
+        """
+        if self._signature is None or not hasattr(self, "config"):
+            return False
+        try:
+            if source_signature(self.config, INFO_PLIST) != self._signature:
+                return False
+            for relative, reader in list(self._readers.items()):
+                if not reader.ptr or reader.in_transaction or reader.schema_version() != self.schema_versions.get(relative):
+                    return False
+        except Exception:
+            return False
+        return True
+
+    def idle(self) -> bool:
+        """True when no reader is inside a read transaction (an open one would hold back WeChat's checkpoints)."""
+        return not any(reader.in_transaction for reader in self._readers.values())
+
+    def begin_call(self):
+        """Forget what a freshly opened adapter would not know yet, before a kept adapter serves another call.
+
+        Readers, schemas, keys and the inventory stay: is_current checked them. Caches of source rows start
+        empty, and a text index or Moments binding that was not available is tried again.
+        """
+        self._conversations = None
+        self._display_names = self._room_index = self._room_ids = self._room_members = None
+        self._hardlink_maps = None
+        self.observations = {}
+        if self._text_index_status != "available":
+            self._text_index_status = self._text_index = None
+        binding = getattr(self, "_moments_binding", None)
+        if binding is not None and binding[0] != "available":
+            del self._moments_binding
 
     @contextmanager
     def _open(self, relative):
@@ -436,6 +506,13 @@ class Wechat41Adapter:
         if reader is None or not reader.ptr:
             db = self._dbs[relative]; entry = self._keys[db.database_id]
             reader = open_source(db, entry.raw_key, config=self.config, profile=entry.profile)
+            try:
+                # A reopened reader must still see the schema this adapter read; otherwise the tables differ.
+                if relative in self.schema_versions and reader.schema_version() != self.schema_versions[relative]:
+                    raise BridgeError("source_changed")
+            except BaseException:
+                reader.close()
+                raise
             self._readers[relative] = reader
         yield reader
 
@@ -911,7 +988,7 @@ class Wechat41Adapter:
                 status = "busy" if error.code in ("source_busy", "query_timeout") else "unreadable"
             else:
                 try:
-                    schema = cached_schema(db, source_path(db, self.config), lambda: inspect_schema(reader))
+                    schema = read_schema(reader)
                 except BridgeError as error:
                     reader.close()
                     if error.code == "call_timeout":
@@ -927,6 +1004,7 @@ class Wechat41Adapter:
                         status = "unsupported_schema"
                     else:
                         self._readers[TEXT_INDEX_DB] = reader
+                        self.schema_versions[TEXT_INDEX_DB] = schema.schema_version
                         self._text_index = (db, schema, tables)
         self._text_index_status = status
         return status

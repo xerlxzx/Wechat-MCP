@@ -1,8 +1,8 @@
 """Verified bounded bytes and safe status, independently of protocol encoding.
 
 Every query runs inside a call budget (core/budget.py). A query that meets a locked or replaced source
-database is retried at most twice with a short backoff, each time on a freshly opened adapter, while
-enough of the budget remains.
+database is retried at most twice with a short backoff, each time on a freshly opened adapter (the failure
+closes the kept one, search/live.py), while enough of the budget remains.
 
 The switch of the tools to live reads is adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
 """
@@ -49,7 +49,7 @@ _PROVISIONAL: ContextVar = ContextVar('wechat_bridge_provisional', default=None)
 
 @contextmanager
 def track_provisional():
-    """Yield a one-item list that becomes [True] when a call inside the block opens a provisional adapter."""
+    """Yield a one-item list that becomes [True] when a call inside the block reads through a provisional adapter."""
     holder = [False]
     token = _PROVISIONAL.set(holder)
     try:
@@ -58,16 +58,19 @@ def track_provisional():
         _PROVISIONAL.reset(token)
 
 
-def _open_adapter(config):
-    """The live adapter for one call: message shards without a verified key are skipped and counted."""
-    adapter = wechat_4_1.open_adapter(config, skip_unreadable_shards=True)
+def _open_adapter(config, reuse=None):
+    """The live adapter: message shards without a verified key are skipped and counted (_count_unreadable)."""
+    return wechat_4_1.open_adapter(config, skip_unreadable_shards=True, reuse=reuse)
+
+
+def _count_unreadable(adapter):
+    """Record the skipped shards and the provisional path of the adapter that serves this attempt, fresh or kept."""
     seen = _PROVISIONAL.get()
     if seen is not None and str(getattr(adapter, 'version', '')).endswith(wechat_4_1.PROVISIONAL_SUFFIX):
         seen[0] = True
     holder = _UNREADABLE_SHARDS.get()
     if holder is not None:
         holder[0] = getattr(adapter, 'unreadable_shard_count', 0)
-    return adapter
 
 
 def _flag(result, unreadable):
@@ -159,7 +162,7 @@ class ToolService:
     @cached_property
     def repository(self):
         """Live repository over WeChat's databases, created on first use; its caches live as long as the service."""
-        return LiveRepository(self.config, adapter_factory=_open_adapter)
+        return LiveRepository(self.config, adapter_factory=_open_adapter, on_call=_count_unreadable)
 
     @cached_property
     def queries(self):

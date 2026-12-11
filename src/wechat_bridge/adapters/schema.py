@@ -4,7 +4,6 @@ from dataclasses import dataclass, field
 from functools import cached_property
 import hashlib
 import json
-import os
 import re
 import threading
 from ..core.clock import now_utc
@@ -35,6 +34,8 @@ class SchemaDescriptor:
     tables: tuple[TableSchema, ...] = field(repr=False)
     fingerprint: str
     observed_at: str
+    # PRAGMA schema_version read in the transaction of the inspection; None for a descriptor built elsewhere.
+    schema_version: int | None = field(default=None, compare=False)
 
     @cached_property
     def _tables_by_name(self) -> dict[str, TableSchema]:
@@ -62,37 +63,44 @@ class SchemaDescriptor:
                             "rowid_alias": t.rowid_alias, "has_rowid": t.has_rowid} for t in self.tables]}
 
 
-def inspect_schema(reader) -> SchemaDescriptor:
-    """Read table shapes through the reader in 100-table pages; raises schema_limit past 10000 tables."""
+def inspect_tables(tx, db, version) -> SchemaDescriptor:
+    """Read table shapes inside an open read transaction in 100-table pages; raises schema_limit past 10000 tables.
+
+    version is PRAGMA schema_version, read in the same transaction, so the shapes belong to that version.
+    """
     tables = []
-    with reader.transaction() as tx:
-        after = ""
-        while rows := tx.query("SELECT name,sql FROM sqlite_schema WHERE type='table' AND name>? ORDER BY name LIMIT 100", (after,), max_rows=100):
-            for row in rows:
-                name = row["name"]
-                cols = tx.query('PRAGMA table_info("' + name.replace('"', '""') + '")')
-                indexes = tx.query('PRAGMA index_list("' + name.replace('"', '""') + '")')
-                primary = tuple(c["name"] for c in sorted(cols, key=lambda c: c["pk"]) if c["pk"])
-                has_rowid = not bool(re.search(r"\bWITHOUT\s+ROWID\b", row["sql"] or "", re.I))
-                alias = (primary[0] if has_rowid and len(primary) == 1
-                         and next(c["type"].upper() for c in cols if c["name"] == primary[0]) == "INTEGER"
-                         and not any(i["origin"] == "pk" for i in indexes) else None)
-                tables.append(TableSchema(name, tuple((c["name"], c["type"].upper()) for c in cols), primary, alias, has_rowid))
-                if len(tables) > 10000:
-                    raise BridgeError("schema_limit")
-            after = rows[-1]["name"]
+    after = ""
+    while rows := tx.query("SELECT name,sql FROM sqlite_schema WHERE type='table' AND name>? ORDER BY name LIMIT 100", (after,), max_rows=100):
+        for row in rows:
+            name = row["name"]
+            cols = tx.query('PRAGMA table_info("' + name.replace('"', '""') + '")')
+            indexes = tx.query('PRAGMA index_list("' + name.replace('"', '""') + '")')
+            primary = tuple(c["name"] for c in sorted(cols, key=lambda c: c["pk"]) if c["pk"])
+            has_rowid = not bool(re.search(r"\bWITHOUT\s+ROWID\b", row["sql"] or "", re.I))
+            alias = (primary[0] if has_rowid and len(primary) == 1
+                     and next(c["type"].upper() for c in cols if c["name"] == primary[0]) == "INTEGER"
+                     and not any(i["origin"] == "pk" for i in indexes) else None)
+            tables.append(TableSchema(name, tuple((c["name"], c["type"].upper()) for c in cols), primary, alias, has_rowid))
+            if len(tables) > 10000:
+                raise BridgeError("schema_limit")
+        after = rows[-1]["name"]
     shape = sorted({("Msg_<hash>" if MSG_TABLE.fullmatch(t.name) else t.name, t.columns,
                      t.primary_key, t.rowid_alias or "", t.has_rowid) for t in tables})
     fingerprint = hashlib.sha256(json.dumps(shape, separators=(",", ":")).encode()).hexdigest()
-    return SchemaDescriptor(reader.db.database_id, reader.db.relative_path, tuple(tables), fingerprint, now_utc())
+    return SchemaDescriptor(db.database_id, db.relative_path, tuple(tables), fingerprint, now_utc(), version)
+
+
+def schema_version(tx) -> int:
+    """PRAGMA schema_version: SQLite increments it on every schema change of the database file."""
+    return tx.query("PRAGMA schema_version")[0]["schema_version"]
 
 
 class SchemaCache:
-    """Inspected schemas per database file, reused while the file is unchanged; memory only.
+    """Inspected schemas per database file, reused while the file and its schema version are unchanged; memory only.
 
-    One entry per absolute path holds (signature, descriptor). The signature is the database ID, the
-    header salt and (inode, size, mtime_ns) of the .db file and of its -wal, so any write, checkpoint or
-    replacement inspects again. At most `limit` paths are kept, least recently used first out.
+    One entry per relative path holds (key, descriptor). The key is the database ID, the header salt, the
+    file identity (device, inode) and PRAGMA schema_version, so a schema change or a replaced file inspects
+    again, and a data write does not. At most `limit` paths are kept, least recently used first out.
     """
 
     def __init__(self, limit: int = 256):
@@ -104,36 +112,21 @@ class SchemaCache:
         return len(self._entries)
 
     @staticmethod
-    def signature(db, path):
-        """(database ID, salt, .db stat, -wal stat or None), or None when the .db cannot be read."""
-        parts = [db.database_id, db.salt_hex]
-        for suffix in ("", "-wal"):
-            try:
-                info = os.stat(str(path) + suffix, follow_symlinks=False)
-            except FileNotFoundError:
-                if not suffix:
-                    return None
-                parts.append(None)
-                continue
-            except OSError:
-                return None
-            parts.append((info.st_ino, info.st_size, info.st_mtime_ns))
-        return tuple(parts)
+    def key(db, version):
+        return (db.database_id, db.salt_hex, tuple(db.file_identity), version)
 
-    def get(self, path, signature):
-        if signature is None:
-            return None
+    def get(self, db, version):
         with self._lock:
-            hit = self._entries.get(str(path))
-            if hit is None or hit[0] != signature:
+            hit = self._entries.get(db.relative_path)
+            if hit is None or hit[0] != self.key(db, version):
                 return None
-            self._entries.move_to_end(str(path))
+            self._entries.move_to_end(db.relative_path)
             return hit[1]
 
-    def put(self, path, signature, descriptor) -> None:
+    def put(self, db, descriptor) -> None:
         with self._lock:
-            self._entries[str(path)] = (signature, descriptor)
-            self._entries.move_to_end(str(path))
+            self._entries[db.relative_path] = (self.key(db, descriptor.schema_version), descriptor)
+            self._entries.move_to_end(db.relative_path)
             while len(self._entries) > self.limit:
                 self._entries.popitem(last=False)
 
@@ -145,17 +138,17 @@ class SchemaCache:
 SCHEMA_CACHE = SchemaCache()
 
 
-def cached_schema(db, path, inspect, cache: SchemaCache | None = None) -> SchemaDescriptor:
-    """The cached schema of one database while its files are unchanged, else inspect().
+def read_schema(reader, cache: SchemaCache | None = None) -> SchemaDescriptor:
+    """The schema of the reader's database: a cached descriptor of the same file and schema version, else an inspection.
 
-    The files are checked before and after inspect(); a result is kept only when both checks agree.
+    The version and any inspection share one read transaction, so the descriptor matches its version.
     cache defaults to SCHEMA_CACHE.
     """
     cache = SCHEMA_CACHE if cache is None else cache
-    signature = cache.signature(db, path)
-    schema = cache.get(path, signature)
-    if schema is None:
-        schema = inspect()
-        if signature is not None and cache.signature(db, path) == signature:
-            cache.put(path, signature, schema)
-    return schema
+    with reader.transaction() as tx:
+        version = schema_version(tx)
+        descriptor = cache.get(reader.db, version)
+        if descriptor is None:
+            descriptor = inspect_tables(tx, reader.db, version)
+            cache.put(reader.db, descriptor)
+        return descriptor

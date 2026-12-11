@@ -86,9 +86,10 @@ archive (`archive.sqlite3`) if it is still there, decoded media caches, and
 setup and proof evidence. When sending is on, the send log and the compiled
 send helper are assets too. All of them sit in the private state directory.
 The read tools read WeChat's databases at call time and keep their caches in
-memory only. A read call writes no message data to disk. A read-only open of a
-WeChat database can make SQLite create or update its `-wal` and `-shm`
-companion files, but WeChat's `.db` files never change.
+memory only. While the server runs, it keeps the verified keys in memory and
+its read-only database connections open. A read call writes no message data to
+disk. A read-only open of a WeChat database can make SQLite create or update its
+`-wal` and `-shm` companion files, but WeChat's `.db` files never change.
 
 Trust boundaries and assumptions:
 

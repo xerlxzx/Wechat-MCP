@@ -37,9 +37,10 @@ direction, see [architecture.md](architecture.md).
  WeChat media files (never written)
 ```
 
-Every tool call runs all six steps. Each call opens a fresh adapter, which
-discovers the databases and checks the saved keys before it reads. Bounded
-caches keep the key checks cheap. Every MCP tool, `sql` included, reads the
+Every tool call runs steps 5 and 6. Steps 1 to 4 run when the server opens its
+adapter, and again whenever the check before a call finds that a database file,
+a key, the private state, the build or a schema changed. Bounded caches keep the
+key checks cheap. Every MCP tool, `sql` included, reads the
 source databases at call time through `search/live.py`, and nothing is copied
 into a second store. Up to v0.2.0 an import step filled a private archive;
 `archive-remove` deletes what it left.
@@ -110,9 +111,11 @@ into a second store. Up to v0.2.0 an import step filled a private archive;
 
 - **Owner:** `search/live.py`, with `search/query.py`, `search/tokenize.py`
   and `search/cursor.py`.
-- **Does:** opens a fresh adapter for each call, so a new shard or a replaced
-  database is seen at once. Caches live in memory only, keyed by database
-  file signatures. Search reads WeChat's own text index (`message_fts.db`) and
+- **Does:** keeps one adapter for the process and checks it before each call
+  (file names, inodes and salts, keys, private state, build, and the schema
+  version of every open connection). A difference opens a fresh adapter, so a
+  new shard, a new table or a replaced database is seen before the call reads.
+  Caches live in memory only, keyed by database file signatures. Search reads WeChat's own text index (`message_fts.db`) and
   confirms each hit on the decoded text after NFKC normalization and case
   folding. Cursors are authenticated and bound to the method, filters and
   limit; a cursor from v0.2.0 returns `cursor_expired`.

@@ -42,7 +42,7 @@ invariant; read it before editing the module.
 | --- | --- | --- |
 | `source/` | Lowest layer above `core/`. Inventory DB identities without decrypting; hold exact per-database keys; run read-only, query-only, authorizer-restricted, deadline-bounded SQLCipher transactions. Never merges WAL pages manually. Read the installed build and version from `Info.plist` and hold the supported build table. | `discovery`, `keys`, `native` (ctypes bindings), `reader`, `release` |
 | `adapters/` | Interpret source rows for the listed builds (`SUPPORTED_RELEASES` in `source/release.py`: 270102 and 270135 of WeChat 4.1.15, 270348 of WeChat 4.2.0), and provisionally for an unlisted 4.x build whose interpreted schema matches the recorded one (see [compatibility.md](compatibility.md#provisional-builds)). Bounded schema observation and identifier whitelisting; decode messages, replies, protobuf wire data; derive stable opaque IDs from a private persisted identity secret. Unmapped/malformed records keep their source identity and are reported, never dropped. Run one caller-written read-only statement for the `sql` tool. Bind the optional Moments database (`sns/sns.db`) and parse posts and notifications into a field whitelist. | `wechat_4_1`, `schema`, `messages`, `replies`, `identity`, `wire`, `models`, `sql`, `moments` |
-| `search/` | `live` answers every tool from the source at call time, with a fresh adapter per call. It keeps a bounded in-memory record of verified keys per database file (salt, inode, size and mtime), checked again when one of these changes or after a key error. Its other caches are in memory too, keyed by database stat signatures. Message and attachment ID indexes grow incrementally and rebuild once before a not-found error. Search goes through WeChat's own text index and confirms each hit on the decoded text; when the index cannot be read, it scans the message tables newest first. A page stops near the call deadline with `scan_incomplete`. `query` holds the shared validation. Authenticated opaque cursors hold a sort value and an opaque ID, bound to method, filters and limit; a v0.2.0 cursor is recognized and refused with `cursor_expired`. `moments` keeps a compact in-memory index of the Moments database and parses each page again from its rows. | `live`, `query`, `cursor`, `tokenize`, `moments` |
+| `search/` | `live` answers every tool from the source at call time, through one adapter that stays open for the process and is checked before each call. It keeps a bounded in-memory record of verified keys per database file (salt, inode, size and mtime), checked again when one of these changes or after a key error. Its other caches are in memory too, keyed by database stat signatures. Message and attachment ID indexes grow incrementally and rebuild once before a not-found error. Search goes through WeChat's own text index and confirms each hit on the decoded text; when the index cannot be read, it scans the message tables newest first. A page stops near the call deadline with `scan_incomplete`. `query` holds the shared validation. Authenticated opaque cursors hold a sort value and an opaque ID, bound to method, filters and limit; a v0.2.0 cursor is recognized and refused with `cursor_expired`. `moments` keeps a compact in-memory index of the Moments database and parses each page again from its rows. | `live`, `query`, `cursor`, `tokenize`, `moments` |
 | `attachments/` | Exact resource/hardlink joins on tested layouts; no-follow descriptor reads pinned beneath the account's media roots with size/digest/streaming SHA-256 checks; static image decoding; media key material is separate from database keys. `cdn` is the experimental, untested CDN download (off by default; see [mcp.md](mcp.md#experimental-cdn-download)). | `mapping`, `resolver`, `images`, `models`, `cdn` |
 | `mcp/` | `service` produces verified bounded bytes and safe status independently of protocol; `server` exposes typed read-only tools over stdio, plus the experimental `download_from_cdn` when the CDN download was on at server start and `send_message` with `serve --enable-send` while the `enable-send` switch is on (stdout is protocol only). See [mcp.md](mcp.md). | `service`, `server` |
 | `send/` | Optional text send path, loaded only by `serve --enable-send` with the `enable-send` switch on, `send-message` and `send-unblock`; `reveal` and `fetch` load only its name checks (`names`, `recipient`). Checks the allowlist, the live recipient and the account. `recipient.py` is the one place that reads contacts for a send; it reads through `search/live.py`, outside the call budget and retries. Keeps the log, lock and block list in `send/`; builds and checks the Swift Accessibility helper in `send-helper/`. See [mcp.md](mcp.md#sending-messages-optional). | `sender`, `log`, `allowlist`, `recipient`, `account`, `macos`, `wechat_ui.swift`, `tool`, `terminal` |
@@ -153,7 +153,11 @@ holder leaves no stale lock.
   is `source_busy`, and so is a call that waits for another call of the server
   until its own budget ends.
   A read-only open can create or update the `-wal` and `-shm` companion files
-  and the read marks in `-shm`; the `.db` files never change.
+  and the read marks in `-shm`; the `.db` files never change. Between calls the
+  kept connections are outside any read transaction, so they do not block
+  WeChat's checkpoints. Because they stay open, WeChat is not the last
+  connection when it quits: SQLite then keeps the `-wal` file instead of
+  deleting it, and WeChat reads it at its next start.
   Per-database observation times; no atomic account-wide snapshot is claimed.
 - **Key verification** (`verify-keys`) authenticates a schema read per database
   using an exact account/path/salt/incarnation match. It does not prove
@@ -181,8 +185,19 @@ holder leaves no stale lock.
 - **Live reads:** every tool call runs in a 10 s budget (`core/budget.py`).
   `mcp/service.py` retries `source_busy` and `source_changed` at most twice,
   after 150 ms and 600 ms (each with jitter), and only while 1.5 s of the
-  budget remain. Each try opens a fresh adapter, so a new shard or a replaced
-  database is seen at once. Caches live in memory only and never hold keys.
+  budget remain. One adapter, with its read-only connections, stays open for
+  the process. Before each call a check compares the database files (names,
+  inodes and salts), the saved keys and other private state, the installed
+  build and `PRAGMA schema_version` of every open connection with their values
+  at open. A difference or an error in the check makes the call open a fresh
+  adapter, which takes over the idle connections of files that did not change
+  (same path, salt, inode and key) and reads their schemas again. A failure that
+  points at the source closes the adapter and all its connections, so a retry
+  opens every file again. So a new shard, a new table or a replaced database is
+  seen before the call reads. Message data needs no check: each read
+  transaction sees the latest commit. Caches live in memory only. While the
+  server runs, the kept adapter holds the verified keys, and SQLCipher holds key
+  material in its open connections.
   A cache hit is a candidate: the row is decoded and its ID computed again
   before it is returned. Opaque IDs are byte-identical to v0.2.0; a frozen
   synthetic account in `tests/support/golden_ids.json` pins them.

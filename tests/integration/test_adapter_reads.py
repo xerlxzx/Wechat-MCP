@@ -115,11 +115,13 @@ def counting_open(monkeypatch):
 def test_close_is_idempotent_and_a_later_read_reopens(tmp_path, monkeypatch):
     from wechat_bridge.adapters.wechat_4_1 import open_adapter
     cfg = account_case(tmp_path)
-    adapter = open_adapter(cfg, build="270102")
     opened, readers = counting_open(monkeypatch)
+    adapter = open_adapter(cfg, build="270102")
+    # Each required database opens once, at open: the reader that read its schema serves every read.
+    assert set(opened.values()) == {1} and set(opened) == set(adapter._dbs)
     assert len(list(adapter.contacts())) == 3
     assert len(list(adapter.conversations())) == 2
-    assert opened == {"contact/contact.db": 1, "session/session.db": 1}
+    assert set(opened.values()) == {1}
     adapter.close()
     adapter.close()
     assert not [r for r in readers if r.ptr]
@@ -143,6 +145,7 @@ def test_failed_open_is_not_cached(tmp_path, monkeypatch):
             raise BridgeError("source_busy")
         return real(*args, **kwargs)
 
+    adapter.close()  # A later read reopens its reader, and a failed reopen keeps nothing.
     monkeypatch.setattr(wechat_4_1, "open_source", failing)
     with pytest.raises(BridgeError, match="source_busy"):
         list(adapter.contacts())

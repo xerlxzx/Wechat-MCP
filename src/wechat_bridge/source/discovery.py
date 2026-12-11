@@ -156,3 +156,55 @@ def discover(config: Config) -> Inventory:
             return Inventory(registry["account_id"], tuple(databases), tuple(sorted(set(issues))))
     except OSError:
         raise BridgeError("source_unreadable") from None
+
+
+# Private state files that an adapter open reads (source_signature).
+STATE_FILES = ("keys.json", "inventory.json", "identity.json")
+
+
+def _stat(path):
+    """(device, inode, size, mtime_ns) of a path, not following a symlink; None when it does not exist."""
+    try:
+        info = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
+
+def source_signature(config: Config, plist: Path) -> tuple:
+    """What an adapter open reads from files, without content; equal values mean the open would see the same.
+
+    Holds the stat of the installed Info.plist and of the private state files (STATE_FILES), and of
+    db_storage: each folder, symlink, -wal file and auxiliary (.kvdb) entry by name, and each .db file with
+    its device, inode and 16-byte header salt. Data writes change none of these; a new, removed, replaced
+    or rekeyed database file, a new key or a new build does. Reads no message content. Raises OSError.
+    """
+    parts = [_stat(plist), *(_stat(config.state_dir / name) for name in STATE_FILES)]
+    root = config.account_root / "db_storage"
+    info = os.stat(root, follow_symlinks=False)
+    parts.append((info.st_dev, info.st_ino, info.st_mode))
+    entries, pending, count = [], [(root, "")], 0
+    while pending:
+        folder, base = pending.pop()
+        with os.scandir(folder) as listing:
+            for entry in listing:
+                count += 1
+                if count > 4096:
+                    return tuple(parts + ["source_inventory_limit"])
+                relative = base + entry.name
+                if ".kvdb" in entry.name:
+                    entries.append(("kvdb", relative))
+                if entry.is_symlink():
+                    entries.append(("symlink", relative))
+                elif entry.is_dir(follow_symlinks=False):
+                    entries.append(("folder", relative))
+                    pending.append((entry.path, relative + "/"))
+                elif entry.name.endswith(".db-wal"):
+                    entries.append(("wal", relative))
+                elif entry.name.endswith(".db"):
+                    stat = entry.stat(follow_symlinks=False)
+                    with open(entry.path, "rb") as stream:
+                        salt = stream.read(16)
+                    entries.append(("db", relative, stat.st_dev, stat.st_ino, salt))
+    parts.append(tuple(sorted(entries)))
+    return tuple(parts)

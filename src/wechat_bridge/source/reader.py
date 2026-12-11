@@ -227,6 +227,14 @@ class SourceReader:
             if self.ptr:
                 self._transaction_control("ROLLBACK")
 
+    @property
+    def in_transaction(self) -> bool:
+        return self._transaction is not None
+
+    def schema_version(self) -> int:
+        """PRAGMA schema_version in its own read transaction; SQLite increments it on every schema change."""
+        return self._execute("PRAGMA schema_version")[0]["schema_version"]
+
     def close(self):
         """Close the connection and deactivate any open transaction; safe to call twice."""
         if self.ptr:

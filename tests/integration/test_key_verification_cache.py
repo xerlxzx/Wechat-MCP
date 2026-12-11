@@ -40,7 +40,10 @@ def test_a_changed_file_is_verified_again(tmp_path, monkeypatch, opens):
     info = path.stat()
     os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000_000))
     repository.list_contacts()
-    assert opens == ["contact/contact.db"]
+    assert opens == []  # A data write leaves the kept adapter current: nothing is opened or verified.
+    repository.close()
+    repository.list_contacts()
+    assert opens == ["contact/contact.db"]  # The next open verifies only the changed file.
 
 
 def test_a_key_failure_clears_the_cache(tmp_path, monkeypatch, opens):

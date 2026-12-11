@@ -362,7 +362,10 @@ def reveal(config: Config, message_id: str, *, runner=subprocess.run, ax=None) -
             raise BridgeError("ui_element_ambiguous", reason="chat_name_ambiguous")
         return message, name
     # Only the reads repeat on index_building; the Accessibility steps below run once.
-    message, name = repeat_while_building(read)
+    try:
+        message, name = repeat_while_building(read)
+    finally:
+        repository.close()  # Keep no connection open while the Accessibility steps run.
     mode = ui_automation_mode(config)
     if mode == "offspace":
         from .offspace import reveal_offspace

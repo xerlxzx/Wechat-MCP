@@ -65,6 +65,19 @@ interrupt, and makes several silent gaps visible. It is still experimental.
 - The development dependencies include `pytest-xdist` (MIT), so the full
   suite can run on all CPU cores with `uv run pytest -q -n auto`. On an
   8-core Mac this cut a full run from about 110 to about 35 seconds.
+- The server keeps one live source open for the whole process instead of
+  opening it again for every call. Before each call it checks the database
+  files, the saved keys, the private state, the installed build and the schema
+  version of every open connection. A difference opens a fresh source, so a new
+  chat, shard or replaced database still shows on the next call; the fresh
+  source keeps the connections of files that did not change. Warm calls on
+  a large synthetic account took a few milliseconds instead of about 100.
+- The in-memory schema cache keys on the schema version, not on the size and
+  time of the `-wal` file, so a new message no longer causes a schema
+  inspection.
+- While the server runs, the verified keys stay in memory and the read-only
+  connections stay open. When WeChat quits during that time, SQLite keeps its
+  `-wal` file instead of deleting it; WeChat reads it at its next start.
 
 ### Fixed
 

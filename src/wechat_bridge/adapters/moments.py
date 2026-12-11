@@ -13,11 +13,10 @@ import re
 
 from ..core.clock import now_utc
 from ..core.errors import BridgeError
-from ..source.discovery import source_path
 from ..source.reader import open_source
 from .identity import stable_id
 from .messages import parse_xml
-from .schema import cached_schema, inspect_schema
+from .schema import read_schema
 
 SNS_DB = "sns/sns.db"
 # The columns each table must have, with their declared types. A table name with a numeric suffix is matched
@@ -353,7 +352,7 @@ def _bind(adapter):
             raise
         return ("busy" if error.code in ("source_busy", "query_timeout") else "unreadable"), None
     try:
-        schema = cached_schema(db, source_path(db, adapter.config), lambda: inspect_schema(reader))
+        schema = read_schema(reader)
     except BridgeError as error:
         reader.close()
         if error.code == "call_timeout":
@@ -367,6 +366,9 @@ def _bind(adapter):
             return "unsupported_schema", None
         tables[key] = found[0].name
     adapter._readers[SNS_DB] = reader
+    versions = getattr(adapter, "schema_versions", None)
+    if versions is not None:
+        versions[SNS_DB] = schema.schema_version
     return "available", MomentsSource(adapter, db, schema, tables)
 
 

@@ -32,7 +32,12 @@ def resolve_recipient(config, conversation_id: str, *, repository=None, adapter_
     if repository is None:
         from ..search.live import LiveRepository
         repository = LiveRepository(config, adapter_factory=adapter_factory)
-    conversations, contacts = repository.directory()
+        try:
+            conversations, contacts = repository.directory()
+        finally:
+            repository.close()  # One read: keep no connection open after it.
+    else:
+        conversations, contacts = repository.directory()
     matches = [c for c in conversations if c["conversation_id"] == conversation_id]
     if len(matches) != 1:
         raise BridgeError("conversation_not_found")
