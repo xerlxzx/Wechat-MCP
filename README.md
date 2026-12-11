@@ -81,9 +81,9 @@ use the matching commands below. Tell me the result of each step in one line.
    from https://brew.sh. If the WeChat build is not 270102 or 270135, tell me
    now that setup will refuse it.
 1. Get the code. If ~/Wechat-MCP does not exist, run:
-   `git clone --branch v0.2.0 https://github.com/xerlxzx/Wechat-MCP.git ~/Wechat-MCP`
+   `git clone --branch v0.3.0 https://github.com/xerlxzx/Wechat-MCP.git ~/Wechat-MCP`
    If it exists, update it instead: `git -C ~/Wechat-MCP fetch --tags`, then
-   `git -C ~/Wechat-MCP checkout v0.2.0`. If a git command fails, stop and
+   `git -C ~/Wechat-MCP checkout v0.3.0`. If a git command fails, stop and
    tell me. Read README.md, docs/setup.md and docs/mcp.md in that folder. Run
    every later command inside ~/Wechat-MCP, except the registration in
    step 6.
@@ -194,7 +194,7 @@ The manual steps below do the same work. You type the commands into the
 ### 1. Download the project
 
 ```sh
-git clone --branch v0.2.0 https://github.com/xerlxzx/Wechat-MCP.git ~/Wechat-MCP
+git clone --branch v0.3.0 https://github.com/xerlxzx/Wechat-MCP.git ~/Wechat-MCP
 cd ~/Wechat-MCP
 ```
 
@@ -372,7 +372,7 @@ the new path.
 ## Update
 
 To move to a newer release, run these commands. Replace `<tag>` with the
-release tag, for example `v0.2.0`:
+release tag, for example `v0.3.0`:
 
 ```sh
 cd ~/Wechat-MCP
@@ -752,7 +752,8 @@ again. The MCP server keeps a build between calls.
 
 ### MCP tools
 
-`status`, `list_conversations`, `list_contacts`, `get_group`,
+The server lists 15 tools by default, and at most 17 with both optional
+tools on: `status`, `list_conversations`, `list_contacts`, `get_group`,
 `search_messages`, `get_messages`, `recent_messages`, `get_context`,
 `list_attachments`, `list_missing_attachments`, `get_attachment`, `sql`,
 `list_moments`, `get_moment`, `list_moment_notifications` (Moments posts and
@@ -809,4 +810,5 @@ scripts/        build_sqlcipher.py
 
 Thanks to [@ethanyzhang](https://github.com/ethanyzhang), whose
 [fork](https://github.com/ethanyzhang/Wechat-MCP) reported results on WeChat
-4.2.0 and 4.2.1 builds.
+4.2.0 and 4.2.1 builds. Version 0.3.0 adapts code from that fork under the
+MIT license; [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the files.
