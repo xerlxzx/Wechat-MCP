@@ -351,6 +351,27 @@ def test_a_compatibility_form_passes_the_prefilter(tmp_path, monkeypatch):
     assert len(items) == len(RANKED) + 1
 
 
+def test_a_long_row_skips_the_sql_filter_and_a_short_row_without_a_term_is_dropped(tmp_path, monkeypatch):
+    """Past TEXT_INDEX_FILTER_BYTES // terms bytes a row goes to Python unchecked, so many terms never scan a long row."""
+    from tests.integration.test_kept_source import index_append
+    from wechat_bridge.adapters.wechat_4_1 import TEXT_INDEX_FILTER_BYTES
+    from wechat_bridge.search.tokenize import filter_terms, normalize
+    cfg, _ = alpha_case(tmp_path, monkeypatch)
+    terms = filter_terms(normalize("alpha"))
+    limit = TEXT_INDEX_FILTER_BYTES // len(terms)
+    texts = {"short": "zz", "at the limit": "z" * limit, "past the limit": "z" * (limit + 1), "long, with the query": "z" * limit + " alpha"}
+    for n, text in enumerate(texts.values()):
+        index_append(cfg, text, 30 + n, "fictional-alice", "fictional-alice", 1700003000 + n)
+    adapter = factory(cfg)
+    try:
+        assert adapter.bind_text_index() == "available"
+        kept = {row["text"] for row in adapter.text_index_rows(after={}, terms=terms) if not row.get("bridge_mark")}
+    finally:
+        adapter.close()
+    assert {name for name, text in texts.items() if text in kept} == {"past the limit", "long, with the query"}
+    assert {"alpha one", "ALPHA four"} <= kept and "beta" not in kept
+
+
 def record_windows(monkeypatch, size):
     from wechat_bridge.adapters import wechat_4_1
     monkeypatch.setattr(wechat_4_1, "TEXT_INDEX_WINDOW", size)

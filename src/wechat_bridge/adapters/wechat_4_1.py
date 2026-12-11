@@ -100,6 +100,10 @@ TEXT_INDEX_COLUMNS = {"id": "INTEGER", **{f"c{i}": "" for i in range(7)}}
 TEXT_INDEX_PREFIX = 8192
 # Rows of one content table that one filtered read of the text index covers (text_index_rows with terms).
 TEXT_INDEX_WINDOW = 2000
+# Each filter term costs one instr() pass over a row. A row longer than TEXT_INDEX_FILTER_BYTES // terms bytes skips
+# them and goes to Python as an unfiltered row does: the filter then costs little more than decoding the row, and
+# one window statement stays short however long its rows are.
+TEXT_INDEX_FILTER_BYTES = 16384
 TEXT_INDEX_STATUSES = {"verified": "available", "missing_key": "key_missing", "busy": "busy"}
 # Names are cut in SQL, so one oversized contact row cannot push a page over the reader's result limit.
 MAX_NAME_CHARACTERS = 256
@@ -1130,7 +1134,8 @@ class Wechat41Adapter:
         never go into a cursor, a result, an error or a log. upto (None: no bound) maps each content table to
         the largest rowid to read (text_index_bounds); a table whose bound is None is not read.
         terms (None: every row) keeps only the rows whose whole text holds one of these strings
-        (search/tokenize.filter_terms), so SQL drops rows that cannot match before Python decodes them. Such a
+        (search/tokenize.filter_terms), so SQL drops rows that cannot match before Python decodes them; a row
+        longer than TEXT_INDEX_FILTER_BYTES // len(terms) bytes is kept without the check. Such a
         read covers TEXT_INDEX_WINDOW rows of a table at a time, so each statement stays short, and after each
         window yields a mark {bridge_table, bridge_rowid: the last rowid it covered, bridge_mark: the number of
         rows it covered}, so a scan keeps its place when no row passed. Use terms only with after.
@@ -1148,7 +1153,11 @@ class Wechat41Adapter:
         if type_sql is not None:
             where.append("(" + type_sql.replace("local_type", "c3") + ")")
         if terms:
-            where.append("(" + " OR ".join("instr(c0,?)>0" for _ in terms) + ")"); params += list(terms)
+            # CASE is documented to stop at its first true WHEN: a long row costs no instr() call, and a short row
+            # none after its first match. (An OR chain inside one CASE branch ran every instr() on SQLite 3.53.)
+            where.append("CASE WHEN length(CAST(c0 AS BLOB))>? THEN 1" + "".join(" WHEN instr(c0,?)>0 THEN 1" for _ in terms)
+                         + " ELSE 0 END")
+            params += [TEXT_INDEX_FILTER_BYTES // len(terms), *terms]
         columns = (f"substr(c0,1,{TEXT_INDEX_PREFIX}) AS text,length(c0) AS text_length,c1 AS local_id,c3 AS local_type,"
                    "c4 AS session,c5 AS sender,c6 AS create_time")
         reader = self._readers[TEXT_INDEX_DB]

@@ -99,8 +99,11 @@ interrupt, and makes several silent gaps visible. It is still experimental.
   character: that character or a code point whose normalized form contains
   it. On the synthetic account the first search of a process took 2.7 to
   6.6 s in one call instead of 12 to 14 s in two calls; results are the same.
-  An index row that is not valid UTF-8 now stops a search only when it holds
-  such a form.
+  A row longer than 16 KiB divided by the number of literal forms skips this
+  check and goes to Python as before, so a query with many forms (most Latin
+  letters have 40 to 125) never costs more than reading the row. An index row
+  that is not valid UTF-8 now stops a search only when it holds such a form or
+  is longer than that limit.
 
 ### Fixed
 

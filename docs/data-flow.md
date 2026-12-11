@@ -122,7 +122,9 @@ into a second store. Up to v0.2.0 an import step filled a private archive;
   decoded text after NFKC normalization and case folding. Before Python reads
   an index row, SQL keeps only the rows that hold a literal form of one query
   character (the character itself or a code point that normalizes to text
-  containing it), read in windows of 2,000 rows. Each search keeps its
+  containing it), read in windows of 2,000 rows. A row longer than 16 KiB
+  divided by the number of those forms skips this check, so a long row costs
+  no more than reading it. Each search keeps its
   place in the index in memory: a later call reads only the rows that WeChat
   added since, also when a filter such as one conversation drops them. Cursors are authenticated and bound to the method, filters and
   limit; a cursor from v0.2.0 returns `cursor_expired`.
