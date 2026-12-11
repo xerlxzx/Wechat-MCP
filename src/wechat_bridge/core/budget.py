@@ -54,3 +54,29 @@ def check() -> None:
     """Raise call_timeout once the call deadline has passed."""
     if remaining() <= 0:
         raise BridgeError("call_timeout")
+
+
+# A CLI command repeats a call that ended with index_building, in the same process, so the build it kept
+# moves forward; a new process would start the build again. Both bounds end the loop, whichever comes first.
+REPEAT_SECONDS = 60.0
+REPEAT_ROUNDS = 30
+
+
+def repeat_while_building(call, *, own_budget: bool = True, seconds: float | None = None, rounds: int | None = None):
+    """Return call(), repeated while it raises index_building; raise the last error once a bound is reached.
+
+    call must read through one repository that it keeps between rounds. With own_budget each round runs in
+    a new call budget; without it, call opens its own budgets (ToolService does). Only index_building
+    repeats: every other error, and the last index_building, goes to the caller.
+    """
+    rounds = REPEAT_ROUNDS if rounds is None else rounds
+    end = now() + (REPEAT_SECONDS if seconds is None else seconds)
+    for round_number in range(1, rounds + 1):
+        try:
+            if not own_budget:
+                return call()
+            with call_budget():
+                return call()
+        except BridgeError as error:
+            if error.code != "index_building" or round_number == rounds or now() >= end:
+                raise

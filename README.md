@@ -744,6 +744,12 @@ Output is JSON. Exit codes: `0` ok, `2` blocked, not ready or any
 `BridgeError`, `1` proof failed, `3` send outcome unknown (do not resend),
 `130` interrupted.
 
+When an index build does not finish within one call, `search`, `sql`,
+`reveal`, `fetch` and `cdn-download` repeat their reads in the same process,
+for at most 30 calls or about 60 seconds. If the build still runs after that,
+the command prints `index_building` and exits `2`. A new run starts the build
+again. The MCP server keeps a build between calls.
+
 ### MCP tools
 
 `status`, `list_conversations`, `list_contacts`, `get_group`,

@@ -972,7 +972,9 @@ On a large account the first build can take longer than one call. The call
 then returns `index_building` and keeps what it built. Repeat the same call;
 each call continues the build. Repeat until the call returns a result.
 `index_building` maps to `call_again`, and it can come several times in a
-row. A call that kept nothing returns `call_timeout`.
+row. A call that kept nothing returns `call_timeout`. The CLI commands
+`search`, `sql`, `reveal`, `fetch` and `cdn-download` repeat their reads
+themselves, in one process, for at most 30 calls or about 60 seconds.
 
 When a message shard (`message/message_<n>.db`) has no verified key, the tools
 skip that shard and read the others. Every reply read during that time,

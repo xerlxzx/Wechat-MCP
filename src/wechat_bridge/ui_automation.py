@@ -344,12 +344,15 @@ def reveal(config: Config, message_id: str, *, runner=subprocess.run, ax=None) -
     """
     if not ui_automation_enabled(config):
         raise BridgeError("ui_automation_disabled")
-    from .core.budget import call_budget
+    from .core.budget import repeat_while_building
     from .search.live import LiveRepository
     repository = LiveRepository(config)
-    with call_budget():
+
+    def read():
         message = repository.get_context(message_id, before=0, after=0)["message"]
-        name = repository.get_conversation(message["conversation_id"]).get("display_name")
+        return message, repository.get_conversation(message["conversation_id"]).get("display_name")
+    # Only the reads repeat on index_building; the Accessibility steps below run once.
+    message, name = repeat_while_building(read)
     if not name:
         raise BridgeError("conversation_name_unavailable")
     mode = ui_automation_mode(config)

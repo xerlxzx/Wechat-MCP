@@ -132,6 +132,28 @@ def test_reveal_opens_the_conversation_and_passes_the_name_as_an_argument(tmp_pa
     assert options["stdin"] is subprocess.DEVNULL and options["timeout"] > 0 and "shell" not in options
 
 
+def test_reveal_repeats_only_its_reads_while_an_index_builds(tmp_path, monkeypatch):
+    from wechat_bridge.search import live
+    from wechat_bridge.ui_automation import reveal
+    case, message_id = enabled_case(tmp_path)
+    made, reads = [], []
+
+    class Building(live.LiveRepository):
+        def __init__(self, *args, **kwargs):
+            made.append(self)
+            super().__init__(*args, **kwargs)
+
+        def get_context(self, *args, **kwargs):
+            reads.append(1)
+            if len(reads) <= 2:
+                raise BridgeError("index_building")
+            return super().get_context(*args, **kwargs)
+    monkeypatch.setattr(live, "LiveRepository", Building)
+    runner = Runner()
+    assert reveal(case.config, message_id, runner=runner)["conversation_name"] == "Fictional group"
+    assert len(made) == 1 and len(reads) == 3 and len(runner.calls) == 2
+
+
 def test_a_name_that_looks_like_an_option_stays_data():
     from wechat_bridge.ui_automation import _run
     hostile = '-e return "injected"'

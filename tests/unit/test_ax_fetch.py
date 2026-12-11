@@ -405,6 +405,21 @@ def test_a_busy_source_while_waiting_is_not_yet(tmp_path, monkeypatch, code):
     assert len(seen) == 3
 
 
+def test_reads_before_the_press_repeat_while_an_index_builds(tmp_path, monkeypatch):
+    case, aid, path = fetch_case(tmp_path)
+    ax = StepAX({50: main_window(*standard_rows())}, callbacks=(opens(download_card()), writes(path)))
+    original, seen = ax_fetch._original_state, []
+
+    def building_twice(config, service, attachment_id):
+        seen.append(service)
+        if len(seen) <= 2:
+            raise BridgeError("index_building")
+        return original(config, service, attachment_id)
+    monkeypatch.setattr(ax_fetch, "_original_state", building_twice)
+    assert run_fetch(case, aid, ax)["status"] == "downloaded"
+    assert len(seen) == 4 and len(set(map(id, seen))) == 1 and ax.calls.count("press") == 2
+
+
 def test_an_index_that_is_still_building_after_the_press_ends_as_a_download_timeout(tmp_path, monkeypatch):
     case, aid, path = fetch_case(tmp_path)
     clock = Clock()

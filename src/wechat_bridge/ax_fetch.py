@@ -282,25 +282,32 @@ def fetch(config, attachment_id: str, *, ax=None, service=None, clock=time.monot
     if service is None:
         from .mcp.service import ToolService
         service = ToolService(config)
-    ref, availability = _original_state(config, service, attachment_id)
-    if ref.kind != "file":
-        raise BridgeError("unsupported_kind")
-    if availability == "original_available":
-        raise BridgeError("attachment_already_local")
-    if availability != "not_local":
-        raise BridgeError("attachment_unavailable")
-    context = service.queries.get_context(ref.message_id, before=0, after=0)
-    message = context["message"]
-    name = service.queries.get_conversation(message["conversation_id"]).get("display_name")
-    if not name:
-        raise BridgeError("conversation_name_unavailable")
-    # WeChat is given only the chat name, so it must name one chat: the send path's name checks, before any press.
+    from .core.budget import repeat_while_building
     from .send.names import unsafe_name
     from .send.recipient import resolve_recipient
-    if unsafe_name(name):
-        raise BridgeError("ui_element_ambiguous", reason="chat_name_unsafe")
-    if resolve_recipient(config, message["conversation_id"], repository=service.queries).name_count != 1:
-        raise BridgeError("ui_element_ambiguous", reason="chat_name_ambiguous")
+
+    def target():
+        ref, availability = _original_state(config, service, attachment_id)
+        if ref.kind != "file":
+            raise BridgeError("unsupported_kind")
+        if availability == "original_available":
+            raise BridgeError("attachment_already_local")
+        if availability != "not_local":
+            raise BridgeError("attachment_unavailable")
+        context = service.queries.get_context(ref.message_id, before=0, after=0)
+        message = context["message"]
+        name = service.queries.get_conversation(message["conversation_id"]).get("display_name")
+        if not name:
+            raise BridgeError("conversation_name_unavailable")
+        # WeChat is given only the chat name, so it must name one chat: the send path's name checks, before any press.
+        if unsafe_name(name):
+            raise BridgeError("ui_element_ambiguous", reason="chat_name_unsafe")
+        if resolve_recipient(config, message["conversation_id"], repository=service.queries).name_count != 1:
+            raise BridgeError("ui_element_ambiguous", reason="chat_name_ambiguous")
+        return ref, context, message, name
+    # The reads before any Accessibility call repeat on index_building in this process, so the kept build
+    # moves forward; service.queries opens a call budget for each read.
+    ref, context, message, name = repeat_while_building(target, own_budget=False)
     if not ref.original_filename:
         raise BridgeError("ui_element_not_found", reason="file_name_unavailable")
     pressed = press_download(name, ref.original_filename, ax, clock=clock, sleep=sleep, dry_run=dry_run)

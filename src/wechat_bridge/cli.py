@@ -316,16 +316,16 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(result | {"next_action": "stop_and_report"}))
                 return 2
         elif args.command == "search":
-            from .core.budget import call_budget
+            from .core.budget import repeat_while_building
             from .search.live import LiveRepository
-            with call_budget():
-                result = LiveRepository(load_config(args.state_dir)).search_messages(args.query, limit=args.limit)
+            repository = LiveRepository(load_config(args.state_dir))
+            result = repeat_while_building(lambda: repository.search_messages(args.query, limit=args.limit))
         elif args.command == "sql":
-            from .core.budget import call_budget
+            from .core.budget import repeat_while_building
             from .search.live import LiveRepository
-            with call_budget():
-                result = LiveRepository(load_config(args.state_dir)).sql(args.query, database=args.database,
-                                                                         conversation_id=args.conversation_id, raw=args.raw)
+            repository = LiveRepository(load_config(args.state_dir))
+            result = repeat_while_building(lambda: repository.sql(args.query, database=args.database,
+                                                                  conversation_id=args.conversation_id, raw=args.raw))
         elif args.command == "inspect-schema":
             from .adapters.wechat_4_1 import open_adapter
             adapter = open_adapter(load_config(args.state_dir))
@@ -386,8 +386,12 @@ def main(argv: list[str] | None = None) -> int:
                 result = cdn.disable_cdn_download(cfg)
             else:
                 try:
+                    from .core.budget import repeat_while_building
                     from .mcp.service import ToolService
-                    result = ToolService(cfg).cdn_download(args.attachment_id, output_dir=args.output)
+                    service = ToolService(cfg)
+                    # index_building comes only from the read, before any download starts.
+                    result = repeat_while_building(
+                        lambda: service.cdn_download(args.attachment_id, output_dir=args.output), own_budget=False)
                 except BridgeError as error:
                     action = error_action(error.code, args.state_dir, args.command, reason=error.reason)
                     print(json.dumps(error.public_dict() | {"next_action": action, "warning": cdn.WARNING}))
