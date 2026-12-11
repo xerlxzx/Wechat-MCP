@@ -197,6 +197,101 @@ def test_each_refusal_in_the_chat_presses_only_the_chat_row(tmp_path, rows, expe
     assert not path.exists()
 
 
+def padded(*tail, pad=210):
+    """A file bubble whose download control comes first and whose later parts lie past ROW_ELEMENTS."""
+    return card(button("Download", label="download"), *(El("AXStaticText", value=f"x{i}") for i in range(pad)), *tail)
+
+
+def nested(leaf, levels):
+    for _ in range(levels):
+        leaf = El("AXGroup", leaf)
+    return leaf
+
+
+TOO_LARGE = {"error": "ui_element_ambiguous", "reason": "row_too_large"}
+
+
+@pytest.mark.parametrize("rows", [
+    (padded(button("Cancel")),),                                  # a cancel control past the element cap
+    (padded(button("Download", label="second")),),                # a second download control past the cap
+    (card(button("Download", label="download"), nested(El("AXProgressIndicator"), 7)),),  # progress past the depth
+    (download_card(), text_row("Synthetic caption"), El("AXGroup", *(text_row("x") for _ in range(120)))),
+])
+def test_a_row_too_large_to_read_whole_is_refused_before_the_download_press(tmp_path, rows):
+    case, aid, path = fetch_case(tmp_path)
+    ax = StepAX({50: main_window(*standard_rows())}, callbacks=(opens(*rows),))
+    assert error_of(lambda: run_fetch(case, aid, ax)) == TOO_LARGE
+    assert labels(ax) == ["target"]
+    assert not path.exists()
+
+
+def test_the_row_bounds_are_exact():
+    session = offspace._Session(FakeAX({}), Clock(), Clock().sleep)
+    # The card holds 3 elements before its controls: itself, the name and the size.
+    full = card(*(El("AXStaticText", value=f"x{i}") for i in range(ax_fetch.ROW_ELEMENTS - 3)))
+    nodes, truncated = ax_fetch._subtree(session, full)
+    assert (len(nodes), truncated) == (ax_fetch.ROW_ELEMENTS, False)
+    over = card(*(El("AXStaticText", value=f"x{i}") for i in range(ax_fetch.ROW_ELEMENTS - 2)))
+    assert ax_fetch._subtree(session, over)[1] is True
+    # The card is at depth 0 and its children at depth 1: a leaf at ROW_DEPTH is read, a child below it is not.
+    assert ax_fetch._subtree(session, card(nested(El("AXStaticText"), ax_fetch.ROW_DEPTH - 1)))[1] is False
+    assert ax_fetch._subtree(session, card(nested(El("AXStaticText"), ax_fetch.ROW_DEPTH)))[1] is True
+    # A message box is never read into, so its children never make a row too large.
+    assert ax_fetch._subtree(session, card(nested(El("AXTextArea", El("AXStaticText")), ax_fetch.ROW_DEPTH - 1)))[1] \
+        is False
+
+
+def test_a_row_at_the_bounds_still_downloads(tmp_path):
+    case, aid, path = fetch_case(tmp_path)
+    # 4 elements of the card and its control, ROW_DEPTH in the chain down to depth ROW_DEPTH, and the rest flat.
+    row = card(button("Download", label="download"), nested(El("AXStaticText", value="x"), ax_fetch.ROW_DEPTH - 1),
+               *(El("AXStaticText", value=f"x{i}") for i in range(ax_fetch.ROW_ELEMENTS - 4 - ax_fetch.ROW_DEPTH)))
+    assert ax_fetch._subtree(offspace._Session(FakeAX({}), Clock(), Clock().sleep), row)[1] is False
+    ax = StepAX({50: main_window(*standard_rows())}, callbacks=(opens(row), writes(path)))
+    assert run_fetch(case, aid, ax)["status"] == "downloaded"
+    assert labels(ax) == ["target", "download"]
+
+
+def contact_sql(case, statement):
+    from tests.support.encrypted import Engine
+    with Engine(case.config.account_root / "db_storage/contact/contact.db") as writer:
+        writer.run(statement)
+
+
+@pytest.mark.parametrize("statement", [
+    "INSERT INTO contact VALUES(4,'fictional-carol','Carol','Fictional group')",   # remark, no chat
+    "INSERT INTO contact VALUES(4,'fictional-carol','Fictional group','Carol')",   # nickname, no chat
+    "INSERT INTO contact VALUES(4,'fictional-carol','Fictional group ','')",       # a look-alike: trailing space
+    "INSERT INTO contact VALUES(4,'fictional-carol','fictional GROUP','')",        # a look-alike: case
+])
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_chat_name_that_another_contact_holds_is_refused_before_any_ax_access(tmp_path, statement, dry_run):
+    case, aid, path = fetch_case(tmp_path)
+    contact_sql(case, statement)
+    ax = StepAX({50: main_window(*standard_rows()), 60: file_window(download_card())},
+                callbacks=(opens(download_card()), writes(path)))
+    assert error_of(lambda: run_fetch(case, aid, ax, dry_run=dry_run)) == \
+        {"error": "ui_element_ambiguous", "reason": "chat_name_ambiguous"}
+    assert ax.calls == [] and ax.reads == [] and not path.exists()
+
+
+def test_an_unrelated_contact_does_not_make_the_chat_name_ambiguous(tmp_path):
+    case, aid, path = fetch_case(tmp_path)
+    contact_sql(case, "INSERT INTO contact VALUES(4,'fictional-carol','Fictional group two','Carol')")
+    ax = StepAX({50: main_window(*standard_rows())}, callbacks=(opens(download_card()), writes(path)))
+    assert run_fetch(case, aid, ax)["status"] == "downloaded"
+    assert labels(ax) == ["target", "download"]
+
+
+@pytest.mark.parametrize("name", ["Fictional\u202egroup", "Fictional group\u200b", "Fictional\u2028group"])
+def test_a_chat_name_with_a_hidden_or_reordering_character_is_refused_before_any_ax_access(tmp_path, name):
+    case, aid, path = fetch_case(tmp_path)
+    contact_sql(case, f"UPDATE contact SET nick_name='{name}' WHERE username='fictional-room@chatroom'")
+    ax = StepAX({50: main_window(*standard_rows())}, callbacks=(opens(download_card()), writes(path)))
+    assert error_of(lambda: run_fetch(case, aid, ax)) == {"error": "ui_element_ambiguous", "reason": "chat_name_unsafe"}
+    assert ax.calls == [] and ax.reads == [] and not path.exists()
+
+
 def test_the_pressable_bubble_itself_is_never_pressed_even_with_a_download_label(tmp_path):
     case, aid, _ = fetch_case(tmp_path)
     bubble = El("AXGroup", El("AXStaticText", value=FILE_NAME), description="Download", actions=("AXPress",),
@@ -411,16 +506,32 @@ def test_the_probe_counts_chat_rows_and_controls_without_text_or_press(tmp_path)
     chat = result["chat_window_details"][0]
     assert (chat["lists"], chat["rows"], chat["pressable_rows"]) == (1, 4, 2)
     assert chat["controls"] == {"download": 2, "open": 1, "cancel": 0, "other": 0, "unlabeled": 0}
-    assert (chat["rows_with_one_download_control"], chat["rows_in_progress"]) == (2, 1)
+    assert (chat["rows_with_one_download_control"], chat["rows_in_progress"], chat["rows_too_large"]) == (2, 1, 0)
     assert chat["row_characters"] == {"U+0020": 4, "U+2028": 1}
     keys = {"windows", "chat_windows", "chat_window_details", "elements", "roles", "actions", "lists", "rows",
             "pressable_rows", "row_shapes", "other_row_shapes", "controls", "download", "open", "cancel", "other",
-            "unlabeled", "rows_with_one_download_control", "rows_in_progress", "row_characters"}
+            "unlabeled", "rows_with_one_download_control", "rows_in_progress", "rows_too_large", "row_characters"}
     shape = re.compile(r"(AX[A-Za-z]{1,48}\*\d+\+)*AX[A-Za-z]{1,48}\*\d+;press\*\d+")
     for text in strings_in(result):
         assert text in keys or re.fullmatch(r"AX[A-Za-z]{1,48}|U\+[0-9A-F]{4,6}", text) or shape.fullmatch(text), text
     dumped = json.dumps(result, ensure_ascii=False)
     assert not any(private in dumped for private in PRIVATE_TEXTS + CARD_TEXTS + (NAME, FILE_NAME, "Download", "Open"))
+
+
+def test_the_probe_counts_rows_too_large_without_text_or_press(tmp_path):
+    from wechat_bridge.ui_automation import probe
+    case, _, _ = fetch_case(tmp_path)
+    window = file_window(download_card(), padded(button("Cancel")),
+                         card(button("Download"), nested(El("AXProgressIndicator"), ax_fetch.ROW_DEPTH)))
+    ax = FakeAX({50: main_window(*standard_rows()), 60: window})
+    chat = probe(case.config, chat=True, ax=ax)["chat_window_details"][0]
+    assert (chat["rows"], chat["rows_too_large"]) == (3, 2)
+    assert ax.presses == [] and "press" not in ax.calls
+    # The same window makes fetch refuse, as the count says.
+    case, aid, path = fetch_case(tmp_path / "fetch")
+    ax = StepAX({50: main_window(*standard_rows()), 60: window}, callbacks=(None,))
+    assert error_of(lambda: run_fetch(case, aid, ax)) == TOO_LARGE
+    assert labels(ax) == ["target"] and not path.exists()
 
 
 def test_cli_probe_chat_needs_the_switch(tmp_path, capsys):

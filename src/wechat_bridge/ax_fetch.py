@@ -6,14 +6,20 @@ non-network path next to the CDN option, and it is UNTESTED on a real WeChat. St
 1. The switch is on and the mode is offspace, before any read.
 2. A live read of the attachment: it is a file (else unsupported_kind) whose original does not
    resolve on this Mac (else attachment_already_local). The conversation name and the file name
-   come from the same live source.
+   come from the same live source. WeChat gets only the name, so the name must be safe and unique by
+   the send path's rules (send/names.py): no character that can hide or reorder text (else
+   chat_name_unsafe), and no other contact or conversation whose display name, remark or nickname
+   has the same look-alike skeleton (else chat_name_ambiguous). Both are checked before any
+   Accessibility call.
 3. The offspace reveal (offspace.reveal_offspace) presses the chat's recent-chat row once and
    confirms its chat window.
 4. Exactly one chat window shows the chat name, and it holds exactly one message list.
 5. Exactly one row of that list has a label that matches the file name by the offspace row rule
    (offspace._row_matches): the exact name, or the name followed by a line break or tab
    (offspace.ROW_SEPARATORS). Case counts; both sides are NFC. Any other label that starts with the
-   file name and goes on makes the match ambiguous.
+   file name and goes on makes the match ambiguous. Every row is read whole: a row with more than
+   ROW_ELEMENTS elements or deeper than ROW_DEPTH levels is refused (row_too_large), so no check below
+   decides on a partial view of a row.
 6. The row shows no download in progress: no progress indicator and no cancel or pause control.
 7. Exactly one control of that row is a download control: role AXButton, action AXPress, and every
    label it has is in DOWNLOAD_LABELS. The row itself is never pressed: its own press most likely
@@ -68,17 +74,29 @@ def _labels(session, element) -> list:
     return out
 
 
-def _subtree(session, row) -> list:
-    """(element, role) for the row and its descendants, depth and size bounded; editable controls are never read."""
-    nodes, stack = [], [(row, 0)]
+def _subtree(session, row) -> tuple:
+    """(nodes, truncated): (element, role) for the row and its descendants, depth and size bounded; editable
+    controls are never read. truncated is True when an element lies past ROW_ELEMENTS or ROW_DEPTH."""
+    nodes, stack, truncated = [], [(row, 0)], False
     while stack and len(nodes) < ROW_ELEMENTS:
         element, depth = stack.pop()
         role = session.ax.attribute(element, "AXRole")
         nodes.append((element, role))
-        if role in offspace.EDITABLE_ROLES or depth >= ROW_DEPTH:
+        if role in offspace.EDITABLE_ROLES:
             continue
-        children = session.ax.attribute(element, "AXChildren") or []
-        stack.extend((child, depth + 1) for child in reversed(children) if child is not None)
+        children = [child for child in session.ax.attribute(element, "AXChildren") or [] if child is not None]
+        if depth >= ROW_DEPTH:
+            truncated = truncated or bool(children)
+            continue
+        stack.extend((child, depth + 1) for child in reversed(children))
+    return nodes, truncated or bool(stack)
+
+
+def _row_nodes(session, row) -> list:
+    """The row's subtree; a row too large to read whole is refused, so no check decides on a partial view."""
+    nodes, truncated = _subtree(session, row)
+    if truncated:
+        raise BridgeError("ui_element_ambiguous", reason="row_too_large")
     return nodes
 
 
@@ -86,7 +104,7 @@ def _row_match(session, row, file_name: str) -> tuple:
     """(matches, near) for one row, by the offspace row rule: a label equals the file name, or starts with it
     and a line break or tab; near is a label that starts with the file name and goes on in any other way."""
     matches = near = False
-    for element, role in _subtree(session, row):
+    for element, role in _row_nodes(session, row):
         if role in offspace.EDITABLE_ROLES:
             continue
         for label in _labels(session, element):
@@ -116,7 +134,7 @@ def _control_kind(session, element, role) -> str | None:
 def _download_controls(session, row) -> tuple:
     """(download controls, in_progress) among the row's descendants; the row itself never counts."""
     controls, in_progress = [], False
-    for element, role in _subtree(session, row)[1:]:
+    for element, role in _row_nodes(session, row)[1:]:
         if role in PROGRESS_ROLES:
             in_progress = True
         kind = _control_kind(session, element, role)
@@ -250,7 +268,8 @@ def fetch(config, attachment_id: str, *, ax=None, service=None, clock=time.monot
 
     Raises ui_automation_disabled, or ui_automation_unverified with reason mode_not_offspace, before any
     read. Then unsupported_kind, attachment_already_local, attachment_unavailable,
-    conversation_name_unavailable or a live-read code; then the offspace and fetch Accessibility codes;
+    conversation_name_unavailable or a live-read code; then ui_element_ambiguous with reason chat_name_unsafe
+    or chat_name_ambiguous, before any Accessibility call; then the offspace and fetch Accessibility codes;
     after the press, download_timeout. ax replaces the Accessibility layer (tests pass a fake).
     """
     from .search.query import CONTENT_TRUST
@@ -274,6 +293,13 @@ def fetch(config, attachment_id: str, *, ax=None, service=None, clock=time.monot
     name = service.queries.get_conversation(message["conversation_id"]).get("display_name")
     if not name:
         raise BridgeError("conversation_name_unavailable")
+    # WeChat is given only the chat name, so it must name one chat: the send path's name checks, before any press.
+    from .send.names import unsafe_name
+    from .send.recipient import resolve_recipient
+    if unsafe_name(name):
+        raise BridgeError("ui_element_ambiguous", reason="chat_name_unsafe")
+    if resolve_recipient(config, message["conversation_id"], repository=service.queries).name_count != 1:
+        raise BridgeError("ui_element_ambiguous", reason="chat_name_ambiguous")
     if not ref.original_filename:
         raise BridgeError("ui_element_not_found", reason="file_name_unavailable")
     pressed = press_download(name, ref.original_filename, ax, clock=clock, sleep=sleep, dry_run=dry_run)
@@ -301,8 +327,9 @@ def probe_chat_windows(ax=None, *, clock=time.monotonic, sleep=time.sleep) -> di
     For each standard window without a recent-chat list it counts roles, actions and lists, and for the
     rows of each top-level list: row shapes (role counts and pressable count), controls by kind
     (download, open, cancel, other, unlabeled; the labels themselves are compared in memory only),
-    rows with exactly one download control, rows with a download in progress, and the separator
-    characters in row labels as code points.
+    rows with exactly one download control, rows with a download in progress, rows too large to read
+    whole (fetch refuses them with row_too_large), and the separator characters in row labels as code
+    points.
     """
     session = offspace._Session(ax if ax is not None else offspace.system_layer(), clock, sleep)
     pid = session.open()
@@ -324,14 +351,15 @@ def probe_chat_windows(ax=None, *, clock=time.monotonic, sleep=time.sleep) -> di
                     actions[action] += 1
         lists = [element for element, role, inside in nodes if role == "AXList" and not inside]
         shapes, controls, characters = Counter(), Counter(), Counter()
-        rows = one_download = in_progress = pressable_rows = 0
+        rows = one_download = in_progress = pressable_rows = too_large = 0
         for element in lists:
             for row in session.ax.attribute(element, "AXChildren") or []:
                 if row is None:
                     continue
                 rows += 1
                 pressable_rows += "AXPress" in session.ax.action_names(row)
-                subtree = _subtree(session, row)
+                subtree, truncated = _subtree(session, row)
+                too_large += truncated
                 row_roles = Counter(role for _, role in subtree
                                     if isinstance(role, str) and offspace.AX_TOKEN.fullmatch(role))
                 kinds = [kind for el, role in subtree[1:] for kind in [_control_kind(session, el, role)] if kind]
@@ -353,5 +381,6 @@ def probe_chat_windows(ax=None, *, clock=time.monotonic, sleep=time.sleep) -> di
                         "controls": {kind: controls.get(kind, 0)
                                      for kind in ("download", "open", "cancel", "other", "unlabeled")},
                         "rows_with_one_download_control": one_download, "rows_in_progress": in_progress,
+                        "rows_too_large": too_large,
                         "row_characters": dict(sorted(characters.items()))})
     return {"windows": len(found), "chat_windows": len(details), "chat_window_details": details}

@@ -437,7 +437,14 @@ permission, like `reveal`. The steps:
    stops with `ui_automation_unverified` and reason `mode_not_offspace`.
 2. It reads the attachment live. An image or another kind stops with
    `unsupported_kind`. A file that is already on this Mac stops with
-   `attachment_already_local`; read it with `get_attachment`.
+   `attachment_already_local`; read it with `get_attachment`. It also checks
+   the chat name, because WeChat gets only the name. A name that another
+   contact or chat also has, as display name, remark or nickname, stops the
+   helper with `ui_element_ambiguous` and reason `chat_name_ambiguous`. Names
+   that differ only in case, spaces or invisible characters count as the same
+   name. A name with a character that can hide or reorder text stops it with
+   reason `chat_name_unsafe`. These are the same rules as for
+   `send_message`.
 3. It opens the chat with the `offspace` steps above: one press on the row of
    the chat in the recent-chat list. This marks the chat read in WeChat.
 4. It finds the one chat window whose header is the chat name, and the one
@@ -447,7 +454,10 @@ permission, like `reveal`. The steps:
    name, or the file name followed by a line break or tab. A space or any
    other character after the name does not count. Case counts. Two rows with
    the file name, or a label that starts with the file name and goes on in
-   another way, stop the helper with `ui_element_ambiguous`.
+   another way, stop the helper with `ui_element_ambiguous`. It reads each
+   row whole. A row with more than 200 elements, or more than 6 levels below
+   the row, stops the helper with `ui_element_ambiguous` and reason
+   `row_too_large`.
 6. It stops with `download_in_progress` when that row shows a progress
    indicator or a cancel or pause control.
 7. It looks in that row for the one download control: a button with the
@@ -494,6 +504,8 @@ controls), the controls by kind (`download`, `open`, `cancel`, `other`,
 `unlabeled`), the rows with exactly one download control, the rows with a
 download in progress and the separator characters in row labels as code
 points. It compares labels with the fixed words in memory and prints no text.
+`rows_too_large` counts the rows that `fetch` refuses with `row_too_large`;
+when it is not 0, `fetch` stops in that chat window.
 
 ## SQL
 
@@ -1005,7 +1017,7 @@ Codes a tool call can return:
 | `content_too_large` | A reply or attachment exceeds a bound in [Limits](#limits) |
 | `sql_*` | A `sql` refusal; see [SQL](#sql) |
 | `unsupported_kind`, `attachment_already_local` | CLI `fetch` only: the attachment is not a file, or its original is already on this Mac |
-| `ui_element_not_found`, `ui_element_ambiguous` | CLI `fetch` only: no chat window, message list or file row was found, or more than one chat window, message list, file row or download control; `reason` names which |
+| `ui_element_not_found`, `ui_element_ambiguous` | CLI `fetch` only: no chat window, message list or file row was found, or more than one chat window, message list, file row or download control, a message row too large to read whole, or a chat name that is not unique or holds a hidden character; `reason` names which |
 | `download_control_missing`, `download_in_progress`, `download_timeout` | CLI `fetch` only: the file row has no download control, WeChat already downloads it, or the file did not arrive within 60 seconds of the press |
 | `cdn_download_disabled` | `download_from_cdn` ran while the CDN option is off (the default) |
 | `cdn_fields_missing` | The message XML has no absolute download URL or no usable AES key |
