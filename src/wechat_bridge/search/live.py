@@ -7,9 +7,10 @@ caches (never on disk) map opaque IDs back to source rows and hold contacts, con
 per-database reads. Each cache is keyed by the stat signature of exactly the databases it was built from.
 A cache hit is only a candidate: the row is decoded and its ID recomputed before it is returned, and a miss
 rebuilds the affected index once before any *_not_found. A rebuild goes into a separate object, so the old
-index keeps answering until it completes, and a build cut by call_timeout continues on the next call. Every
-page has a byte bound; scans in a fixed order stop early near the call deadline and return a partial page
-with scan_incomplete and a cursor at the scan point.
+index keeps answering until it completes. A build cut by the call budget keeps its progress, the call ends
+with index_building, and the next identical call continues it. Every page has a byte bound; scans in a fixed
+order stop early near the call deadline and return a partial page with scan_incomplete and a cursor at the
+scan point.
 """
 from array import array
 from bisect import bisect_left
@@ -225,6 +226,8 @@ class LiveRepository:
         self._caches = {}
         # One token per call, and the forced rebuild round of each index kind (see _round).
         self._call, self._rounds = None, {}
+        # The token of the last call that kept index or search scan progress for the next call (see _source).
+        self._progress = None
         # Key verification results per database file, reused across calls (source/keys.py).
         self._verified = VerificationCache()
         self._hmac = {'account': None, 'contact': {}, 'conversation': {}}
@@ -267,6 +270,10 @@ class LiveRepository:
                 # A key that stopped opening its database must be verified again on the next call.
                 if error.code in KEY_ERRORS:
                     self._verified.clear()
+                # The budget ran out after an index build or a search scan kept progress: the next identical
+                # call continues it, so the caller repeats the call instead of narrowing it.
+                if error.code == 'call_timeout' and self._progress is self._call:
+                    raise BridgeError('index_building') from None
                 raise
             finally:
                 close = getattr(adapter, 'close', None)
@@ -442,8 +449,10 @@ class LiveRepository:
                 for key in keys:
                     rows.ids.add(key, position)
                 rows.high[table] = local_id  # ascending, so this is the high-water mark so far
+                self._progress = self._call
             seen = rows.high.get(table)
             rows.high[table] = high if seen is None else max(high or seen, seen)
+            self._progress = self._call
         rows.signature = signature
         return True
 
@@ -463,6 +472,7 @@ class LiveRepository:
         for username, local_id, resource_id in adapter.resource_ids():
             found.setdefault((username, local_id), []).append(str(resource_id))
         self._caches['resources'] = {'signature': signature, 'map': found, 'rebuilt_in': self._call, 'rebuilt_for': force}
+        self._progress = self._call
         return found
 
     def _attachment_id(self, account, database_id, table, local_id, marker):

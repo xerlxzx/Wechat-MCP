@@ -91,7 +91,8 @@ each word.
 | `source_symlink` | A symlink sits inside the WeChat data folder. The bridge refuses to follow it. | Find and remove the symlink only if you created it. Otherwise report it. |
 | `source_unreadable`, `source_header_invalid` | A database or the data folder cannot be read, or a file has a truncated header. | Check that macOS has granted your terminal access to WeChat's app data, then retry. |
 | `source_busy`, `source_changed` | WeChat held a lock longer than 2 seconds, or replaced a database during the call. The server already retried twice. `source_busy` also comes when another call of the server held the source for the whole budget of this call. | Retry once. If it repeats, report the code. |
-| `call_timeout`, `query_timeout`, `result_too_large` | The call ran past its 10 second budget, one statement ran past 5 seconds, or a result passed 8 MiB. On a large account, the first `get_context`, `get_attachment` or `list_attachments` call can also return `call_timeout` while the server builds its ID index. The work done so far is kept. | Retry once with a narrower filter or a smaller `limit`. After a `call_timeout` from `get_context`, `get_attachment` or `list_attachments`, repeat the same call: each repeat continues the index build. |
+| `call_timeout`, `query_timeout`, `result_too_large` | The call ran past its 10 second budget, one statement ran past 5 seconds, or a result passed 8 MiB. | Retry once with a narrower filter or a smaller `limit`. |
+| `index_building` | The call ran out of time while the server built an index or scanned WeChat's text index, and it kept the work done so far. On a large account, the first `get_context`, `get_attachment`, `list_attachments` or `search_messages` call can return it. | Repeat the same call. Each call continues the build. Repeat until the call returns a result. |
 
 ## The old archive
 

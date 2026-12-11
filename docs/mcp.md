@@ -894,6 +894,13 @@ Message and attachment IDs are found through in-memory indexes. When an ID is
 not in an index, the server rebuilds that index once from the source before
 it returns `message_not_found` or `attachment_not_found`.
 
+On a large account the first build can take longer than one call. The call
+then returns `index_building` and keeps what it built. Repeat the same call;
+each call continues the build. Repeat until the call returns a result.
+`index_building` maps to `retry_later`, but unlike other `retry_later` codes
+it can come several times in a row. A call that kept nothing returns
+`call_timeout`.
+
 When a message shard (`message/message_<n>.db`) has no verified key, the tools
 skip that shard and read the others. Every reply read during that time,
 `sql` and `get_attachment` included, holds `"key_coverage_incomplete": true`.
@@ -979,6 +986,7 @@ Codes a tool call can return:
 | `conversation_not_found`, `message_not_found`, `attachment_not_found`, `group_not_found` | The ID is not in WeChat's databases now, after one index rebuild |
 | `source_busy`, `source_changed` | WeChat held a lock or replaced a database during the call, and two retries did not help. `source_busy` also comes when another call of the server held the source for the whole budget of this call |
 | `call_timeout`, `query_timeout` | The call budget or one statement's deadline ran out |
+| `index_building` | The call ran out of budget while an index build or a search scan made progress. Repeat the same call; each call continues the build |
 | `text_index_unavailable` | Search cannot read WeChat's text index; `reason` says why |
 | `moments_unavailable` | The Moments tools cannot read `sns/sns.db`; `reason` says why. See [Moments](#moments) |
 | `moment_not_found` | The `moment_id` is not in WeChat's Moments database now |

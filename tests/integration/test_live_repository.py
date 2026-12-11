@@ -277,7 +277,7 @@ def test_index_progress_survives_a_call_timeout(tmp_path, monkeypatch):
             raise BridgeError("call_timeout")
         real()
     monkeypatch.setattr(live.budget, "check", check)
-    assert code(lambda: repository.get_context(newest)).code == "call_timeout"
+    assert code(lambda: repository.get_context(newest)).code == "index_building"
     pending = repository._caches["rebuild:ids:message/message_0.db"]  # the newest room message is in shard 0, with 9 rows
     assert 0 < len(pending.local_of) < 9
     assert repository.get_context(newest, before=0, after=0)["message"]["message_id"] == newest
@@ -320,12 +320,12 @@ def budget_per_call(monkeypatch, checks):
 
 
 def until_done(call, fn, attempts=12):
-    """Repeat one call that times out until it returns or raises another code; fails after `attempts` calls."""
+    """Repeat one call that ends with index_building until it returns or raises another code; fails after `attempts` calls."""
     for _ in range(attempts):
         try:
             return call(fn), None
         except BridgeError as error:
-            if error.code != "call_timeout":
+            if error.code != "index_building":
                 return None, error
     raise AssertionError("the call never finished")
 
@@ -345,7 +345,7 @@ def test_a_miss_resumes_the_forced_rebuild_while_the_warm_index_keeps_serving(tm
         except BridgeError as error:
             if error.code == "message_not_found":
                 break
-            assert error.code == "call_timeout"
+            assert error.code == "index_building"
         if any(k.startswith("rebuild:ids:") for k in repository._caches):
             seen_pending = True
             # The warm index still answers a known ID while the rebuild is unfinished.
@@ -380,7 +380,7 @@ def test_attachment_index_progress_survives_call_timeouts_across_shards(tmp_path
         return real(kind, components, key)
     cold = LiveRepository(cfg, adapter_factory=factory)
     monkeypatch.setattr(live, "stable_id", timeout_in_second_shard)
-    assert code(lambda: cold.list_attachments(limit=50)).code == "call_timeout"
+    assert code(lambda: cold.list_attachments(limit=50)).code == "index_building"
     first = cold._caches["attachments:message/message_0.db"]
     pending = cold._caches["rebuild:attachments:message/message_1.db"]
     read = len(pending.local_of)
@@ -438,7 +438,7 @@ def test_attachment_miss_resumes_the_forced_rebuild_and_finds_rows_written_unsee
             ref = call(lambda: repository.attachment_ref(fresh))
             break
         except BridgeError as error:
-            assert error.code == "call_timeout"
+            assert error.code == "index_building"
         if any(k.startswith("rebuild:attachments:") for k in repository._caches):
             seen_pending = True
             assert call(lambda: repository.attachment_ref(known)).attachment_id == known
