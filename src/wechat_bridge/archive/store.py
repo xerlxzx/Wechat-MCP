@@ -232,6 +232,7 @@ class Archive:
                     'counts': metadata.get('counts', {}), 'coverage': metadata.get('coverage', {}),
                     'source_observations': metadata.get('source_observations', {}),
                     'adapter_status': metadata.get('adapter_status'), 'adapter_version': metadata.get('adapter_version'),
+                    'ignored_new_tables': metadata.get('ignored_new_tables', {}),
                     'source_fingerprint': metadata.get('source_fingerprint')}
 
 

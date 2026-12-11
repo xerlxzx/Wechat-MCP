@@ -50,6 +50,13 @@ INTERPRETED_TABLES = {"contact/contact.db": frozenset(("contact", "chat_room", "
                       "message/message_resource.db": frozenset(("ChatName2Id", "MessageResourceInfo", "MessageResourceDetail")),
                       "hardlink/hardlink.db": frozenset(("dir2id", "file_hardlink_info_v4", "image_hardlink_info_v4")),
                       "message/message_<n>.db": frozenset(("Name2Id", "Msg_<hash>"))}
+# On the provisional path, a new table in one of these databases is ignored when the bridge never reads it:
+# WeChat adds such tables (4.2.1 added one to session.db) without moving the data the bridge reads. A new table
+# in a message shard or in message_resource.db, a table named like a message table or like a new version of an
+# interpreted table (contact_v2, file_hardlink_info_v5), and any change to an interpreted table still refuse.
+# An ignored table stays out of the saved schema record, so every later open finds and reports it again, and
+# versions without this rule still refuse it.
+IGNORABLE_TABLE_DATABASES = frozenset(("contact/contact.db", "session/session.db", "hardlink/hardlink.db"))
 CONTACT = {"id": "INTEGER", "username": "TEXT", "nick_name": "TEXT", "remark": "TEXT"}
 ROOM = {"id": "INTEGER", "username": "TEXT", "owner": "TEXT", "ext_buffer": "BLOB"}
 MEMBER = {"room_id": "INTEGER", "member_id": "INTEGER"}
@@ -146,6 +153,16 @@ def _schema_signature(schemas) -> set:
     return shapes
 
 
+def _ignorable(entry: str) -> bool:
+    """True for a signature entry that names a table the bridge never reads, in a database that holds no messages."""
+    value = json.loads(entry)
+    if not (len(value) == 3 and value[0] == "table" and value[1] in IGNORABLE_TABLE_DATABASES):
+        return False
+    name = value[2].lower()
+    stems = {re.sub(r"_?v?[0-9]+$", "", table.lower()) for table in INTERPRETED_TABLES[value[1]]}
+    return not name.startswith("msg") and not any(name.startswith(stem) for stem in stems)
+
+
 def _recorded_signature(config: Config) -> set:
     """Schema signature from the last successful open; raises unsupported_build if absent, unreadable or malformed."""
     path = config.state_dir / "adapter-schemas.json"
@@ -211,8 +228,11 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
             with open_source(db, key.raw_key, config=config, profile=key.profile) as reader:
                 schemas.append(inspect_schema(reader))
     adapter = select_adapter(build, tuple(schemas), provisional_version=provisional_version)
+    ignored = set()
     if provisional_version is not None:
         unknown = _schema_signature([s.private_dict() for s in schemas]) - recorded
+        ignored = {tuple(json.loads(entry)[1:]) for entry in unknown if _ignorable(entry)}
+        unknown = {entry for entry in unknown if not _ignorable(entry)}
         if unknown:
             new_table = any(json.loads(entry)[0] == "table" for entry in unknown)
             raise BridgeError("unsupported_build", reason="new_table" if new_table else "schema_changed")
@@ -220,8 +240,17 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
     adapter._keys = entries
     adapter._dbs = {d.relative_path: d for d in inventory.databases if d.required}
     adapter.identities = IdentityLookup(inventory.account_id, load_identity_key(config))
+    # Counts only: a table name could be derived from private data.
+    adapter.ignored_new_tables = {path: sum(1 for p, _ in ignored if p == path)
+                                  for path in sorted({p for p, _ in ignored})}
+    records = []
+    for schema in schemas:
+        record = schema.private_dict()
+        if any(path == record["relative_path"] for path, _ in ignored):
+            record["tables"] = [t for t in record["tables"] if (record["relative_path"], t["name"]) not in ignored]
+        records.append(record)
     write_private_json(config.state_dir / "adapter-schemas.json", {"version": 1, "adapter_version": adapter.version,
-                       "schemas": [s.private_dict() for s in schemas]})
+                       "schemas": records})
     return adapter
 
 

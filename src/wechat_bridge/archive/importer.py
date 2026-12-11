@@ -114,6 +114,7 @@ def refresh_archive(config, *, adapter_factory=open_adapter, cancel_event=None):
             _checkpoint(cancel_event)
             metadata = {'source_fingerprint': after, 'adapter_status': adapter.parse_status,
                         'adapter_version': adapter.version,
+                        'ignored_new_tables': dict(getattr(adapter, 'ignored_new_tables', {})),
                         'source_observations': dict(adapter.observations),
                         'coverage': {'missing_message_tables': len(missing), 'missing_conversation_ids': missing,
                                      'mapped_message_tables': len(covered_tables),

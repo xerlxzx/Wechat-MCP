@@ -369,3 +369,74 @@ def test_archive_status_records_adapter_version(tmp_path, monkeypatch):
     assert refresh_archive(cfg)["status"] == "complete"
     assert archive_status(cfg)["adapter_version"] == ADAPTER_VERSION + "+provisional"
     assert archive_status(cfg)["last_refresh_reason"] is None
+
+
+RED_TIPS = "CREATE TABLE SessionRedTipsTable(id INTEGER PRIMARY KEY, username TEXT, tips BLOB)"
+
+
+def recorded_tables(cfg, relative):
+    record = read_private_json(cfg.state_dir / "adapter-schemas.json")
+    return {t["name"] for s in record["schemas"] if s["relative_path"] == relative for t in s["tables"]}
+
+
+def test_a_new_table_the_bridge_never_reads_is_ignored_and_reported_at_every_open(tmp_path, monkeypatch):
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = baseline_case(tmp_path)
+    with Engine(source(cfg, "session/session.db")) as writer:
+        writer.run(RED_TIPS)
+    installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
+    for _ in range(2):
+        adapter = open_adapter(cfg)
+        assert adapter.build == UNKNOWN_BUILD and adapter.ignored_new_tables == {"session/session.db": 1}
+        # Kept out of the saved record, so versions without this rule still refuse the table.
+        assert "SessionRedTipsTable" not in recorded_tables(cfg, "session/session.db")
+        assert "SessionTable" in recorded_tables(cfg, "session/session.db")
+
+
+@pytest.mark.parametrize("relative,sql", [
+    ("message/message_0.db", "CREATE TABLE ChatLog(id INTEGER PRIMARY KEY, body TEXT)"),
+    ("message/message_resource.db", "CREATE TABLE ResourceLog(id INTEGER PRIMARY KEY, body TEXT)"),
+    ("session/session.db", "CREATE TABLE MsgArchive(local_id INTEGER PRIMARY KEY, message_content TEXT)"),
+    ("contact/contact.db", "CREATE TABLE Msg_0123456789abcdef0123456789abcdef(local_id INTEGER PRIMARY KEY)"),
+    ("contact/contact.db", "CREATE TABLE contact_v2(id INTEGER PRIMARY KEY, username TEXT)"),
+    ("session/session.db", "CREATE TABLE SessionTable2(username TEXT PRIMARY KEY)"),
+    ("hardlink/hardlink.db", "CREATE TABLE file_hardlink_info_v5(md5 TEXT PRIMARY KEY)"),
+])
+def test_a_new_table_that_could_hold_messages_is_still_refused(tmp_path, monkeypatch, relative, sql):
+    cfg = baseline_case(tmp_path)
+    before = (cfg.state_dir / "adapter-schemas.json").read_bytes()
+    with Engine(source(cfg, relative)) as writer:
+        writer.run(sql)
+    assert _reason(cfg, monkeypatch, tmp_path) == "new_table"
+    assert (cfg.state_dir / "adapter-schemas.json").read_bytes() == before
+
+
+def test_an_ignored_table_does_not_hide_a_changed_interpreted_table(tmp_path, monkeypatch):
+    cfg = baseline_case(tmp_path)
+    before = (cfg.state_dir / "adapter-schemas.json").read_bytes()
+    with Engine(source(cfg, "session/session.db")) as writer:
+        writer.run(RED_TIPS)
+    with Engine(source(cfg, "contact/contact.db")) as writer:
+        writer.run("ALTER TABLE contact ADD COLUMN alias TEXT")
+    assert _reason(cfg, monkeypatch, tmp_path) == "schema_changed"
+    assert (cfg.state_dir / "adapter-schemas.json").read_bytes() == before
+
+
+def test_a_listed_build_reports_no_ignored_table_and_records_every_table(tmp_path):
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = baseline_case(tmp_path)
+    with Engine(source(cfg, "session/session.db")) as writer:
+        writer.run(RED_TIPS)
+    assert open_adapter(cfg, build="270102").ignored_new_tables == {}
+    assert "SessionRedTipsTable" in recorded_tables(cfg, "session/session.db")
+
+
+def test_status_reports_the_ignored_tables_of_the_last_refresh(tmp_path, monkeypatch):
+    from wechat_bridge.archive.importer import refresh_archive, archive_status
+    cfg = baseline_case(tmp_path)
+    assert archive_status(cfg)["ignored_new_tables"] == {}
+    with Engine(source(cfg, "session/session.db")) as writer:
+        writer.run(RED_TIPS)
+    installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
+    assert refresh_archive(cfg)["status"] == "complete"
+    assert archive_status(cfg)["ignored_new_tables"] == {"session/session.db": 1}
