@@ -93,10 +93,12 @@ def test_new_messages_are_seen_on_the_next_call(tmp_path, monkeypatch):
     assert repository.get_context(newest["message_id"], before=1, after=0)["message"]["message_id"] == newest["message_id"]
 
 
-def test_missing_text_index_is_text_index_unavailable_with_a_reason(tmp_path, monkeypatch):
+def test_missing_text_index_falls_back_to_a_message_scan_with_a_diagnostic(tmp_path, monkeypatch):
     _, repository = live_case(tmp_path, monkeypatch, index=False)
-    error = code(lambda: repository.search_messages("line"))
-    assert (error.code, error.reason) == ("text_index_unavailable", "not_present")
+    result = repository.search_messages("line")
+    assert [i["excerpt"] for i in result["items"]] == ["Second shard line", "First golden line"]  # newest first
+    assert (result["search_source"], result["text_index_status"], result["diagnostic_codes"]) == (
+        "message_scan", "not_present", ["text_index_unavailable"])
     assert repository.source_status()["text_index_status"] == "not_present"
     # Timelines do not need the index.
     assert repository.get_messages(conversation(repository, "direct"))["items"]

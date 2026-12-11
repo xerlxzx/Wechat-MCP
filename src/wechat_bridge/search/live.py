@@ -786,9 +786,38 @@ class LiveRepository:
         normalized, lower, upper = self._filters(query, conversation_id, sender_id, start, end, type)
         filters = {'query': normalized, 'conversation_id': conversation_id, 'sender_id': sender_id, 'start': lower, 'end': upper, 'type': type}
         bound = binding('search' if normalized is not None else 'timeline', filters, limit)
-        last = self._cursor(cursor, bound)
+        # A search that falls back to a message scan signs its cursors under another method, so a cursor
+        # names the source that issued it and is never read as the other source's keyset position.
+        ranked = normalized is not None and type not in SCAN_TYPES
+        source = None
+        if ranked and cursor is not None:
+            try:
+                last, source = self._cursor(cursor, bound), 'text_index'
+            except BridgeError as error:
+                if error.code != 'invalid_cursor':
+                    raise
+                bound = binding('search_scan', filters, limit)
+                last, source = self._cursor(cursor, bound), 'message_scan'
+        else:
+            last = self._cursor(cursor, bound)
         with self._source() as adapter:
             contacts, people = self._people(adapter)
+            page = {}
+            if normalized is not None:
+                page = {'search_source': 'message_scan'}
+            if ranked:
+                status = adapter.bind_text_index()
+                if status == 'busy' and source != 'message_scan':
+                    raise BridgeError('source_busy')
+                if source == 'text_index' and status != 'available':
+                    raise BridgeError('cursor_expired')  # the ranked order cannot go on without the index
+                if source is None:
+                    source = 'text_index' if status == 'available' else 'message_scan'
+                    if source == 'message_scan':
+                        bound = binding('search_scan', filters, limit)
+                page = {'search_source': source}
+                if status not in ('available', 'busy'):
+                    page |= {'text_index_status': status, 'diagnostic_codes': ['text_index_unavailable']}
             conversation = None
             if conversation_id is not None:
                 found = people['grouped'].get(conversation_id, [])
@@ -796,15 +825,17 @@ class LiveRepository:
                     raise BridgeError('conversation_not_found')
                 conversation = found[0]
                 if not adapter.message_tables(conversation.source_username):
-                    return self._result([], local_history_status='no_local_message_table')
+                    return self._result([], local_history_status='no_local_message_table', **page)
             accept = self._accept(type, sender_id, lower, upper)
             if conversation is not None:
                 tables = list(adapter.message_tables(conversation.source_username))
             else:
                 tables = [(s, t) for s, t in adapter.all_message_tables() if t in people['tables']]
-            if normalized is not None and type not in SCAN_TYPES:
-                return self._search(adapter, people, normalized, conversation, sender_id, lower, upper, type, limit, last, bound, accept)
-            descending = normalized is not None  # a SCAN_TYPES search is newest first
+            if source == 'text_index':
+                return self._search(adapter, people, normalized, conversation, sender_id, lower, upper, type, limit, last, bound,
+                                    accept) | page
+            # A message scan (SCAN_TYPES, or a search without a readable text index) is newest first.
+            descending = normalized is not None
             if normalized is not None:
                 base = accept
                 accept = lambda m: base(m) and bool(m.text) and normalized in normalize(m.text)
@@ -816,7 +847,7 @@ class LiveRepository:
             else:
                 token = self._token(bound, [selected[limit - 1][0][0], selected[limit - 1][0][1]]) if len(selected) > limit else None
             return self._result(items, next_cursor=token, scan_incomplete=scan_point is not None,
-                                local_history_status='available_local_scope')
+                                local_history_status='available_local_scope', **page)
 
     def _candidate_tag(self, table, row):
         raw = '\0'.join(('wechat-search-candidate', table, str(row['local_id']), str(row['local_type']), str(row['create_time'])))
@@ -828,11 +859,6 @@ class LiveRepository:
         Rank and cursor key: (position, length, time descending, candidate tag). Candidates decode in rank
         order until limit + 1 pass; a dropped candidate is dropped again on later pages, so none repeats.
         """
-        status = adapter.bind_text_index()
-        if status == 'busy':
-            raise BridgeError('source_busy')
-        if status != 'available':
-            raise BridgeError('text_index_unavailable', reason=status)
         names = self._cached('text_index_names', file_signature(adapter, (TEXT_INDEX_DB,)), adapter.text_index_names)
         rows_of = {}
         for rowid, username in names.items():
@@ -904,10 +930,13 @@ class LiveRepository:
         return self._result(items, next_cursor=token, scan_incomplete=scan_point is not None, local_history_status='available_local_scope')
 
     def search_messages(self, query: str, **filters) -> dict:
-        """Literal substring search with conversation, sender, time and type filters; ranked, cursor-paginated.
+        """Literal substring search with conversation, sender, time and type filters; cursor-paginated.
 
-        Candidates come from WeChat's own text index. type='system' and type='pat' scan the message tables
-        instead and return newest first. Raises text_index_unavailable when the index cannot be read.
+        Candidates come from WeChat's own text index and are ranked (search_source 'text_index'). type='system'
+        and type='pat', and every search while the index cannot be read for a reason other than busy, scan
+        the message tables instead and return newest first (search_source 'message_scan'); without the index
+        the page names its status in text_index_status. A text-index cursor that comes back after the index
+        became unreadable raises cursor_expired.
         """
         return self._messages(query, **filters)
 

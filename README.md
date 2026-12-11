@@ -628,7 +628,7 @@ Known limits of sending:
 | `setup run` prints a `status` of `setup_sign_failed` or `setup_entitlements_mismatch` | Setup could not sign its copy of WeChat correctly. It deleted the copy and did not change the installed app. Do not retry. Report the code |
 | Error `setup_required` | The key file is missing. Run step 5, on WeChat 4.1.15 builds 270102 or 270135 only. On any other build, setup refuses with `setup_build_unvalidated` |
 | Error `key_coverage_incomplete` | A core database or every message shard has no verified key. Run `verify-keys`, then step 5 if it still fails. When only some message shards lack a key, the tools read the others and each result holds `"key_coverage_incomplete": true` |
-| Error `text_index_unavailable` from a search | Search cannot read WeChat's text index. Read `reason` and follow `next_action`; `not_present` means WeChat has not created its index yet. Reading conversations still works |
+| A search page has `"search_source": "message_scan"` | Search cannot read WeChat's text index, so it scans the message tables, newest first and more slowly. `text_index_status` says why; `not_present` means WeChat has not created its index yet. Run `verify-keys` for `key_missing`. Keep calling while `next_cursor` is not null |
 | Error `moments_unavailable` from a Moments tool | The bridge cannot read WeChat's Moments database. Read `reason` and follow `next_action`; `not_present` means WeChat has not created it yet. The other tools still work |
 | A page has `"scan_incomplete": true` | The scan stopped near the time limit of one call. Ask again with its `next_cursor`; nothing is lost |
 | Assistant says it has no `wechat_bridge` tools | Run `claude mcp list` or `codex mcp list`, and start a new session |
@@ -721,7 +721,7 @@ The state directory defaults to `~/Library/Application Support/WechatBridge`
 | `verify-keys [--manifest PATH]` | Re-authenticate saved keys against each database; derive keys for new or rebuilt databases from the saved master secret |
 | `archive-remove` | Delete the archive copy that v0.2.0 kept, after you type `delete` in the terminal; see [Upgrading from v0.2.0](#upgrading-from-v020) |
 | `archive-refresh`, `archive-status`, `archive-watch`, `search-index` | Removed in v0.3.0; each prints `command_removed` with a hint |
-| `search QUERY [--limit N]` | Print matching message excerpts, read live through WeChat's text index |
+| `search QUERY [--limit N]` | Print matching message excerpts, read live through WeChat's text index, or from the message tables when the index cannot be read |
 | `sql QUERY (--database PATH \| --conversation-id ID) [--raw]` | Run one read-only SQL statement on the source databases and print the raw rows; see [docs/mcp.md](docs/mcp.md#sql) |
 | `serve [--enable-send]` | Run the MCP server over stdio; `--enable-send` adds `send_message` (off by default); the v0.2.0 flag `--no-watch` is accepted and ignored |
 | `send-message --conversation-id ID --enable-send` | Send one text message from stdin through WeChat after you type the chat's display name and `send` in the terminal |

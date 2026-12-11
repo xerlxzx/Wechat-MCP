@@ -426,8 +426,9 @@ Recovery runs and deletes the copy in every case, as in a normal run.
    It prints matching messages as JSON and exits 0. If it prints
    `unsupported_build` with a `reason`, see
    [Provisional builds](compatibility.md#provisional-builds). If it prints
-   `text_index_unavailable`, search cannot read WeChat's text index; the other
-   tools still work (see [troubleshooting.md](troubleshooting.md)).
+   `"search_source": "message_scan"`, search cannot read WeChat's text index
+   and scanned the message tables instead; `text_index_status` says why (see
+   [troubleshooting.md](troubleshooting.md)).
 
 2. Register the MCP server with your client. Use the exact commands in
    [mcp.md](mcp.md#launching).
