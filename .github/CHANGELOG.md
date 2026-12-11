@@ -46,12 +46,9 @@ adapted files.
   page with `scan_incomplete: true` and a `next_cursor`. Such a page can hold
   fewer items than `limit`, or none. Keep calling while `next_cursor` is not
   null.
-- Error code `index_building` and the `next_action` word `call_again`. A
-  call that runs out of budget while an index build or a ranked search scan
-  made progress returns `index_building` and keeps that progress. Repeat the
-  same call; each call continues the work. The CLI commands `search`, `sql`,
-  `reveal`, `fetch` and `cdn-download` repeat their reads in one process for
-  at most 30 calls or about 60 seconds.
+- Error code `index_building`. A call that runs out of budget while an index
+  build or a ranked search scan made progress returns `index_building` and
+  keeps that progress for the next call.
 - Shard skipping for the MCP tools. When a message shard has no verified key,
   the tools read the other shards, and every reply holds
   `"key_coverage_incomplete": true`. A lookup that misses then returns
@@ -206,6 +203,14 @@ adapted files.
 
 ### Changed
 
+- New `next_action` word `call_again`: repeat the same call with the same
+  arguments; each call continues the work. `index_building` maps to
+  `call_again`.
+- The CLI commands `search`, `sql`, `reveal`, `fetch` and `cdn-download`
+  repeat a read in one process while an index builds, for at most 30 calls
+  or about 60 seconds. After that bound the command prints `index_building`
+  and exits 2, and a new run starts the build again. The CLI `search` prints
+  one page.
 - The MCP server has 15 tools by default, and every one of them only reads.
   `download_from_cdn` is added when the CDN option was on at server start,
   and `send_message` with `serve --enable-send`, for at most 17. The project
