@@ -506,16 +506,32 @@ def test_the_probe_counts_chat_rows_and_controls_without_text_or_press(tmp_path)
     chat = result["chat_window_details"][0]
     assert (chat["lists"], chat["rows"], chat["pressable_rows"]) == (1, 4, 2)
     assert chat["controls"] == {"download": 2, "open": 1, "cancel": 0, "other": 0, "unlabeled": 0}
-    assert (chat["rows_with_one_download_control"], chat["rows_in_progress"]) == (2, 1)
+    assert (chat["rows_with_one_download_control"], chat["rows_in_progress"], chat["rows_too_large"]) == (2, 1, 0)
     assert chat["row_characters"] == {"U+0020": 4, "U+2028": 1}
     keys = {"windows", "chat_windows", "chat_window_details", "elements", "roles", "actions", "lists", "rows",
             "pressable_rows", "row_shapes", "other_row_shapes", "controls", "download", "open", "cancel", "other",
-            "unlabeled", "rows_with_one_download_control", "rows_in_progress", "row_characters"}
+            "unlabeled", "rows_with_one_download_control", "rows_in_progress", "rows_too_large", "row_characters"}
     shape = re.compile(r"(AX[A-Za-z]{1,48}\*\d+\+)*AX[A-Za-z]{1,48}\*\d+;press\*\d+")
     for text in strings_in(result):
         assert text in keys or re.fullmatch(r"AX[A-Za-z]{1,48}|U\+[0-9A-F]{4,6}", text) or shape.fullmatch(text), text
     dumped = json.dumps(result, ensure_ascii=False)
     assert not any(private in dumped for private in PRIVATE_TEXTS + CARD_TEXTS + (NAME, FILE_NAME, "Download", "Open"))
+
+
+def test_the_probe_counts_rows_too_large_without_text_or_press(tmp_path):
+    from wechat_bridge.ui_automation import probe
+    case, _, _ = fetch_case(tmp_path)
+    window = file_window(download_card(), padded(button("Cancel")),
+                         card(button("Download"), nested(El("AXProgressIndicator"), ax_fetch.ROW_DEPTH)))
+    ax = FakeAX({50: main_window(*standard_rows()), 60: window})
+    chat = probe(case.config, chat=True, ax=ax)["chat_window_details"][0]
+    assert (chat["rows"], chat["rows_too_large"]) == (3, 2)
+    assert ax.presses == [] and "press" not in ax.calls
+    # The same window makes fetch refuse, as the count says.
+    case, aid, path = fetch_case(tmp_path / "fetch")
+    ax = StepAX({50: main_window(*standard_rows()), 60: window}, callbacks=(None,))
+    assert error_of(lambda: run_fetch(case, aid, ax)) == TOO_LARGE
+    assert labels(ax) == ["target"] and not path.exists()
 
 
 def test_cli_probe_chat_needs_the_switch(tmp_path, capsys):

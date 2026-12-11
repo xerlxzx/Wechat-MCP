@@ -327,8 +327,9 @@ def probe_chat_windows(ax=None, *, clock=time.monotonic, sleep=time.sleep) -> di
     For each standard window without a recent-chat list it counts roles, actions and lists, and for the
     rows of each top-level list: row shapes (role counts and pressable count), controls by kind
     (download, open, cancel, other, unlabeled; the labels themselves are compared in memory only),
-    rows with exactly one download control, rows with a download in progress, and the separator
-    characters in row labels as code points.
+    rows with exactly one download control, rows with a download in progress, rows too large to read
+    whole (fetch refuses them with row_too_large), and the separator characters in row labels as code
+    points.
     """
     session = offspace._Session(ax if ax is not None else offspace.system_layer(), clock, sleep)
     pid = session.open()
@@ -350,14 +351,15 @@ def probe_chat_windows(ax=None, *, clock=time.monotonic, sleep=time.sleep) -> di
                     actions[action] += 1
         lists = [element for element, role, inside in nodes if role == "AXList" and not inside]
         shapes, controls, characters = Counter(), Counter(), Counter()
-        rows = one_download = in_progress = pressable_rows = 0
+        rows = one_download = in_progress = pressable_rows = too_large = 0
         for element in lists:
             for row in session.ax.attribute(element, "AXChildren") or []:
                 if row is None:
                     continue
                 rows += 1
                 pressable_rows += "AXPress" in session.ax.action_names(row)
-                subtree = _subtree(session, row)[0]
+                subtree, truncated = _subtree(session, row)
+                too_large += truncated
                 row_roles = Counter(role for _, role in subtree
                                     if isinstance(role, str) and offspace.AX_TOKEN.fullmatch(role))
                 kinds = [kind for el, role in subtree[1:] for kind in [_control_kind(session, el, role)] if kind]
@@ -379,5 +381,6 @@ def probe_chat_windows(ax=None, *, clock=time.monotonic, sleep=time.sleep) -> di
                         "controls": {kind: controls.get(kind, 0)
                                      for kind in ("download", "open", "cancel", "other", "unlabeled")},
                         "rows_with_one_download_control": one_download, "rows_in_progress": in_progress,
+                        "rows_too_large": too_large,
                         "row_characters": dict(sorted(characters.items()))})
     return {"windows": len(found), "chat_windows": len(details), "chat_window_details": details}

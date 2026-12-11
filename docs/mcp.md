@@ -491,6 +491,8 @@ controls), the controls by kind (`download`, `open`, `cancel`, `other`,
 `unlabeled`), the rows with exactly one download control, the rows with a
 download in progress and the separator characters in row labels as code
 points. It compares labels with the fixed words in memory and prints no text.
+`rows_too_large` counts the rows that `fetch` refuses with `row_too_large`;
+when it is not 0, `fetch` stops in that chat window.
 
 ## SQL
 
