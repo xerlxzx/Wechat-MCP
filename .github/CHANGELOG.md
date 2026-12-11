@@ -79,12 +79,18 @@ interrupt, and makes several silent gaps visible. It is still experimental.
   time of the `-wal` file, so a new message no longer causes a schema
   inspection.
 - While the server runs, the verified keys stay in memory and the read-only
-  connections stay open. When WeChat quits during that time, SQLite keeps its
-  `-wal` file instead of deleting it; WeChat reads it at its next start.
+  connections stay open, also while the server is idle. When WeChat quits
+  during that time, SQLite keeps its `-wal` file instead of deleting it; the
+  next connection that opens the database reads it (standard SQLite
+  behaviour, not yet tested with a real WeChat quit and restart). A database
+  file that WeChat deletes or replaces keeps its disk space until the next
+  call. On the synthetic account an idle server used about 10 MB more memory
+  than 0.3.0.
 - A search keeps its place in WeChat's text index also when its filters (for
   example one conversation) drop the newest rows, so after a new message it
-  reads only the rows added since. On the synthetic account, a search in one
-  chat after a new message took about 96 ms instead of 287 ms. When WeChat
+  reads only the rows added since. On the synthetic account, with the other
+  changes of this release, a search in one chat after a new message took about
+  72 ms instead of 666 ms in 0.3.0. When WeChat
   deletes the newest index row (for example a recalled message), a new row can
   take its rowid; the search then sees that the row at its place changed and
   reads the index again, where 0.3.0 could miss the new row.
@@ -93,21 +99,24 @@ interrupt, and makes several silent gaps visible. It is still experimental.
   or when the contacts change; unread counts and times are read on each call
   as before. The `observed_at` in each conversation's `sources` is the time
   of that build, so it can be older than the call. On the synthetic account,
-  `list_conversations` after a new message took about 37 ms instead of 87 ms.
+  with the other changes of this release, `list_conversations` after a new
+  message took about 33 ms instead of 440 ms in 0.3.0.
 - A new process reuses the schemas saved in `adapter-schemas.json` while the
   database file and its schema version are unchanged, instead of inspecting
   every database again. Each entry of that file now also holds the database's
   salt, device, inode and schema version, and a SHA-256 of its table names and
   definitions, which is read and compared before an entry is used (a schema
   version can repeat after a lost `-wal` file); earlier versions still read
-  the file. On the synthetic account the first call of a new process took about
-  430 ms instead of 1.7 s. The first start after the upgrade, or after an
-  earlier version wrote the file, inspects once and saves the new entries.
+  the file. On the synthetic account the first call of a new process took 0.5
+  to 0.6 s instead of 1.8 to 1.9 s. The first start after the upgrade, or after an
+  earlier version wrote the file, inspects once and saves the new entries; if
+  that write fails (for example on a full disk), the call fails with
+  `state_write_failed`, as 0.3.0 did after a schema change.
 - Search lets SQL drop the text index rows that cannot match before Python
   reads them. SQL keeps a row only when it holds a literal form of one query
   character: that character or a code point whose normalized form contains
-  it. On the synthetic account the first search of a process took 2.7 to
-  6.6 s in one call instead of 12 to 14 s in two calls; results are the same.
+  it. On the synthetic account the first search of a process took 2.6 to
+  6.5 s in one call instead of 13 to 15 s in two calls; results are the same.
   The table of these forms costs about 0.15 s and 8 MB to build once per
   process. A search with fewer than 20,000 index rows to read does not build
   it; while the table does not exist, such a search reads as in 0.3.0.

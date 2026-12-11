@@ -157,7 +157,10 @@ holder leaves no stale lock.
   kept connections are outside any read transaction, so they do not block
   WeChat's checkpoints. Because they stay open, WeChat is not the last
   connection when it quits: SQLite then keeps the `-wal` file instead of
-  deleting it, and WeChat reads it at its next start.
+  deleting it, and the next connection that opens the database reads it
+  (standard SQLite behaviour; not yet tested with a real WeChat quit and
+  restart). An open connection also keeps the disk space of a database file
+  that WeChat deleted or replaced, until the next call opens a fresh source.
   Per-database observation times; no atomic account-wide snapshot is claimed.
 - **Key verification** (`verify-keys`) authenticates a schema read per database
   using an exact account/path/salt/incarnation match. It does not prove
