@@ -7,12 +7,13 @@ caches (never on disk) map opaque IDs back to source rows and hold contacts, con
 per-database reads. Each cache is keyed by the stat signature of exactly the databases it was built from.
 A cache hit is only a candidate: the row is decoded and its ID recomputed before it is returned, and a miss
 rebuilds the affected index once before any *_not_found. A rebuild goes into a separate object, so the old
-index keeps answering until it completes, and a build cut by call_timeout continues on the next call. Every
-page has a byte bound; scans in a fixed order stop early near the call deadline and return a partial page
-with scan_incomplete and a cursor at the scan point.
+index keeps answering until it completes. A build cut by the call budget keeps its progress, the call ends
+with index_building, and the next identical call continues it. Every page has a byte bound; scans in a fixed
+order stop early near the call deadline and return a partial page with scan_incomplete and a cursor at the
+scan point.
 """
 from array import array
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from contextlib import contextmanager
 from dataclasses import asdict
 import hashlib
@@ -52,6 +53,15 @@ DECODE_BATCH = 50
 # Upper bound of every ID with a given prefix, for a cursor that sits at a scan point and not at a record.
 SCAN_POINT_FILL = 'f' * 48
 CONTACT_DB, SESSION_DB = 'contact/contact.db', 'session/session.db'
+# Ranked search keeps the candidates of its text-index scans in memory, so a scan cut by the call budget goes
+# on in the next identical call and later pages rank without a new scan. At most SEARCH_SCANS scans are kept,
+# least recently used dropped first, and together at most MAX_SEARCH_CANDIDATES candidates (about 400 bytes
+# each, so about 40 MB). A single scan over that bound is dropped, and its search scans the message tables
+# instead, newest first.
+SEARCH_SCANS = 4
+MAX_SEARCH_CANDIDATES = 100000
+# A candidate scan reads at least this many index rows in each call before it stops near the deadline.
+SEARCH_CHECK_ROWS = 200
 RESOURCE_DB, HARDLINK_DB = 'message/message_resource.db', 'hardlink/hardlink.db'
 
 
@@ -227,6 +237,8 @@ class LiveRepository:
         self._caches = {}
         # One token per call, and the forced rebuild round of each index kind (see _round).
         self._call, self._rounds = None, {}
+        # The token of the last call that kept index or search scan progress for the next call (see _source).
+        self._progress = None
         # Key verification results per database file, reused across calls (source/keys.py).
         self._verified = VerificationCache()
         self._hmac = {'account': None, 'contact': {}, 'conversation': {}}
@@ -269,6 +281,10 @@ class LiveRepository:
                 # A key that stopped opening its database must be verified again on the next call.
                 if error.code in KEY_ERRORS:
                     self._verified.clear()
+                # The budget ran out after an index build or a search scan kept progress: the next identical
+                # call continues it, so the caller repeats the call instead of narrowing it.
+                if error.code == 'call_timeout' and self._progress is self._call:
+                    raise BridgeError('index_building') from None
                 raise
             finally:
                 close = getattr(adapter, 'close', None)
@@ -444,8 +460,10 @@ class LiveRepository:
                 for key in keys:
                     rows.ids.add(key, position)
                 rows.high[table] = local_id  # ascending, so this is the high-water mark so far
+                self._progress = self._call
             seen = rows.high.get(table)
             rows.high[table] = high if seen is None else max(high or seen, seen)
+            self._progress = self._call
         rows.signature = signature
         return True
 
@@ -792,9 +810,41 @@ class LiveRepository:
         normalized, lower, upper = self._filters(query, conversation_id, sender_id, start, end, type)
         filters = {'query': normalized, 'conversation_id': conversation_id, 'sender_id': sender_id, 'start': lower, 'end': upper, 'type': type}
         bound = binding('search' if normalized is not None else 'timeline', filters, limit)
-        last = self._cursor(cursor, bound)
+        # A search that falls back to a message scan signs its cursors under another method, so a cursor
+        # names the source that issued it and is never read as the other source's keyset position.
+        ranked = normalized is not None and type not in SCAN_TYPES
+        source = None
+        if ranked and cursor is not None:
+            try:
+                last, source = self._cursor(cursor, bound), 'text_index'
+            except BridgeError as error:
+                if error.code != 'invalid_cursor':
+                    raise
+                bound = binding('search_scan', filters, limit)
+                last, source = self._cursor(cursor, bound), 'message_scan'
+        else:
+            last = self._cursor(cursor, bound)
         with self._source() as adapter:
             contacts, people = self._people(adapter)
+            page = {}
+            if normalized is not None:
+                page = {'search_source': 'message_scan'}
+            if ranked:
+                status = adapter.bind_text_index()
+                if status == 'busy' and source != 'message_scan':
+                    raise BridgeError('source_busy')
+                if source == 'text_index' and status != 'available':
+                    raise BridgeError('cursor_expired')  # the ranked order cannot go on without the index
+                if source is None:
+                    source = 'text_index' if status == 'available' else 'message_scan'
+                    if source == 'message_scan':
+                        bound = binding('search_scan', filters, limit)
+                page = {'search_source': source}
+                if status not in ('available', 'busy'):
+                    page |= {'text_index_status': status, 'diagnostic_codes': ['text_index_unavailable']}
+                elif source == 'message_scan' and self._caches.get('search_scans', {}).get(
+                        binding('search_scan_state', filters, 0), {}).get('too_broad'):
+                    page['diagnostic_codes'] = ['search_candidate_limit']  # later pages of a too broad search
             conversation = None
             if conversation_id is not None:
                 found = people['grouped'].get(conversation_id, [])
@@ -802,15 +852,25 @@ class LiveRepository:
                     raise BridgeError('conversation_not_found')
                 conversation = found[0]
                 if not adapter.message_tables(conversation.source_username):
-                    return self._result([], local_history_status='no_local_message_table')
+                    return self._result([], local_history_status='no_local_message_table', **page)
             accept = self._accept(type, sender_id, lower, upper)
             if conversation is not None:
                 tables = list(adapter.message_tables(conversation.source_username))
             else:
                 tables = [(s, t) for s, t in adapter.all_message_tables() if t in people['tables']]
-            if normalized is not None and type not in SCAN_TYPES:
-                return self._search(adapter, people, normalized, conversation, sender_id, lower, upper, type, limit, last, bound, accept)
-            descending = normalized is not None  # a SCAN_TYPES search is newest first
+            if source == 'text_index':
+                key = binding('search_scan_state', filters, 0)  # a digest: the query text is not kept as a key
+                result = self._search(adapter, people, normalized, conversation, sender_id, lower, upper, type, limit, last, bound,
+                                      accept, key)
+                if result is not None:
+                    return result | page
+                if last is not None:
+                    raise BridgeError('cursor_expired')  # the search grew too broad between two pages
+                # Too many candidates to rank in memory: scan the message tables newest first.
+                bound = binding('search_scan', filters, limit)
+                page = {'search_source': 'message_scan', 'diagnostic_codes': ['search_candidate_limit']}
+            # A message scan (SCAN_TYPES, or a search without a readable text index) is newest first.
+            descending = normalized is not None
             if normalized is not None:
                 base = accept
                 accept = lambda m: base(m) and bool(m.text) and normalized in normalize(m.text)
@@ -822,23 +882,73 @@ class LiveRepository:
             else:
                 token = self._token(bound, [selected[limit - 1][0][0], selected[limit - 1][0][1]]) if len(selected) > limit else None
             return self._result(items, next_cursor=token, scan_incomplete=scan_point is not None,
-                                local_history_status='available_local_scope')
+                                local_history_status='available_local_scope', **page)
 
     def _candidate_tag(self, table, row):
         raw = '\0'.join(('wechat-search-candidate', table, str(row['local_id']), str(row['local_type']), str(row['create_time'])))
         return hmac.new(self._key, raw.encode(), 'sha256').hexdigest()[:32]
 
-    def _search(self, adapter, people, normalized, conversation, sender_id, lower, upper, type, limit, last, bound, accept):
+    def _search_scan(self, adapter, key, sessions, senders, lower, upper, type, normalized, names):
+        """The candidate scan of one search (key: its query and filters), brought up to date; None when it is too broad.
+
+        A candidate is (rank, table, local_id, local_type, create_time); its text is not kept. The scan reads
+        each content table above the highest rowid it has read, so a scan cut by the call budget continues
+        in the next call, and a later call reads only the rows WeChat added since. It starts again when
+        message_fts.db is replaced or after ROUND_SECONDS without use. Near the soft deadline it raises
+        index_building.
+        """
+        signature = file_signature(adapter, (TEXT_INDEX_DB,))
+        identity = tuple((entry[0], entry[1], entry[2] and entry[2][0]) for entry in signature)  # path, database ID, inode
+        scans = self._caches.setdefault('search_scans', {})
+        scan = scans.pop(key, None)
+        if scan is None or scan['identity'] != identity or budget.now() - scan['used'] > ROUND_SECONDS:
+            scan = {'identity': identity, 'high': {}, 'candidates': [], 'tags': set(), 'current': None, 'too_broad': False}
+        scan['used'] = budget.now()
+        scans[key] = scan
+        while len(scans) > SEARCH_SCANS or (len(scans) > 1 and sum(len(s['candidates']) for s in scans.values()) > MAX_SEARCH_CANDIDATES):
+            del scans[next(iter(scans))]  # least recently used first; the current scan is last
+        if scan['too_broad']:
+            return None
+        if scan['current'] == signature:
+            return scan['candidates']
+        candidates, tags, high, tables = scan['candidates'], scan['tags'], scan['high'], {}
+        for count, row in enumerate(adapter.text_index_rows(sessions=sessions, senders=senders, lower=lower, upper=upper,
+                                                            type_sql=RAW_TYPE_SQL.get(type), after=dict(high))):
+            if count and count % SEARCH_CHECK_ROWS == 0 and budget.soft_expired():
+                raise BridgeError('index_building')
+            high[row['bridge_table']] = row['bridge_rowid']
+            self._progress = self._call
+            username = names.get(row['session'])
+            if username is None:
+                continue
+            text = normalize(row['text'])
+            position = text.find(normalized)
+            if position < 0:
+                continue
+            table = tables.setdefault(username, table_of(username))
+            tag = self._candidate_tag(table, row)
+            if tag in tags:  # one message in two content tables is one candidate
+                continue
+            tags.add(tag)
+            created = row['create_time'] if valid_time(row['create_time']) else NO_TIME
+            # Only the fields that rank and locate the candidate are kept, not its text.
+            candidates.append(((position + 1, len(text), -created, tag), table, row['local_id'], row['local_type'], row['create_time']))
+            if len(candidates) > MAX_SEARCH_CANDIDATES:
+                scan.update(candidates=[], tags=set(), high={}, too_broad=True)
+                return None
+        candidates.sort(key=lambda c: c[0])  # new candidates were appended; a sorted run costs one pass
+        scan['current'] = signature
+        return candidates
+
+    def _search(self, adapter, people, normalized, conversation, sender_id, lower, upper, type, limit, last, bound, accept, key):
         """Candidates from WeChat's text index, ranked on the indexed text and confirmed on the decoded text.
 
-        Rank and cursor key: (position, length, time descending, candidate tag). Candidates decode in rank
-        order until limit + 1 pass; a dropped candidate is dropped again on later pages, so none repeats.
+        Rank and cursor key: (position, length, time descending, candidate tag). Ranking needs every candidate,
+        so the candidate scan (_search_scan) must complete first; until it does, each call ends with
+        index_building and the next identical call continues it. Candidates decode in rank order until
+        limit + 1 pass; a dropped candidate is dropped again on later pages, so none repeats. Returns None
+        when the search is too broad for the candidate bound.
         """
-        status = adapter.bind_text_index()
-        if status == 'busy':
-            raise BridgeError('source_busy')
-        if status != 'available':
-            raise BridgeError('text_index_unavailable', reason=status)
         names = self._cached('text_index_names', file_signature(adapter, (TEXT_INDEX_DB,)), adapter.text_index_names)
         rows_of = {}
         for rowid, username in names.items():
@@ -847,46 +957,37 @@ class LiveRepository:
         senders = None
         if sender_id is not None:
             senders = tuple(r for username, rowids in rows_of.items() if adapter.identities.contact_id(username) == sender_id for r in rowids)
-        candidates, seen = [], set()
-        for count, row in enumerate(adapter.text_index_rows(sessions=sessions, senders=senders, lower=lower, upper=upper,
-                                                            type_sql=RAW_TYPE_SQL.get(type))):
-            if count % 200 == 0:
-                budget.check()  # ranking needs every candidate, so an unfinished scan is call_timeout
-            username = names.get(row['session'])
-            if username is None or table_of(username) not in people['tables']:
-                continue
-            text = normalize(row['text'])
-            position = text.find(normalized)
-            if position < 0:
-                continue
-            table = table_of(username)
-            identity = (table, row['local_id'], row['local_type'], row['create_time'])
-            if identity in seen:  # one message in two content tables is one candidate
-                continue
-            seen.add(identity)
-            created = row['create_time'] if valid_time(row['create_time']) else NO_TIME
-            # Only the fields that rank and locate the candidate are kept, not its text.
-            candidates.append(((position + 1, len(text), -created, self._candidate_tag(table, row)), username, table,
-                               row['local_id'], row['local_type'], row['create_time']))
-        candidates.sort(key=lambda c: c[0])
-        if last:
-            cutoff = (last[0], last[1], -last[2], last[3])
-            candidates = [c for c in candidates if c[0] > cutoff]
-        selected, index, scan_point = [], 0, None
-        while index < len(candidates) and len(selected) <= limit:
-            # Stop after at least one chunk even with no hit yet, so each retry moves the cursor forward.
-            if index and budget.soft_expired():
-                scan_point = candidates[index - 1][0]
+        candidates = self._search_scan(adapter, key, sessions, senders, lower, upper, type, normalized, names)
+        if candidates is None:
+            return None
+        start = bisect_right(candidates, (last[0], last[1], -last[2], last[3]), key=lambda c: c[0]) if last else 0
+        # Candidates of a table without a known conversation are skipped here, not in the scan, so the
+        # scan does not depend on contact.db and session.db.
+        mapped = people['tables']
+        selected, index, last_rank, scan_point = [], start, None, None
+        while len(selected) <= limit:
+            while index < len(candidates) and candidates[index][1] not in mapped:
+                index += 1
+            if index >= len(candidates):
                 break
-            chunk = candidates[index:index + max(limit + 1 - len(selected), 1)]
-            index += len(chunk)
+            # Stop after at least one chunk even with no hit yet, so each retry moves the cursor forward.
+            if last_rank is not None and budget.soft_expired():
+                scan_point = last_rank
+                break
+            chunk, want = [], max(limit + 1 - len(selected), 1)
+            while index < len(candidates) and len(chunk) < want:
+                if candidates[index][1] in mapped:
+                    chunk.append(candidates[index])
+                index += 1
+            last_rank = chunk[-1][0]
             found = {}
-            for username, table in dict.fromkeys((c[1], c[2]) for c in chunk):
-                local_ids = [c[3] for c in chunk if c[2] == table]
+            for table in dict.fromkeys(c[1] for c in chunk):
+                local_ids = [c[2] for c in chunk if c[1] == table]
+                username = people['tables'][table]
                 for schema, _ in adapter.message_tables(username):
                     for local_id, message in adapter.messages_at(schema, table, username, local_ids).items():
                         found.setdefault((table, local_id), []).append(message)
-            for rank, _, table, local_id, local_type, create_time in chunk:
+            for rank, table, local_id, local_type, create_time in chunk:
                 # The index names no shard: a local_id in several shards narrows by type and time and is
                 # skipped if still ambiguous.
                 messages = found.get((table, local_id), [])
@@ -910,10 +1011,13 @@ class LiveRepository:
         return self._result(items, next_cursor=token, scan_incomplete=scan_point is not None, local_history_status='available_local_scope')
 
     def search_messages(self, query: str, **filters) -> dict:
-        """Literal substring search with conversation, sender, time and type filters; ranked, cursor-paginated.
+        """Literal substring search with conversation, sender, time and type filters; cursor-paginated.
 
-        Candidates come from WeChat's own text index. type='system' and type='pat' scan the message tables
-        instead and return newest first. Raises text_index_unavailable when the index cannot be read.
+        Candidates come from WeChat's own text index and are ranked (search_source 'text_index'). type='system'
+        and type='pat', and every search while the index cannot be read for a reason other than busy, scan
+        the message tables instead and return newest first (search_source 'message_scan'); without the index
+        the page names its status in text_index_status. A text-index cursor that comes back after the index
+        became unreadable raises cursor_expired.
         """
         return self._messages(query, **filters)
 

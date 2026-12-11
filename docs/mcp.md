@@ -104,7 +104,7 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 | `list_conversations` | `query`, `kind` (`direct`\|`group`), `unread_only` (`false`), `sort` (`name`\|`recent`), `limit`, `cursor` | Conversations, each with `unread_count` and `last_timestamp`. See [Unread counts and recency](#unread-counts-and-recency) |
 | `list_contacts` | `query`, `limit`, `cursor` | Contacts; duplicate names keep distinct IDs |
 | `get_group` | `conversation_id`, `limit`, `cursor` | Group metadata and locally observed membership (not a historical roster) |
-| `search_messages` | `query` (required), `conversation_id`, `sender_id`, `start`, `end`, `type`, `limit`, `cursor` | Literal Unicode/Chinese substring matches with excerpts, ranked by match position, then text length, then newest first; times need a timezone |
+| `search_messages` | `query` (required), `conversation_id`, `sender_id`, `start`, `end`, `type`, `limit`, `cursor` | Literal Unicode/Chinese substring matches with excerpts, ranked by match position, then text length, then newest first; newest first when the search scans the message tables (`search_source`); times need a timezone |
 | `get_messages` | `conversation_id`, `sender_id`, `start`, `end`, `type`, `limit`, `cursor` | Chronological timeline, including unsupported messages and unknown senders |
 | `recent_messages` | `start` (required), `end`, `type`, `sender_id`, `order` (`desc`\|`asc`), `limit`, `cursor` | Messages of every conversation in a time window, newest first. See [Recent messages](#recent-messages) |
 | `get_context` | `message_id`, `before` (10), `after` (10) | A message plus at most 100 combined neighbors |
@@ -124,17 +124,50 @@ Other values return `invalid_filter`.
 
 `search_messages` finds candidates in WeChat's own text index
 (`message/message_fts.db`) and then checks each one against the decoded
-message, so a stale index entry is never returned. The index needs its key in
-`keys.json`. Without it, search returns `text_index_unavailable` with a
-reason, and `next_action` follows the reason. `not_present` means WeChat has
-not created the index yet (`ask_user`). `key_missing` (no saved key opens it)
-and `unreadable` give `run_verify_keys`. `verify-keys` then adds the key from a
-saved master secret, or asks for setup consent when it cannot.
-`unsupported_schema` gives `wait_for_project_update`.
+message, so a stale index entry is never returned. Each page holds
+`search_source`: `text_index` when the candidates came from this index, or
+`message_scan` when the search read the message tables instead.
+
+Ranking needs every candidate, so the server reads all matching index rows
+before it returns the first page. It keeps the candidates in memory, never
+their text, under a digest of the query and filters. On a large account one
+call may not read every row. The call then returns `index_building`, and the
+next call with the same query and filters goes on from the last row read.
+Repeat the call until it returns a page. Later pages, and the same search
+again, use the kept candidates and read only the index rows that WeChat added
+since. The server keeps the candidates of 4 searches, at most 100,000 in all.
+A search with more candidates than that scans the message tables instead:
+its page holds `search_source: "message_scan"` and `diagnostic_codes:
+["search_candidate_limit"]`. Add a filter or a longer query to rank it. A
+page never shows a ranked result from an unfinished read, so the ranking of a
+complete result does not change.
+
+The index needs its key in `keys.json`. When the index cannot be read for a
+reason other than a busy lock, search scans the message tables. It decodes
+each message and keeps the messages whose text holds the query, with the same
+match rule as the index search. Such a page holds `search_source:
+"message_scan"`, `text_index_status` with the reason, and `diagnostic_codes:
+["text_index_unavailable"]`. The reason is `not_present` (WeChat has not
+created the index yet), `key_missing` (no saved key opens it), `unreadable` or
+`unsupported_schema`. To get the index back, run `wechat-bridge verify-keys`.
+It adds the key from a saved master secret, or asks for setup consent when it
+cannot. `status` shows the same reason in `text_index_status`.
+
+A message scan is slower than the index search. It returns matches newest
+first, not ranked by match position. One call stops near the end of the call
+budget, often with fewer items than `limit` or none, and `scan_incomplete:
+true`. It can also match message types that WeChat's index does not hold, such
+as system notices. Keep calling while `next_cursor` is not null. An empty page
+with `scan_incomplete: true` is normal.
+
+A cursor stays with the source that issued it. A `message_scan` cursor goes on
+with the scan when the index comes back. A `text_index` cursor after the index
+became unreadable, or after the search passed the candidate bound, returns
+`cursor_expired`; start again without a cursor.
+
 Timelines, context and attachments do not need the index. A search with
-`type` `system` or `pat` reads system notices or pats from the message tables
-instead, newest first. A search without one of these types uses WeChat's index,
-which may not hold them.
+`type` `system` or `pat` always reads system notices or pats from the message
+tables, newest first, because WeChat's index may not hold them.
 
 ### Message types
 
@@ -250,6 +283,7 @@ contact row. Names are cut to 256 characters when they are read.
 | Retries of `source_busy` and `source_changed` | 2, only while 1.5 seconds of the budget remain | `mcp/service.py` |
 | Messages with the same time in one conversation | 20,000 | `search/live.py` |
 | Message keys one `recent_messages` call walks | 20,000 | `search/live.py` |
+| Ranked search candidates kept in memory | 4 searches, 100,000 candidates in all | `search/live.py` |
 | Contact names (nickname, remark, display name) | 256 characters | `adapters/wechat_4_1.py` |
 | Attachment delivery | default 1 MiB, max 8 MiB | `mcp/service.py` |
 | Metadata reply wire size | 1 MiB | `mcp/server.py` |
@@ -925,12 +959,21 @@ Every reply holds `source` (`live`), `observed_at`, `items`, `next_cursor` and
 `scan_incomplete`. When a scan comes near the end of the call budget, the
 reply stops early with `scan_incomplete: true` and a `next_cursor` at the
 point where the scan stopped. Such a page can hold fewer items than `limit`,
-or none. Call again with `next_cursor` to continue. A call that cannot finish
-even one step in its budget returns `call_timeout`.
+or none. Call again with `next_cursor` to continue. Keep calling while
+`next_cursor` is not null. An empty page with `scan_incomplete: true` is
+normal. A call that cannot finish even one step in its budget returns
+`call_timeout`.
 
 Message and attachment IDs are found through in-memory indexes. When an ID is
 not in an index, the server rebuilds that index once from the source before
 it returns `message_not_found` or `attachment_not_found`.
+
+On a large account the first build can take longer than one call. The call
+then returns `index_building` and keeps what it built. Repeat the same call;
+each call continues the build. Repeat until the call returns a result.
+`index_building` maps to `retry_later`, but unlike other `retry_later` codes
+it can come several times in a row. A call that kept nothing returns
+`call_timeout`.
 
 When a message shard (`message/message_<n>.db`) has no verified key, the tools
 skip that shard and read the others. Every reply read during that time,
@@ -955,7 +998,7 @@ is one word from a fixed list and never holds a path or private value. The
 list and the table that maps each error code to one action are in
 `src/wechat_bridge/core/next_action.py`. A code that is not in the table gets
 `stop_and_report`. For a few codes the action depends on the error's `reason`
-(`REASON_ACTIONS` in the same file), for example `text_index_unavailable`.
+(`REASON_ACTIONS` in the same file), for example `moments_unavailable`.
 
 | `next_action` | What to do |
 | --- | --- |
@@ -1012,11 +1055,12 @@ Codes a tool call can return:
 | `invalid_query`, `invalid_time_range`, `invalid_limit`, `invalid_context_limit`, `invalid_content_limit`, `invalid_id` | A value failed validation |
 | `invalid_representation`, `unsupported_representation` | `get_attachment` representation is unknown, or `decoded` was requested for a non-image |
 | `invalid_cursor` | The cursor is malformed, unauthenticated, or bound to a different method, filter set or limit |
-| `cursor_expired` | The cursor came from v0.2.0. Start again without a cursor |
+| `cursor_expired` | The cursor came from v0.2.0, or it is a `search_messages` cursor of WeChat's text index and the index cannot be read now or the search passed the candidate bound. Start again without a cursor |
 | `conversation_not_found`, `message_not_found`, `attachment_not_found`, `group_not_found` | The ID is not in WeChat's databases now, after one index rebuild |
 | `source_busy`, `source_changed` | WeChat held a lock or replaced a database during the call, and two retries did not help. `source_busy` also comes when another call of the server held the source for the whole budget of this call |
 | `call_timeout`, `query_timeout` | The call budget or one statement's deadline ran out |
-| `text_index_unavailable` | Search cannot read WeChat's text index; `reason` says why |
+| `index_building` | The call ran out of budget while an index build or a search scan made progress. Repeat the same call; each call continues the build |
+| `text_index_unavailable` | Not returned as an error. A search page that scanned the message tables holds it in `diagnostic_codes`, with the reason in `text_index_status` |
 | `moments_unavailable` | The Moments tools cannot read `sns/sns.db`; `reason` says why. See [Moments](#moments) |
 | `moment_not_found` | The `moment_id` is not in WeChat's Moments database now |
 | `moments_feed_limit` | The Moments database holds more posts or notifications than the index bound in [Limits](#limits) |

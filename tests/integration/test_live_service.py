@@ -60,7 +60,8 @@ def test_mcp_replies_carry_live_fields_and_error_reasons(tmp_path):
                 assert reply.structured_content["scan_incomplete"] is False and reply.structured_content["source"] == "live"
         async with Client(create_server(bare.config)) as client:
             reply = await client.call_tool("search_messages", {"query": "Known"})
-            assert reply.is_error and reply.structured_content == {
-                "error": "text_index_unavailable", "next_action": "ask_user", "reason": "not_present"}
+            assert not reply.is_error
+            assert {k: reply.structured_content[k] for k in ("search_source", "text_index_status", "diagnostic_codes")} == {
+                "search_source": "message_scan", "text_index_status": "not_present", "diagnostic_codes": ["text_index_unavailable"]}
             assert not (await client.call_tool("list_contacts", {})).is_error
     asyncio.run(scenario())
