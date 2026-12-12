@@ -116,8 +116,11 @@ current ID. See [IDs](#ids).
 Every argument of every tool has a `description` in the tool's input schema:
 what it does and, for a text argument, its accepted values. A range, a default
 or a required argument that the schema already states (`minimum`, `maximum`,
-`default`, `required`) is not repeated in the description. The schema leaves
-out the `title` that the SDK would generate from the argument name.
+`default`, `required`) is not repeated in the description. A rule that links
+two arguments, such as `before` + `after` at most 100 in `get_context` or one
+of `database` and `conversation_id` in `sql`, is stated at each argument it
+limits. The schema leaves out the `title` that the SDK would generate from the
+argument name.
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
