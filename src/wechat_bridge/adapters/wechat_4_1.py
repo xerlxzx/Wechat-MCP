@@ -848,9 +848,16 @@ class Wechat41Adapter:
         return tuple(self._message_tables(username))
 
     def all_message_tables(self):
-        """Every (schema, table) message table of every shard, in schema order."""
-        return tuple((schema, table.name) for schema in self.schemas if MESSAGE_SHARD.fullmatch(schema.relative_path)
-                     for table in schema.tables if MSG_TABLE.fullmatch(table.name))
+        """Every (schema, table) message table of every shard, in schema order.
+
+        Built once per schemas tuple: schemas and their tables are immutable, and a new schema means a new adapter.
+        """
+        cached = getattr(self, "_all_message_tables", None)
+        if cached is None or cached[0] is not self.schemas:
+            cached = self._all_message_tables = (self.schemas, tuple(
+                (schema, table.name) for schema in self.schemas if MESSAGE_SHARD.fullmatch(schema.relative_path)
+                for table in schema.tables if MSG_TABLE.fullmatch(table.name)))
+        return cached[1]
 
     def message_keys(self, schema, table, *, descending=False, start=None, lower=None, upper=None, senders=None,
                      type_sql=None, batch_size=200):
