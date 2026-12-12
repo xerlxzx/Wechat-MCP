@@ -53,7 +53,7 @@ class Outer:
 
 
 VALUES = [
-    None, True, False, 0, -1, 2**70, 1.5, -0.0, float("nan"), float("inf"), "", "text", "你好", "\ud800",
+    None, True, False, 0, -1, 2**63, -(2**63), 2**64 - 1, 2**64, 2**70, 1.5, -0.0, float("nan"), float("inf"), "", "text", "你好", "\ud800",
     [], (), [1, (2, 3)], {"a": (1, [2, {"b": ()}])}, {1: "int key"}, {True: "bool key"}, {None: "x"}, {"a": 1, 1: "a"},
     {"k": Level.ONE}, Level.ONE, Name("sub"), {"k": Name("sub")}, {"k": float("-inf")}, [[[[]]]],
 ]
@@ -69,6 +69,11 @@ def test_plain_raises_what_the_json_round_trip_raises():
         with pytest.raises(TypeError):
             round_trip(value)
         with pytest.raises(TypeError):
+            plain(value)
+    for value in (10 ** 5000, {"k": [-(10 ** 5000)]}):  # past Python's int-to-text digit limit
+        with pytest.raises(ValueError):
+            round_trip(value)
+        with pytest.raises(ValueError):
             plain(value)
 
 

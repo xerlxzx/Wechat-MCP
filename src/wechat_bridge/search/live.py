@@ -116,11 +116,15 @@ _FIELDS = {}
 
 
 def _plain(value, records):
-    """The JSON round trip of value for the types it is exact for: str, int, bool, None, finite float, list,
+    """The JSON round trip of value for the types it is exact for: str, 64-bit int, bool, None, finite float, list,
     tuple, dict with str keys and (records=True) dataclass instances, which asdict would turn into dicts.
     Anything else raises _NotPlain."""
     kind = type(value)
-    if kind is str or kind is int or kind is bool or value is None:
+    if kind is str or kind is bool or value is None:
+        return value
+    if kind is int:
+        if not -(1 << 64) < value < (1 << 64):  # json.dumps refuses ints past Python's digit limit
+            raise _NotPlain
         return value
     if kind is float:
         if value != value or value in (math.inf, -math.inf):
