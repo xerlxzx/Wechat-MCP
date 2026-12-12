@@ -1011,14 +1011,15 @@ class Wechat41Adapter:
                     self.observations[schema.database_id] = now_utc()
         return found
 
-    _sum_cache = {}  # (database_id, schema_version) -> _sum_tables; shared, as an adapter can be opened per call
+    _sum_cache = {}  # (file, database_id, schema_version) -> _sum_tables; shared, as an adapter can be opened per call
 
     def _sum_tables(self, tx, schema):
         """The tables of schema's database that have an index whose key columns are plain columns that hold
         local_type and sort_seq. Read from the CREATE INDEX text in sqlite_schema; an index that is partial, on an
         expression or written in another form is left out. Kept per schema_version."""
         version = tx.query("PRAGMA schema_version", max_rows=1)[0]["schema_version"]
-        key = (schema.database_id, version)
+        key = (str(self.config.account_root), schema.relative_path, self._dbs[schema.relative_path].file_identity,
+               schema.database_id, version)
         cache = Wechat41Adapter._sum_cache
         if key not in cache:
             found, after = set(), 0
