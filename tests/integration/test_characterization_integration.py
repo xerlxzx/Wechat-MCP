@@ -38,7 +38,8 @@ def test_tool_input_schema_bounds_are_pinned(tmp_path):
     offset = next(o for o in attachment['offset']['anyOf'] if o.get('type') == 'integer')
     assert offset['minimum'] == 0 and attachment['offset']['default'] is None
     missing = schemas['list_missing_attachments']['properties']
-    assert set(missing) == {'conversation_id', 'kind', 'limit', 'cursor'} and missing['limit']['maximum'] == 200
+    assert set(missing) == {'conversation_id', 'kind', 'limit', 'cursor', 'detail'} and missing['limit']['maximum'] == 200
+    assert missing['detail']['default'] == 'compact' and missing['detail']['enum'] == ['compact', 'full']
     search = schemas['search_messages']['properties']
     assert search['query']['maxLength'] == 256
     assert search['limit']['maximum'] == 200

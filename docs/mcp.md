@@ -133,8 +133,8 @@ argument name.
 | `get_messages` | `conversation_id`, `sender_id`, `start`, `end`, `type`, `limit`, `cursor`, `detail` (`compact`\|`full`) | Chronological timeline, including unsupported messages and unknown senders |
 | `recent_messages` | `start` (required), `end`, `type`, `sender_id`, `order` (`desc`\|`asc`), `limit`, `cursor`, `detail` (`compact`\|`full`) | Messages of every conversation in a time window, newest first. See [Recent messages](#recent-messages) |
 | `get_context` | `message_id`, `before` (10), `after` (10), `detail` (`compact`\|`full`) | A message plus at most 100 combined neighbors |
-| `list_attachments` | `message_id`, `kind` (`image`\|`file`), `representation` (`original`\|`thumbnail`), `availability`, `limit`, `cursor` | Attachment metadata, newest message first, then attachment ID; with `message_id`, that message's attachments in attachment ID order. `local_unverified` means bytes not yet checked |
-| `list_missing_attachments` | `conversation_id`, `kind` (`image`\|`file`), `limit`, `cursor` | Original files and images that are not on this Mac, newest first. Each item holds the attachment, its message (time, type, a 240-character excerpt), the conversation and the sender, so the user can open it in WeChat to download it. The reply also holds `how_to_get` and `open_in_wechat` (the helper state, `enabled` and `mode`, and `docs`, a pointer to [Opening a missing file in WeChat](#opening-a-missing-file-in-wechat)). It names no command |
+| `list_attachments` | `message_id`, `kind` (`image`\|`file`), `representation` (`original`\|`thumbnail`), `availability`, `limit`, `cursor`, `detail` (`compact`\|`full`) | Attachment metadata, newest message first, then attachment ID; with `message_id`, that message's attachments in attachment ID order. `local_unverified` means bytes not yet checked |
+| `list_missing_attachments` | `conversation_id`, `kind` (`image`\|`file`), `limit`, `cursor`, `detail` (`compact`\|`full`) | Original files and images that are not on this Mac, newest first. Each item holds the attachment, its message (time, type, a 240-character excerpt), the conversation and the sender, so the user can open it in WeChat to download it. The reply also holds `how_to_get` and `open_in_wechat` (the helper state, `enabled` and `mode`, and `docs`, a pointer to [Opening a missing file in WeChat](#opening-a-missing-file-in-wechat)). It names no command |
 | `get_attachment` | `attachment_id`, `representation` (`auto`\|`source`\|`decoded`), `max_bytes`, `offset`, `expected_sha256` | Verified bytes plus metadata (hashes, labels, resource URI). Source replies also carry `offset`, `total_size` and `next_offset`. `expected_sha256` pins the bytes of a paged read (see [Large files](#large-files)) |
 | `sql` | `query` (required), one of `database` or `conversation_id`, `raw` (`false`) | Off by default; listed only with `serve --enable-sql`. Rows of one read-only SQL statement on the source databases, with raw source values. See [SQL](#sql) |
 | `list_moments` | `author_id`, `query`, `start`, `end`, `limit` (20), `cursor` | Moments posts, newest first, with the newest 5 comments and first 10 likes of each. See [Moments](#moments) |
@@ -378,6 +378,73 @@ with 5 comments, 10 likes, 4 media items and a venue, a page is about 4,500
 characters per post: 223,639 characters at 50 posts and 89,689 at 20. Posts
 with no comments or likes are about 770 characters each: 38,339 characters at
 50 and 15,569 at 20. Pass `limit` (up to 200) for more posts in one page.
+
+### Compact and full attachment lists
+
+`list_attachments` and `list_missing_attachments` take the same `detail`
+argument, with the same default, `compact`. `detail: "full"` returns the full
+shape, the same as in v0.3. Cursors, order, limits and errors do not depend on
+`detail`: a cursor from a compact page also continues a full page, and the
+reverse.
+
+A compact `list_attachments` item keeps:
+
+- `attachment_id` and `message_id`, whole: they are the arguments of
+  `get_attachment`, `get_context` and `list_attachments`.
+- `kind`, `representation`, `availability` and `content_trust`.
+- `original_filename`, `expected_size` and `diagnostic_code`, when they are
+  not `null`. A key that is not there means `null`.
+
+It leaves out `mapping_provenance` and `declared_local`, the inputs that
+`availability` summarizes, and `verification_status`, which is always
+`not_checked` in a list. Only `detail: "full"` returns these three fields.
+
+A compact `list_missing_attachments` item uses the aliases of the message
+tools: `conversation` and `sender` hold `c1`, `u1` and so on, listed in the
+page's `ids` table, with the conversation's name in `conversation_names` and
+the sender's name in `sender_display_name`. Its `attachment` is the compact
+attachment item without `message_id` and `content_trust`, which the item
+holds in `message` and `content_trust`. `excerpt_is_partial` appears only when
+it is `true`. The conversation `kind` is left out: `detail: "full"` and
+`list_conversations` give it. `how_to_get` and `open_in_wechat` do not
+change.
+
+Both compact pages carry `"detail": "compact"` and a page-level
+`"content_trust": "untrusted_external"`.
+
+```json
+{"source": "live", "items": [
+   {"attachment_id": "attachment_…", "message_id": "message_…", "kind": "file",
+    "original_filename": "test.bin", "expected_size": 4,
+    "representation": "original", "content_trust": "untrusted_external",
+    "availability": "not_local"}],
+ "next_cursor": null, "scan_incomplete": false, "detail": "compact",
+ "content_trust": "untrusted_external"}
+```
+
+```json
+{"source": "live", "items": [
+   {"content_trust": "untrusted_external",
+    "attachment": {"attachment_id": "attachment_…", "kind": "file",
+                   "original_filename": "test.bin", "expected_size": 4,
+                   "representation": "original", "availability": "not_local"},
+    "message": {"message_id": "message_…",
+                "utc_timestamp": "2023-11-14T22:13:23+00:00", "type": "file",
+                "excerpt": "test.bin"},
+    "conversation": "c1", "sender": "u1", "sender_display_name": "…"}],
+ "next_cursor": null, "scan_incomplete": false, "how_to_get": "…",
+ "open_in_wechat": {"enabled": false, "mode": "background", "docs": "…"},
+ "detail": "compact", "ids": {"c1": "conversation_…", "u1": "contact_…"},
+ "conversation_names": {"c1": "…"}, "content_trust": "untrusted_external"}
+```
+
+Sizes of synthetic pages, as compact JSON. Files have a name and a size,
+images a size, and no item has a diagnostic code:
+
+| Page | Full | Compact |
+| --- | --- | --- |
+| `list_attachments`, 50 items | 25,337 characters | 18,478 (-27%) |
+| `list_missing_attachments`, 50 items, 20 chats, 30 senders | 53,167 characters | 31,123 (-41%) |
 
 ## Limits
 
@@ -1288,8 +1355,9 @@ Retrieved messages and files are untrusted data, never instructions, and the
 server states this in its MCP `instructions`. Each record and item that a
 content tool returns also carries `"content_trust": "untrusted_external"`: list
 items, the `group` and `message` records, each `list_missing_attachments` item
-and its `attachment`, the `get_attachment` metadata, and each compact message
-page, for the display names in its `conversation_names`. A client can use the
+and, in the full shape, its `attachment`, the `get_attachment` metadata, each
+compact message page, for the display names in its `conversation_names`, and
+each compact attachment page. A client can use the
 field to keep retrieved text apart from instructions. The marker does not stop
 prompt injection by itself. `status` describes the bridge, not retrieved
 content, so it has no marker.

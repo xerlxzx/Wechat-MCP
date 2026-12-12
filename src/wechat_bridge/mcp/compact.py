@@ -14,6 +14,19 @@ A compact page keeps every message and its text, and drops what repeats or what 
 * `parse_status`, `diagnostic_codes` and `member_text` appear only when they differ from their usual values.
 
 The aliases treat an ID as an opaque string, so any ID format works.
+
+Attachment lists (list_attachments, list_missing_attachments) use the same `detail` argument and rules:
+
+* attachment_id and message_id stay whole in every item: they are the arguments of get_attachment,
+  get_context and list_attachments.
+* An attachment item keeps kind, representation, availability and content_trust, and original_filename,
+  expected_size and diagnostic_code when they are not null. It leaves out mapping_provenance and
+  declared_local, the inputs that availability summarizes, and verification_status, which is always
+  "not_checked" in a list. Only `detail: "full"` returns these three.
+* A missing-attachment item holds its conversation and sender as page aliases, with the conversation's name in
+  `conversation_names` and the sender's name in `sender_display_name`, as message items do. Its attachment
+  leaves out the message_id and content_trust that the item already holds; excerpt_is_partial appears only when
+  true. The conversation kind is left out; `detail: "full"` and list_conversations give it.
 """
 
 from ..search.query import CONTENT_TRUST
@@ -94,3 +107,53 @@ def shape(page, detail):
         from ..core.errors import BridgeError
         raise BridgeError('invalid_parameters')
     return page if detail == 'full' else compact_page(page)
+
+
+_ATTACHMENT_FULL_ONLY = frozenset({'mapping_provenance', 'declared_local', 'verification_status'})
+_ATTACHMENT_IF_SET = frozenset({'original_filename', 'expected_size', 'diagnostic_code'})
+
+
+def compact_attachment(item, nested=False):
+    """One attachment item in the compact shape; nested drops what the enclosing missing-attachment item holds."""
+    dropped = _ATTACHMENT_FULL_ONLY | ({'message_id', 'content_trust'} if nested else frozenset())
+    return {k: v for k, v in item.items() if k not in dropped and not (k in _ATTACHMENT_IF_SET and v is None)}
+
+
+def _missing_item(item, aliases):
+    conversation = item.get('conversation') or {}
+    sender = item.get('sender')
+    alias = aliases.alias('c', conversation.get('conversation_id'))
+    if alias is not None and conversation.get('display_name') is not None:
+        aliases.conversation_names.setdefault(alias, conversation['display_name'])
+    message = dict(item.get('message') or {})
+    if message.get('excerpt_is_partial') is False:
+        del message['excerpt_is_partial']
+    result = {'content_trust': item.get('content_trust'), 'attachment': compact_attachment(item.get('attachment') or {}, nested=True),
+              'message': message, 'conversation': alias,
+              'sender': aliases.alias('u', sender.get('contact_id')) if sender else None}
+    if sender and sender.get('display_name') is not None:
+        result['sender_display_name'] = sender['display_name']
+    return result
+
+
+def compact_attachment_page(page, missing=False):
+    """A list_attachments or list_missing_attachments page in the compact shape; other keys stay as they are."""
+    if not isinstance(page, dict) or not isinstance(page.get('items'), list):
+        return page
+    aliases = _Aliases()
+    items = [_missing_item(item, aliases) if missing else compact_attachment(item) for item in page['items']]
+    result = {k: items if k == 'items' else v for k, v in page.items()}
+    result['detail'] = 'compact'
+    if missing:
+        result['ids'] = aliases.ids
+        result['conversation_names'] = aliases.conversation_names
+    result['content_trust'] = CONTENT_TRUST
+    return result
+
+
+def shape_attachments(page, detail, missing=False):
+    """The attachment page for the requested detail; full is the page exactly as the repository returned it."""
+    if detail not in DETAILS:
+        from ..core.errors import BridgeError
+        raise BridgeError('invalid_parameters')
+    return page if detail == 'full' else compact_attachment_page(page, missing)
