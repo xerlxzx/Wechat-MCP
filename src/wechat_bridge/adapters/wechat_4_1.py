@@ -982,12 +982,14 @@ class Wechat41Adapter:
         slower. One read transaction holds NEWEST_ROWS_TABLES tables, and one statement as many as fit in
         SUM_SQL_CHARS; its two integer columns are read as keys (one prepare).
 
-        Each row adds m + (v * v) % m, with m = SUM_MODULUS < 2**31 and v the sum of its columns, each first taken
-        % m and times a factor below 2**20, then % m. % always gives an integer: a REAL is cut to a 64-bit integer
-        and a TEXT read as its leading number, or 0, so a damaged value adds what the key statements see of it and
-        never a float. Each column term is below 2**31 * 2**20 = 2**51 in size, the four together below 2**53, so v
-        is exact and below 2**31 in size, v * v below 2**62, and each row adds more than 0 and less than 2**32: the
-        sum stays an exact integer below 2**63 up to 2**31 rows, whatever the values. A row counts even when v is 0,
+        Each row adds m + (v * v) % m, with m = SUM_MODULUS < 2**31 and v the sum of its columns, each first made an
+        integer with CAST, then taken % m and times a factor below 2**20, then % m. % of a REAL gives a REAL in
+        SQLite, so the CAST comes first: a REAL is cut to a 64-bit integer, a TEXT read as its leading integer or 0
+        and NULL counts as 0, as the type tests of the key statements (the & of ATTACHMENT_TYPE_SQL) read them. A
+        table checksum also adds whether create_time is an integer, as TIME_VALID tests it. Each column term is
+        below 2**31 * 2**20 = 2**51 in size, the terms together below 2**53, so v is an exact integer below 2**31 in
+        size, v * v below 2**62, and each row adds more than 0 and less than 2**32: the sum stays an exact integer
+        below 2**63 up to 2**31 rows, whatever the stored values. A row counts even when v is 0,
         and the square mixes local_id with the other columns, so a swap of values between rows changes the sum.
         A table whose statement fails is left out of the result, so its head is dropped and read again; only
         call_timeout is raised.
@@ -1006,11 +1008,12 @@ class Wechat41Adapter:
                             kinds[number] = kind = "index" if (
                                 name in indexed and row is not None and row[0] >= SUM_TABLE_ROWS and type(row[1]) is int
                                 and type(row[3]) is int and row[1] * 1000 <= row[3] < row[1] * 1000 + 1000) else "table"
-                            # Each column is cut to below 2**31 first, so the sum of the four stays below 2**53.
-                            mixed = (f"(local_id % {m}) * 1000003 + (coalesce(local_type,0) % {m}) * 999983"
-                                     f" + coalesce({self._sort_seq(schema, name)},0) % {m}")
+                            # Each column is made an integer and cut to below 2**31 first, so the sum stays below 2**53.
+                            mixed = (f"(local_id % {m}) * 1000003 + (coalesce(CAST(local_type AS INTEGER),0) % {m}) * 999983"
+                                     f" + coalesce(CAST({self._sort_seq(schema, name)} AS INTEGER),0) % {m}")
                             if kind == "table":
-                                mixed += f" + (coalesce(create_time,0) % {m}) * 1000033"
+                                mixed += (f" + (coalesce(CAST(create_time AS INTEGER),0) % {m}) * 1000033"
+                                          f" + (typeof(create_time)='integer') * 7")
                             ranges = ATTACHMENT_TYPE_RANGES if kind == "index" and type_sql == ATTACHMENT_TYPE_SQL else ("1",)
                             rows_of = " UNION ALL ".join(f"SELECT ({mixed}) % {m} AS v FROM {schema.quote_table(name)} "
                                                          f"WHERE {r} AND ({type_sql})" for r in ranges)

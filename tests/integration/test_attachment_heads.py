@@ -252,3 +252,22 @@ def test_a_table_outside_the_schema_is_refused_by_every_head_read(tmp_path, monk
         with pytest.raises(BridgeError) as caught:
             call()
     assert caught.value.code == "source_table_not_allowed"
+
+
+@pytest.mark.parametrize("path", ["index", "table"])
+def test_the_checksum_is_an_exact_integer_for_real_text_and_null_values(tmp_path, monkeypatch, path):
+    cfg, repository = heads_case(tmp_path, monkeypatch, path)
+    # REAL, TEXT and NULL in every column the checksums mix; 3.5 and 25769803825.5 are attachment types.
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}, sort_seq) VALUES"
+          f"(4,2004,3,1,1600000004.5,{IMAGE},0,1.5),(5,2005,3.5,1,'late',{IMAGE},0,'damaged'),"
+          f"(8,2008,25769803825.5,1,NULL,{IMAGE},0,NULL),(9,2009,1,1,1600000009,'newest',0,1600000009000)")
+
+    def checksum():
+        with repository._source() as adapter:
+            schema = next(s for s, t in adapter.all_message_tables() if t == DIRECT_TABLE)
+            return adapter.attachment_sums(schema, adapter.newest_rows(schema, [DIRECT_TABLE]), ATTACHMENT_TYPE_SQL)[DIRECT_TABLE]
+    kind, before = checksum()
+    assert kind == path and type(before) is int
+    # A REAL time that becomes the same integer turns an undated message into a dated one: the table checksum sees it.
+    write(cfg, "message/message_0.db", f"UPDATE {DIRECT_TABLE} SET create_time=1600000004 WHERE local_id=4")
+    assert (checksum()[1] != before) is (path == "table")
