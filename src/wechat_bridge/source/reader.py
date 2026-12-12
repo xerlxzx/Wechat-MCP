@@ -29,6 +29,7 @@ _SELECT = re.compile(r"\s*(?:SELECT|WITH)\b", re.IGNORECASE)
 # Validated statements whose column names are known (_json_rows); cleared when it holds this many.
 NAMES_CACHE_SIZE = 512
 MAX_RESULT_BYTES = 8 * 1024 * 1024
+KEY_ROWS = 2000  # rows of one key statement (ReadTransaction.keys); every other statement keeps 200
 
 
 class _PerCell(Exception):
@@ -46,6 +47,25 @@ class ReadTransaction:
         if not self.active:
             raise BridgeError("transaction_closed")
         return self._reader._execute(sql, params, max_rows=max_rows)
+
+    def keys(self, sql: str, params: tuple[SqlValue, ...] = (), *, max_rows: int) -> list[tuple]:
+        """Run one statement of exactly two columns (a sort key and a row ID) and return its rows as pairs.
+
+        Up to KEY_ROWS rows, for key reads of integers, read cell by cell (one prepare); raises invalid_limit above it, invalid_query for
+        another number of columns and the reader's query errors. The caller checks the value types.
+        """
+        if not self.active:
+            raise BridgeError("transaction_closed")
+        if type(max_rows) is not int or not 1 <= max_rows <= KEY_ROWS:
+            raise BridgeError("invalid_limit")
+        rows = self._reader._execute(sql, params, max_rows=max_rows, cap=KEY_ROWS, cells=True)
+        pairs = []
+        for row in rows:
+            pair = tuple(row.values())
+            if len(pair) != 2:
+                raise BridgeError("invalid_query")
+            pairs.append(pair)
+        return pairs
 
 
 class SourceReader:
@@ -145,9 +165,10 @@ class SourceReader:
                 26: "key_or_format_mismatch", 11: "source_corrupt"}.get(primary, "source_query_failed")
         raise BridgeError(name, native_code=code)
 
-    def _execute(self, sql: str, params: tuple[SqlValue, ...] = (), *, max_rows: int = 200) -> list[Row]:
+    def _execute(self, sql: str, params: tuple[SqlValue, ...] = (), *, max_rows: int = 200, cap: int = 200,
+                 cells: bool = False) -> list[Row]:
         if not self.ptr: raise BridgeError("reader_closed")
-        if type(max_rows) is not int or not 1 <= max_rows <= 200:
+        if type(max_rows) is not int or not 1 <= max_rows <= cap:
             raise BridgeError("invalid_limit")
         if not isinstance(sql, str) or "\u0000" in sql or len(sql) > 65536:
             raise BridgeError("invalid_query")
@@ -166,7 +187,7 @@ class SourceReader:
         try:
             if call_bound and budget.now() >= call_deadline:
                 raise BridgeError("call_timeout")
-            json_form = self.json_rows and not self._control and _SELECT.match(sql) is not None
+            json_form = self.json_rows and not self._control and not cells and _SELECT.match(sql) is not None
             names = self._names.get(sql) if json_form else None
             if names is None:
                 statement = self._prepare(sql, params)
