@@ -231,7 +231,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve = subs.add_parser("serve", help="run the MCP server over stdio")
     serve.add_argument("--no-watch", action="store_true", help=argparse.SUPPRESS)  # v0.2.0 flag; accepted and ignored
     serve.add_argument("--enable-send", action="store_true",
-                       help="also register the text-only send_message tool (drives the WeChat app; see docs/mcp.md)")
+                       help="also register the text-only send_message tool once enable-send is on (drives the WeChat app; "
+                            "see docs/mcp.md)")
     serve.add_argument("--enable-sql", action="store_true",
                        help="also register the read-only sql tool (raw rows of any source table; see docs/mcp.md)")
     prove = subs.add_parser("prove", help="run the source-acceptance proof (maintainer tool)")
@@ -240,6 +241,8 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--manifest", type=Path)
     reveal = subs.add_parser("reveal", help="open the conversation of a message in WeChat (helper must be on)")
     reveal.add_argument("message_id")
+    subs.add_parser("enable-send", help="allow serve --enable-send to register send_message (terminal, typed phrase)")
+    subs.add_parser("disable-send", help="stop send_message, also in a running server; needs no confirmation")
     subs.add_parser("enable-cdn-download", help="DANGER: turn on the untested CDN download (terminal, typed phrase)")
     subs.add_parser("disable-cdn-download", help="turn off the CDN download; needs no confirmation")
     cdn = subs.add_parser("cdn-download", help="DANGER: download one missing original from the CDN (untested)")
@@ -435,6 +438,9 @@ def main(argv: list[str] | None = None) -> int:
                 result = {"ui_automation": ui_automation_status(cfg)}
             else:
                 result = set_ui_automation(cfg, args.state == "on", args.mode)
+        elif args.command in ("enable-send", "disable-send"):
+            from .core.switches import disable_send, enable_send
+            result = enable_send(args.state_dir) if args.command == "enable-send" else disable_send(args.state_dir)
         elif args.command in ("enable-cdn-download", "disable-cdn-download", "cdn-download"):
             from .attachments import cdn
             cfg = load_config(args.state_dir)

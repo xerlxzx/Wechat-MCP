@@ -44,7 +44,8 @@ def test_degraded_server_keeps_every_tool_and_reports_the_blocking_code(tmp_path
             status = await client.call_tool('status', {})
             assert status.is_error
             assert status.structured_content == BLOCKED | {'ready_for_local_queries': False, 'read_only': True, 'read_only_exceptions': [],
-                                                           'source': 'local_mac_history', 'send': {'enabled': False},
+                                                           'source': 'local_mac_history', 'send': {'enabled': False, 'serve_flag': False,
+                                                                    'turned_on': False},
                                                            'sql': {'enabled': enable_sql},
                                                            'environment': dict(ENVIRONMENT, configured=False)}
             for name, arguments in CALLS:

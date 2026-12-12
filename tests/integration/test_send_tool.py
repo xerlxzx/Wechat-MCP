@@ -21,7 +21,14 @@ def case(tmp_path, monkeypatch):
     case, _ = service_case(tmp_path)
     monkeypatch.setattr(recipient, 'resolve_recipient', lambda cfg, cid, **kw: Recipient('Fictional group', 'group', 1))
     monkeypatch.setattr(account, 'check_account', lambda cfg, pid, runner=None: None)
+    turn_send_on(case.config.state_dir)
     return case
+
+
+def turn_send_on(state_dir):
+    """What `wechat-bridge enable-send` writes after the typed phrase (tests/unit/test_send_switch.py)."""
+    from wechat_bridge.core.switches import SEND_STATE_FILE
+    write_private_json(state_dir / SEND_STATE_FILE, {'version': 1, 'enabled': True})
 
 
 async def group_id(client):
@@ -38,11 +45,85 @@ def test_default_server_never_loads_the_send_package(tmp_path):
                '        names = {t.name for t in (await c.list_tools()).tools}\n'
                '        status = (await c.call_tool("status", {})).structured_content\n'
                f'        assert sorted(names) == {sorted(TOOLS)!r}, names\n'
-               '        assert status["read_only"] is True and status["read_only_exceptions"] == [] and status["send"] == {"enabled": False}, status\n'
+               '        assert status["read_only"] is True and status["read_only_exceptions"] == [] and status["send"] == {"enabled": False, "serve_flag": False, "turned_on": False}, status\n'
                'asyncio.run(main())\n'
                'assert not [m for m in sys.modules if m.startswith("wechat_bridge.send")]\n')
     result = subprocess.run([sys.executable, '-c', program, str(tmp_path / 'missing')], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
+
+
+def test_the_flag_alone_over_a_pipe_lists_no_send_tool_and_loads_no_send_code(tmp_path):
+    """serve --enable-send started from a pipe, without the enable-send switch: read tools only.
+
+    test_send_needs_the_flag_and_the_switch checks in a fresh process that no send module is loaded."""
+    from mcp import StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    state = tmp_path.resolve() / 'missing'
+    parameters = StdioServerParameters(command=sys.executable,
+                                       args=['-m', 'wechat_bridge.cli', '--state-dir', str(state), 'serve', '--enable-send'])
+
+    async def scenario():
+        async with asyncio.timeout(20):
+            async with Client(stdio_client(parameters)) as client:
+                assert {t.name for t in (await client.list_tools()).tools} == TOOLS
+                status = (await client.call_tool('status', {})).structured_content
+                assert status['send'] == {'enabled': False, 'serve_flag': True, 'turned_on': False}
+                assert status['read_only'] is True and status['read_only_exceptions'] == []
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('switch', [None, {'version': 1, 'enabled': False}, {'version': 2, 'enabled': True},
+                                    {'version': 1, 'enabled': 'true'}])
+def test_send_needs_the_flag_and_the_switch(case, switch):
+    from wechat_bridge.core.switches import SEND_STATE_FILE
+    path = case.config.state_dir / SEND_STATE_FILE
+    path.unlink()
+    if switch is not None:
+        write_private_json(path, switch)
+    program = ('import sys, asyncio, pathlib\n'
+               'from mcp import Client\n'
+               'from wechat_bridge.core.config import load_config\n'
+               'from wechat_bridge.mcp.server import create_server\n'
+               'async def main():\n'
+               '    async with Client(create_server(load_config(pathlib.Path(sys.argv[1])), enable_send=True)) as c:\n'
+               '        names = {t.name for t in (await c.list_tools()).tools}\n'
+               '        status = (await c.call_tool("status", {})).structured_content\n'
+               f'        assert sorted(names) == {sorted(TOOLS)!r}, names\n'
+               '        assert status["send"] == {"enabled": False, "serve_flag": True, "turned_on": False}, status\n'
+               '        assert status["read_only"] is True and status["read_only_exceptions"] == [], status\n'
+               'asyncio.run(main())\n'
+               'assert not [m for m in sys.modules if m.startswith("wechat_bridge.send")]\n')
+    result = subprocess.run([sys.executable, '-c', program, str(case.config.state_dir)], capture_output=True,
+                            text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_switch_without_the_flag_registers_nothing(case):
+    from wechat_bridge.mcp.server import create_server
+    async def scenario():
+        async with Client(create_server(case.config, send_driver=Fake())) as client:
+            assert {t.name for t in (await client.list_tools()).tools} == TOOLS
+            status = (await client.call_tool('status', {})).structured_content
+            assert status['send'] == {'enabled': False, 'serve_flag': False, 'turned_on': True}
+            assert status['read_only'] is True
+    asyncio.run(scenario())
+
+
+def test_disable_send_stops_a_running_server_before_any_ui_step(case):
+    from wechat_bridge.core.switches import disable_send
+    from wechat_bridge.mcp.server import create_server
+    driver = Fake()
+    async def scenario():
+        async with Client(create_server(case.config, enable_send=True, send_driver=driver)) as client:
+            chat = await group_id(client)
+            disable_send(case.config.state_dir)
+            reply = await client.call_tool('send_message', {'conversation_id': chat,
+                                                            'recipient_name': 'Fictional group', 'text': 'hi'})
+            assert reply.is_error and reply.structured_content == {'error': 'send_disabled', 'next_action': 'ask_user'}
+            status = (await client.call_tool('status', {})).structured_content
+            assert status['send'] == {'enabled': False, 'serve_flag': True, 'turned_on': False}
+    asyncio.run(scenario())
+    assert driver.calls == []
 
 
 def test_enabled_server_adds_one_guarded_destructive_tool(case):
@@ -62,7 +143,7 @@ def test_enabled_server_adds_one_guarded_destructive_tool(case):
             status = (await client.call_tool('status', {})).structured_content
             assert status['read_only'] is False and status['read_only_exceptions'] == ['send']
             assert status['send'] == {'enabled': True, 'allowlist': 'none', 'allowed_conversation_count': None,
-                                      'blocked_conversation_count': 0}
+                                      'blocked_conversation_count': 0, 'serve_flag': True, 'turned_on': True}
     asyncio.run(scenario())
 
 
@@ -147,6 +228,7 @@ def test_allowlist_refusal_and_a_malformed_list_through_the_tool(case):
 
 def test_degraded_server_with_send_on_reports_the_blocking_code(tmp_path):
     from wechat_bridge.mcp.server import create_server
+    turn_send_on(tmp_path / 'missing')
     async def scenario():
         async with Client(create_server(None, state_dir=tmp_path / 'missing', enable_send=True,
                                         send_driver=Fake())) as client:
@@ -155,7 +237,7 @@ def test_degraded_server_with_send_on_reports_the_blocking_code(tmp_path):
             assert reply.is_error and reply.structured_content['error'] == 'invalid_private_state'
             status = (await client.call_tool('status', {})).structured_content
             assert status['read_only'] is False and status['read_only_exceptions'] == ['send']
-            assert status['send'] == {'enabled': True}
+            assert status['send'] == {'enabled': True, 'serve_flag': True, 'turned_on': True}
     asyncio.run(scenario())
 
 
@@ -169,6 +251,7 @@ def test_the_recipient_check_reads_live_once_outside_the_call_budget(tmp_path, m
     from wechat_bridge.send import account
     case, _ = service_case(tmp_path)
     monkeypatch.setattr(account, 'check_account', lambda cfg, pid, runner=None: None)
+    turn_send_on(case.config.state_dir)
     made, seen, runs = [], [], []
     init, run = LiveRepository.__init__, ToolService.run
     monkeypatch.setattr(LiveRepository, '__init__', lambda self, *a, **kw: made.append(self) or init(self, *a, **kw))

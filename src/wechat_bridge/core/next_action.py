@@ -114,7 +114,8 @@ _SEND_GROUPS = {
     "fix_request": ("invalid_text", "refused_recipient_mismatch"),
     "install_requirements": ("send_helper_unavailable",),
     "ask_user": (
-        "send_disabled", "send_confirmation_unavailable", "invalid_send_allowlist", "refused_recipient_not_allowed",
+        "send_disabled", "send_enable_requires_terminal", "send_enable_cancelled", "send_confirmation_unavailable",
+        "invalid_send_allowlist", "refused_recipient_not_allowed",
         "refused_recipient_unnamed", "refused_recipient_ambiguous", "refused_conversation_blocked",
         "refused_recipient_name_unsafe",
         "refused_no_accessibility", "refused_wechat_not_running", "refused_wechat_ambiguous", "refused_wrong_account",
