@@ -20,7 +20,8 @@ When it is on, one download does this:
    limits, and one total limit covers DNS, connect, TLS, headers and body.
 6. Decrypts with AES-128-ECB and PKCS7 padding, then checks the size and MD5 from
    the XML when they are present.
-7. Writes the result as a new 0600 file. It never overwrites and refuses symlinks.
+7. Writes the result to a temporary 0600 file in the same folder, syncs it, then links it
+   to its final name. It never overwrites and refuses symlinks.
 
 No result carries the URL, the host, the key or exception text.
 """
@@ -34,6 +35,7 @@ import ipaddress
 import os
 from pathlib import Path
 import re
+import secrets
 import socket
 import ssl
 import stat
@@ -58,6 +60,7 @@ TOTAL_TIMEOUT = 120
 MAX_CDN_BYTES = 67108864
 MAX_URL_CHARACTERS = 4096
 USER_AGENT = "wechat-bridge"
+TEMPORARY_PREFIX = ".cdn-partial-"
 
 WARNING = ("DANGER: experimental CDN download. It was never tested on a real WeChat account and may not work. "
            "It sends requests from this Mac to Tencent servers, which may break the WeChat terms of use and "
@@ -530,10 +533,13 @@ def _image_extension(data: bytes) -> str:
 def write_new_file(directory: Path, name: str, data: bytes) -> str:
     """Write data as a new 0600 file in an existing directory; never overwrite, never follow a symlink.
 
-    Raises cdn_output_refused (the folder or a parent is a symlink, or it is not a
-    folder), cdn_output_exists (a file with that name exists) or cdn_write_failed.
+    The bytes go to a new hidden temporary file in the same directory (O_EXCL, O_NOFOLLOW), which is
+    synced and then hard-linked to name. link refuses an existing name, a symlink included, so a file
+    at name is either complete or absent. The temporary name is removed in every case. Raises
+    cdn_output_refused (the folder or a parent is a symlink, or it is not a folder), cdn_output_exists
+    (a file with that name exists) or cdn_write_failed (also on a volume without hard links).
     """
-    if "/" in name or name in ("", ".", ".."):
+    if "/" in name or name in ("", ".", "..") or name.startswith(TEMPORARY_PREFIX):
         raise BridgeError("cdn_output_refused")
     reject_symlinks(directory, "cdn_output_refused")
     try:
@@ -541,10 +547,11 @@ def write_new_file(directory: Path, name: str, data: bytes) -> str:
     except OSError:
         raise BridgeError("cdn_output_refused") from None
     try:
+        # A hidden name outside the "<attachment_id>.*" pattern: a leftover never blocks a later download.
+        temporary = TEMPORARY_PREFIX + secrets.token_hex(16) + ".part"
         try:
-            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=folder)
-        except FileExistsError:
-            raise BridgeError("cdn_output_exists") from None
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
+                         dir_fd=folder)
         except OSError:
             raise BridgeError("cdn_write_failed") from None
         try:
@@ -555,16 +562,24 @@ def write_new_file(directory: Path, name: str, data: bytes) -> str:
             while view:
                 view = view[os.write(fd, view):]
             os.fsync(fd)
-        except OSError:
             os.close(fd); fd = None
             try:
-                os.unlink(name, dir_fd=folder)
-            except OSError:
-                pass
+                os.link(temporary, name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
+            except FileExistsError:
+                raise BridgeError("cdn_output_exists") from None
+        except OSError:
             raise BridgeError("cdn_write_failed") from None
         finally:
             if fd is not None:
                 os.close(fd)
+            try:
+                os.unlink(temporary, dir_fd=folder)
+            except OSError:
+                pass
+        try:
+            os.fsync(folder)  # the new name survives a crash; the file itself is complete already
+        except OSError:
+            pass
     finally:
         os.close(folder)
     return name

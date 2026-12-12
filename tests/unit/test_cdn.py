@@ -672,7 +672,7 @@ def test_symlinked_output_folder_or_target_is_refused(config, tmp_path):
     assert code_of(lambda: cdn.download(config, ATTACHMENT, source=source_for(image_xml()), fetcher=fetch,
                                         output_dir=real)) == "cdn_output_exists"
     assert victim.read_bytes() == b"keep" and fetch.calls == []
-    # The O_EXCL | O_NOFOLLOW open alone also refuses a symlink planted after the check.
+    # The final link alone also refuses a symlink planted after the check, and leaves no temporary file.
     assert code_of(lambda: cdn.write_new_file(real, f"{ATTACHMENT}.jpg", JPEG)) == "cdn_output_exists"
     assert victim.read_bytes() == b"keep"
     assert code_of(lambda: cdn.download(config, ATTACHMENT, source=source_for(image_xml()), fetcher=fetch,
@@ -680,8 +680,55 @@ def test_symlinked_output_folder_or_target_is_refused(config, tmp_path):
 
 
 def test_write_new_file_refuses_names_with_a_folder(tmp_path):
-    for name in ("", ".", "..", "a/b"):
+    for name in ("", ".", "..", "a/b", cdn.TEMPORARY_PREFIX + "x.part"):
         assert code_of(lambda: cdn.write_new_file(tmp_path, name, b"x")) == "cdn_output_refused"
+
+
+def test_a_failed_write_leaves_no_file_at_all(tmp_path, monkeypatch):
+    def broken(fd, data):
+        raise OSError("disk full")
+    monkeypatch.setattr(os, "write", broken)
+    assert code_of(lambda: cdn.write_new_file(tmp_path, "a.jpg", JPEG)) == "cdn_write_failed"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_file_that_appears_before_the_link_is_kept(tmp_path, monkeypatch):
+    real_link, seen = os.link, []
+
+    def racing(source, target, **kwargs):
+        seen.append(os.stat(source, dir_fd=kwargs["src_dir_fd"]))
+        (tmp_path / target).write_bytes(b"other")
+        return real_link(source, target, **kwargs)
+    monkeypatch.setattr(os, "link", racing)
+    assert code_of(lambda: cdn.write_new_file(tmp_path, "a.jpg", JPEG)) == "cdn_output_exists"
+    assert [p.name for p in tmp_path.iterdir()] == ["a.jpg"] and (tmp_path / "a.jpg").read_bytes() == b"other"
+    # The temporary file was complete and private before the link.
+    assert seen[0].st_size == len(JPEG) and stat.S_IMODE(seen[0].st_mode) == 0o600
+
+
+def test_a_volume_without_hard_links_fails_closed(tmp_path, monkeypatch):
+    def unsupported(*args, **kwargs):
+        raise OSError(45, "Operation not supported")
+    monkeypatch.setattr(os, "link", unsupported)
+    assert code_of(lambda: cdn.write_new_file(tmp_path, "a.jpg", JPEG)) == "cdn_write_failed"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_written_file_has_one_link_and_no_leftover(tmp_path):
+    assert cdn.write_new_file(tmp_path, "a.jpg", JPEG) == "a.jpg"
+    path = tmp_path / "a.jpg"
+    assert [p.name for p in tmp_path.iterdir()] == ["a.jpg"]
+    assert path.read_bytes() == JPEG and path.stat().st_nlink == 1 and stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_a_leftover_temporary_file_does_not_block_a_download(config):
+    enable(config)
+    folder = config.state_dir / cdn.DOWNLOAD_DIR
+    folder.mkdir(mode=0o700)
+    (folder / (cdn.TEMPORARY_PREFIX + "0" * 32 + ".part")).write_bytes(b"partial")
+    xml = image_xml(md5=hashlib.md5(JPEG).hexdigest(), length=len(JPEG))
+    result = cdn.download(config, ATTACHMENT, source=source_for(xml), fetcher=Fetcher(encrypt(JPEG)))
+    assert (folder / result["file_name"]).read_bytes() == JPEG
 
 
 def test_an_original_already_on_this_mac_stops_before_the_network(config):
