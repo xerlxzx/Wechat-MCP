@@ -89,7 +89,14 @@ records a build as accepted:
 - Every table name in the required databases already appears in the recorded
   schemas, so a build that adds a table (for example, to move messages) is
   refused and never reported as `ok`. Message tables match
-  by pattern, so a new chat adds nothing.
+  by pattern, so a new chat adds nothing. One exception: a new table in
+  `session/session.db` that the bridge never reads is ignored, unless its
+  name starts with `Msg` or `SessionTable`. WeChat 4.2.1 (build 270604)
+  added such a table. The ignored table stays out of `adapter-schemas.json`,
+  so later opens on an unlisted build find it again and report it as
+  `ignored_new_tables` in the `status` tool (a count for each database, no
+  names), until a listed build records it. A new table in any other required
+  database is still refused.
 - Every interpreted table (contacts, chat rooms and members, sessions, message
   resources, hard links, and each shard's `Name2Id` and message tables) has a
   shape (columns, declared types, primary key, rowid alias) that already
@@ -127,10 +134,19 @@ fixed word and never holds a path, name or count:
 | `missing_key` | `keys.json` does not exist. | Do not run setup on an unlisted build. Wait for a project update. |
 | `key_coverage_incomplete` | A core database, or every message shard, has no saved key. When only some message shards lack a key, the tools read the others and mark each result with `key_coverage_incomplete`. | Do not run setup on an unlisted build. Wait for a project update. |
 | `schema_changed` | A column, type, primary key or rowid alias differs from the recorded schema, or the adapter does not know a column. | Wait for a project update. |
-| `new_table` | A required database has a table that the recorded schema does not have. | Wait for a project update. |
+| `new_table` | A required database has a table that the recorded schema does not have (other than an ignored table in `session/session.db`). | Wait for a project update. |
 
 The `status` tool shows the `adapter_version` of the adapter that reads the
-source, so a provisional build shows `+provisional`.
+source, so a provisional build shows `+provisional`. It also shows
+`ignored_new_tables`: for each database, the number of new tables the
+provisional check ignored. It is empty on a listed build and when the source
+is refused.
+
+Residual risk of the ignored tables: if a build moved sessions to a new table
+in `session/session.db` with a name the rule does not catch, the message tables
+of new chats would map to no conversation. The tools would not refuse the
+build. The `status` tool would show these tables in
+`coverage.unmapped_message_tables`.
 
 Residual risk: an identical schema does not prove identical content. A build
 can change text encoding, `packed_info`, message types or media formats without
