@@ -19,7 +19,7 @@ def main():
     args = parser.parse_args()
     if not (args.openssl_prefix / "include/openssl/ssl.h").is_file():
         parser.error("OpenSSL headers are required")
-    base = Path(__file__).resolve().parents[1] / ".superpowers/native-build"
+    base = Path(__file__).resolve().parents[1] / ".build/sqlcipher"
     base.mkdir(parents=True, exist_ok=True)
     archive = base / f"sqlcipher-{VERSION}.tar.gz"
     if not archive.exists():
