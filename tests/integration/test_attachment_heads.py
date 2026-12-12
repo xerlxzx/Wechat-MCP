@@ -238,3 +238,17 @@ def test_a_call_reads_the_checksum_of_a_failing_table_once(tmp_path, monkeypatch
     monkeypatch.setattr(Wechat41Adapter, "attachment_sums", nothing_for_the_direct_table)
     assert without_times(repository.list_attachments(limit=50)) == without_times(expected)
     assert sum(DIRECT_TABLE in r for r in reads) == 1
+
+
+@pytest.mark.parametrize("read", ["newest_rows", "appended_only", "attachment_sums"])
+def test_a_table_outside_the_schema_is_refused_by_every_head_read(tmp_path, monkeypatch, read):
+    from wechat_bridge.core.errors import BridgeError
+    _, repository = heads_case(tmp_path, monkeypatch, "table")
+    with repository._source() as adapter:
+        schema = next(s for s, t in adapter.all_message_tables() if t == DIRECT_TABLE)
+        call = {"newest_rows": lambda: adapter.newest_rows(schema, ["Msg_fictional_missing"]),
+                "appended_only": lambda: adapter.appended_only(schema, "Msg_fictional_missing", (1, 1, 1, 1), ATTACHMENT_TYPE_SQL),
+                "attachment_sums": lambda: adapter.attachment_sums(schema, {"Msg_fictional_missing": None}, ATTACHMENT_TYPE_SQL)}[read]
+        with pytest.raises(BridgeError) as caught:
+            call()
+    assert caught.value.code == "source_table_not_allowed"

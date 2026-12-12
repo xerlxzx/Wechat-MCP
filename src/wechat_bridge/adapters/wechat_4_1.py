@@ -965,7 +965,8 @@ class Wechat41Adapter:
 
     @staticmethod
     def _sort_seq(schema, table):
-        """sort_seq, or NULL for a table without that column."""
+        """sort_seq, or NULL for a table without that column; raises source_table_not_allowed for a table outside schema."""
+        schema.quote_table(table)
         return "sort_seq" if any(name == "sort_seq" for name, _ in schema.table(table).columns) else "NULL"
 
     def attachment_sums(self, schema, newest, type_sql):
