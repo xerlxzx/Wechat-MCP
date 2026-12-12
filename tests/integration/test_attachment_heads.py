@@ -303,3 +303,16 @@ def test_a_written_row_with_a_real_attachment_type_drops_the_head_on_the_index_p
           f"UPDATE {DIRECT_TABLE} SET create_time=1700000960,sort_seq=1700000960000 WHERE local_id=5")
     assert DIRECT_TABLE not in kept_tables(repository)["message/message_0.db"]
     assert without_times(repository.list_attachments(limit=1)) == without_times(fresh(cfg, limit=1))
+
+
+@pytest.mark.parametrize("path", ["index", "table"])
+def test_a_time_change_of_the_newest_image_with_an_append_after_it_is_seen(tmp_path, monkeypatch, path):
+    # The index checksum does not hold create_time, so the newest row read again by appended_only sees this write.
+    cfg, repository = heads_case(tmp_path, monkeypatch, path)
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}, sort_seq) VALUES"
+          f"(8,2008,3,1,1600000002,{IMAGE},0,1600000002000)")
+    repository.list_attachments(limit=1)
+    write(cfg, "message/message_0.db",
+          f"UPDATE {DIRECT_TABLE} SET create_time=1700000990 WHERE local_id=8;"
+          f"INSERT INTO {DIRECT_TABLE}({COLUMNS}, sort_seq) VALUES(9,2009,1,1,1600000003,'new text',0,1600000003000)")
+    assert without_times(repository.list_attachments(limit=1)) == without_times(fresh(cfg, limit=1))
