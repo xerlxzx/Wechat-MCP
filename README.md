@@ -95,9 +95,9 @@ result of each step in one line.
    from https://brew.sh. If the WeChat build is not 270102 or 270135, tell me
    now that setup will refuse it.
 1. Get the code. If ~/Wechat-MCP does not exist, run:
-   `git clone --branch v0.3.1 https://github.com/xerlxzx/Wechat-MCP.git ~/Wechat-MCP`
+   `git clone --branch v0.3.2 https://github.com/xerlxzx/Wechat-MCP.git ~/Wechat-MCP`
    If it exists, update it instead: `git -C ~/Wechat-MCP fetch --tags`, then
-   `git -C ~/Wechat-MCP checkout v0.3.1`. If a git command fails, stop and
+   `git -C ~/Wechat-MCP checkout v0.3.2`. If a git command fails, stop and
    tell me. Read README.md, docs/setup.md and docs/mcp.md in that folder. Run
    every later command inside ~/Wechat-MCP, except the registration in
    step 6.
@@ -210,7 +210,7 @@ Terminal app (press Cmd+Space, type "Terminal", press Enter).
 ### 1. Download the project
 
 ```sh
-git clone --branch v0.3.1 https://github.com/xerlxzx/Wechat-MCP.git ~/Wechat-MCP
+git clone --branch v0.3.2 https://github.com/xerlxzx/Wechat-MCP.git ~/Wechat-MCP
 cd ~/Wechat-MCP
 ```
 
