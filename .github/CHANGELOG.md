@@ -126,6 +126,18 @@ interrupt, and makes several silent gaps visible. It is still experimental.
   to 125). When SQL does this check, an index row that is not valid UTF-8
   stops a search only when it holds such a form or is longer than that limit;
   a search without the check stops on such a row, as in 0.3.0.
+- A new process opens each database once: the connection that checks a
+  database's key also reads its schema and serves the reads. Before, every
+  database was opened again after its key check, so SQLite read each schema
+  twice. An oldest-first page of messages reads each message table once
+  instead of twice. The lists of message tables and shards are built once for
+  each source instead of on every call, contact and conversation records are
+  copied without a JSON round trip, and an index hashes the shared part of its
+  message and attachment IDs once for each table. Results are the same. On the
+  synthetic account the first call took 0.42 s instead of 0.59 s, an
+  oldest-first page of a large chat 51 ms instead of 72 ms, the first
+  attachment list 5.3 s instead of 7.2 s, and the server used 10 to 17 MB
+  less memory.
 
 ### Fixed
 
