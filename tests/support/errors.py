@@ -1,4 +1,4 @@
-"""The exact error reply of an MCP tool: code, next_action, then the fixed message and fix_command."""
+"""The exact error reply of an MCP tool: code, next_action, then the fixed message and, when one exists, fix_command."""
 from wechat_bridge.core.error_help import error_help
 from wechat_bridge.core.serialize import compact_json
 

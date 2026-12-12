@@ -358,8 +358,8 @@ them a reply, as compact JSON:
 
 | Page | Full | Compact |
 | --- | --- | --- |
-| One chat, 5 senders | 43,192 characters (864 per message) | 15,486 (310 per message) |
-| 20 chats, 30 senders | 43,082 characters (862 per message) | 19,345 (387 per message) |
+| One chat, 5 senders | 43,192 characters (864 per message) | 15,523 (310 per message) |
+| 20 chats, 30 senders | 43,082 characters (862 per message) | 19,382 (388 per message) |
 
 A second design, which wrote a shortened prefix of each ID in every item
 instead of a table, gave 369 and 367 characters per message. It was not used,
