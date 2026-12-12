@@ -90,8 +90,8 @@ the directory and clean it up by hand.
   `setup recover --plan-id <plan-id>` to delete an old one, or delete it by
   hand after that plan reports `recovered`.
 - **`setup/<plan-id>/captured.json`, `captured.new` and `candidates.json`.**
-  Raw key copies. Current versions delete them each time recovery runs. Older
-  versions may have left them. Run `setup recover` for that plan, or delete
+  Raw key copies. Current versions write only `captured.json` and delete all
+  three each time recovery runs. Older versions may have left them. Run `setup recover` for that plan, or delete
   them by hand.
 - **`decoded/`.** A decoded-image cache that earlier versions wrote. Version
   0.1.1 removed the cache, so the folder is safe to delete.

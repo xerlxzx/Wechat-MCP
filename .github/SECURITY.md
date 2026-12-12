@@ -206,9 +206,9 @@ against such a process.
 - The check that WeChat holds the configured account has not been tested
   against a running WeChat.
 - **Older setups may leave key copies and a disabled app copy.**
-  Key capture writes `setup/<plan>/captured.json` and
-  `setup/<plan>/candidates.json` under the private state directory. Recovery
-  deletes them each time it runs, whatever the capture status, and reports
+  Key capture writes `setup/<plan>/captured.json` under the private state
+  directory (versions before 0.3.1 also wrote `setup/<plan>/candidates.json`).
+  Recovery deletes both each time it runs, whatever the capture status, and reports
   `key_copies_removed`. Setups from older versions may still have them; run
   `setup recover` for the plan or delete them by hand. Recovery now deletes
   the app copy, and `setup recover` deletes the `WeChat.disabled` copy that

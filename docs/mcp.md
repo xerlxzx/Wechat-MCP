@@ -1068,7 +1068,12 @@ list and the table that maps each error code to one action are in
 
 `doctor` sees only the environment. When nothing is missing it returns
 `run_verify_keys`. On a WeChat build that setup refuses, any action that would
-lead to key capture becomes `wait_for_project_update`.
+lead to key capture becomes `wait_for_project_update`; with no saved keys this
+comes before `run_discover`. `doctor` also reports `setup_supported` (`true`,
+`false`, or `null` without WeChat), `setup_support_note` when it is `false`,
+and `setup_recovery_required` with `setup_plan_id`. While a setup plan waits
+for recovery, `doctor`, `verify-keys`, the `status` tool and every error that
+would ask for setup give `run_setup_recover` and carry `setup_plan_id`.
 
 `verify-keys`, `setup prepare`, `setup run` and `setup recover` also print
 `next_action` in their JSON output, with the same words:

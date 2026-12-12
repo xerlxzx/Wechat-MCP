@@ -501,9 +501,9 @@ threshold more often. To keep these copies out of backups, exclude
 
 ### Known limitation: leftover key copies
 
-Setup writes extra copies of the raw database keys to
-`setup/<plan>/captured.json` and `setup/<plan>/candidates.json` in the private
-folder. Recovery deletes them every time it runs, whatever the capture status,
+Setup writes an extra copy of the raw database keys to
+`setup/<plan>/captured.json` in the private folder. Versions before 0.3.1 also
+wrote `setup/<plan>/candidates.json`; recovery deletes that file too. Recovery deletes them every time it runs, whatever the capture status,
 and reports `"key_copies_removed": true`. If removal fails, setup still
 reports its status, with `key_copies_removed` set to `false`. Setups run by
 older versions may have left these files behind. Run `setup recover` for that

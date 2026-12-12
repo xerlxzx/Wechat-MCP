@@ -403,7 +403,14 @@ directory under `setup/` then has the id.
 such signal ends the capture with `status` `cancelled`, and recovery then runs
 to its end. Later signals do not stop recovery. Only a forced kill (SIGKILL)
 or a power loss skips recovery; the next `doctor` then shows the plan to
-recover.
+recover. `uv run` passes SIGTERM and SIGHUP on to the bridge, so this also
+holds when setup runs through `uv run`.
+
+Run `setup recover` before you upgrade the bridge while a plan is active. Plans
+from versions before 0.3.1 can store the process start time in the system
+language; after the upgrade, recovery cannot match it and reports
+`manual_restore_required`. Quit the extra WeChat window, then run
+`setup recover` again.
 
 Versions before 0.3.0 kept the disabled copy (`WeChat.disabled`) after
 recovery. Run `setup recover --plan-id <plan-id>` for such a plan to delete it.
