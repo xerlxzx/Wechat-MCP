@@ -9,8 +9,10 @@ The bridge is read-only unless sending (`serve --enable-send`) or the
 experimental CDN download (`enable-cdn-download`) is on. Both are off by
 default. The send path in `send/` drives the WeChat app through
 Accessibility. The CDN download in `attachments/cdn.py` reaches Tencent's CDN
-and writes a new file. The `sql` tool can read any row of the source
-databases, with raw WeChat IDs, paths and media fields.
+and writes a new file. The `sql` tool is off by default (`serve --enable-sql`
+turns it on). It can read any row of the source databases, with raw WeChat
+IDs, paths and media fields, and runs its statement in a child process that
+the server stops at the 5 second limit.
 
 This page describes the code as implemented. Update it in the same change as
 any structural code change.
