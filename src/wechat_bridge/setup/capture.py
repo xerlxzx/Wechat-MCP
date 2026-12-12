@@ -163,9 +163,10 @@ def _run_capture(plan: SetupPlan, *, backend=None, guard: SignalGuard | None = N
     finally:
         # Recovery runs on every exit path so the copy never outlives the capture. It
         # scrubs the master secret and deletes the key copies whatever the status.
-        # No signal may cut it short.
-        guard.hold()
+        # No signal may cut it short; one that comes before hold() still lands inside
+        # this try, whose finally runs recovery.
         try:
+            guard.hold()
             update_journal(plan, capture_status=status)
         except (BridgeError, OSError):
             status = "journal_write_failed"

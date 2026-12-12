@@ -217,3 +217,43 @@ def test_the_status_tool_reports_the_plan_to_recover(tmp_path):
     result = asyncio.run(status())
     assert result["next_action"] == "run_setup_recover"
     assert result["environment"]["setup_plan_id"] == plan.plan_id
+
+
+DRIVER = """
+import sys, time
+from pathlib import Path
+from tests.unit.test_setup import prepared
+from wechat_bridge.core.config import write_private_json
+from wechat_bridge.setup.capture import run_capture
+plan, backend, _ = prepared(Path(sys.argv[1])); backend.running = False
+def capture(plan):
+    write_private_json(plan.directory / "captured.json", {"keys": backend.candidates})
+    print(plan.directory, flush=True)
+    time.sleep(30)
+backend.capture = capture
+result = run_capture(plan, backend=backend)
+print(result.status, result.recovery_status, result.key_copies_removed, flush=True)
+"""
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
+def test_a_real_signal_from_another_process_still_recovers(tmp_path, number):
+    """The case of a closed terminal or a stopped agent: another process signals setup run."""
+    import subprocess
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    child = subprocess.Popen([sys.executable, "-c", DRIVER, str(tmp_path)], cwd=root,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        directory = Path(child.stdout.readline().strip())
+        assert (directory / "captured.json").exists() and (directory / "WeChat-trial.app").exists()
+        child.send_signal(number)
+        out, err = child.communicate(timeout=30)
+    finally:
+        if child.poll() is None:
+            child.kill()
+    assert child.returncode == 0, err
+    assert out.split() == ["cancelled", "recovered", "True"]
+    assert not any(os.path.lexists(directory / name) for name in KEY_COPIES + ("WeChat-trial.app", "WeChat.disabled"))
+    assert not (directory.parent / "active.json").exists()

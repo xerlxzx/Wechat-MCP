@@ -94,11 +94,14 @@ def error_action(code: str, state_dir: Path, command: str | None = None, reason:
     return action
 
 
-def with_setup_plan(result: dict, state_dir: Path) -> dict:
-    """Add setup_plan_id when next_action is run_setup_recover, so the person can run `setup recover`."""
+def with_setup_plan(result: dict, state_dir: Path, plan_id: str | None = None) -> dict:
+    """Add setup_plan_id when next_action is run_setup_recover, so the person can run `setup recover`.
+
+    The active marker names the plan; plan_id (the plan a setup command ran) is used when no marker does.
+    """
     if result.get("next_action") == "run_setup_recover":
         from .setup.lock import active_plan
-        result["setup_plan_id"] = active_plan(state_dir)[1]
+        result["setup_plan_id"] = active_plan(state_dir)[1] or plan_id
     return result
 
 
@@ -392,7 +395,7 @@ def main(argv: list[str] | None = None) -> int:
                     result["next_action"] = (doctor_action(doctor(args.state_dir), args.state_dir)
                                              if outcome.status == "recovered"
                                              else setup_outcome_action(outcome.status, "recovered", args.state_dir))
-                print(json.dumps(with_setup_plan(result, args.state_dir)))
+                print(json.dumps(with_setup_plan(result, args.state_dir, plan.plan_id)))
                 return 0 if result["status"] in ("verified", "recovered") and result.get("recovery_status", "recovered") == "recovered" else 2
         elif args.command == "ui-automation":
             from .ui_automation import probe, set_ui_automation, ui_automation_status
