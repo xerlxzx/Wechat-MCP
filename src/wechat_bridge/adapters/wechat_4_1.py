@@ -859,6 +859,16 @@ class Wechat41Adapter:
                 for table in schema.tables if MSG_TABLE.fullmatch(table.name)))
         return cached[1]
 
+    def message_shards(self):
+        """The schemas that all_message_tables names, each once, in schema order; built once per schemas tuple."""
+        cached = getattr(self, "_message_shards", None)
+        if cached is None or cached[0] is not self.schemas:
+            seen = {}
+            for schema, _ in self.all_message_tables():
+                seen.setdefault(schema.relative_path, schema)
+            cached = self._message_shards = (self.schemas, tuple(seen.values()))
+        return cached[1]
+
     def message_keys(self, schema, table, *, descending=False, start=None, lower=None, upper=None, senders=None,
                      type_sql=None, batch_size=200):
         """Yield (sort, local_id) of one message table in (sort, local_id) order without decoding.

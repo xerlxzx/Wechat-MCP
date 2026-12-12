@@ -496,10 +496,7 @@ class LiveRepository:
 
     @staticmethod
     def _shards(adapter):
-        seen = {}
-        for schema, _ in adapter.all_message_tables():
-            seen.setdefault(schema.relative_path, schema)
-        return list(seen.values())
+        return list(adapter.message_shards())
 
     def _round(self, kind):
         """The token of the forced rebuild of every shard that a miss of one ID kind starts.
