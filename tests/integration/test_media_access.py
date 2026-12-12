@@ -240,3 +240,27 @@ def test_digest_cache_is_bounded():
     assert cache.get('a') == 1
     cache.put('c', 3)
     assert (cache.get('a'), cache.get('b'), cache.get('c')) == (1, None, 3)
+
+
+def test_expected_sha256_pins_the_bytes_across_pages(tmp_path):
+    import os
+    case, service = service_case(tmp_path)
+    aid = attachment_id(service, 'file')
+    first, _ = service.attachment(aid, max_bytes=3, offset=0)
+    pin = first['source_sha256']
+    _, data = service.attachment(aid, max_bytes=3, offset=3, expected_sha256=pin.upper())
+    assert data == b't'
+    assert code_of(lambda: service.attachment(aid, max_bytes=3, offset=3, expected_sha256='0' * 64)) == 'source_changed'
+
+
+def test_expected_sha256_catches_a_same_size_image_replacement(tmp_path):
+    import os
+    case, service = service_case(tmp_path)
+    aid = attachment_id(service, 'image')
+    first, _ = service.attachment(aid, representation='source', offset=0, max_bytes=2)
+    pin = first['source_sha256']
+    original = case.image_path.read_bytes()
+    stat = case.image_path.stat()
+    case.image_path.write_bytes(bytes(b ^ 0xFF for b in original))  # same size, other bytes
+    os.utime(case.image_path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert code_of(lambda: service.attachment(aid, representation='source', offset=2, max_bytes=2, expected_sha256=pin)) == 'source_changed'

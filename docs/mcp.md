@@ -114,7 +114,7 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 | `get_context` | `message_id`, `before` (10), `after` (10) | A message plus at most 100 combined neighbors |
 | `list_attachments` | `message_id`, `kind` (`image`\|`file`), `representation` (`original`\|`thumbnail`), `availability`, `limit`, `cursor` | Attachment metadata; `local_unverified` means bytes not yet checked |
 | `list_missing_attachments` | `conversation_id`, `kind` (`image`\|`file`), `limit`, `cursor` | Original files and images that are not on this Mac, newest first. Each item holds the attachment, its message (time, type, a 240-character excerpt), the conversation and the sender, so the user can open it in WeChat to download it. The reply also holds `how_to_get` and `open_in_wechat` (helper state and CLI commands, including `fetch_command`) |
-| `get_attachment` | `attachment_id`, `representation` (`auto`\|`source`\|`decoded`), `max_bytes`, `offset` | Verified bytes plus metadata (hashes, labels, resource URI). Source replies also carry `offset`, `total_size` and `next_offset` |
+| `get_attachment` | `attachment_id`, `representation` (`auto`\|`source`\|`decoded`), `max_bytes`, `offset`, `expected_sha256` | Verified bytes plus metadata (hashes, labels, resource URI). Source replies also carry `offset`, `total_size` and `next_offset`. `expected_sha256` pins the bytes of a paged read (see [Large files](#large-files)) |
 | `sql` | `query` (required), one of `database` or `conversation_id`, `raw` (`false`) | Off by default; listed only with `serve --enable-sql`. Rows of one read-only SQL statement on the source databases, with raw source values. See [SQL](#sql) |
 | `list_moments` | `author_id`, `query`, `start`, `end`, `limit`, `cursor` | Moments posts, newest first, with the newest 5 comments and first 10 likes of each. See [Moments](#moments) |
 | `get_moment` | `moment_id` | One Moments post with every parsed like and comment |
@@ -351,9 +351,13 @@ file larger than `max_bytes` returns `content_too_large`.
 For a file, the digest is the one WeChat records for it, so a replacement
 with the same size and other bytes is refused. WeChat records no digest for an
 image. A paged read of an image checks its size and its file identity, and
-stops with `source_changed` if the file changed during the call. It cannot
-detect a replacement of the same size between two calls. To pin the bytes of
-an image, compare the `source_sha256` of each reply.
+stops with `source_changed` if the file changed during the call. Without more,
+it cannot detect a replacement of the same size between two calls.
+
+To pin the bytes, read the `source_sha256` of the first page. Pass it as
+`expected_sha256` (64 hex digits) on each later page. If the bytes on disk
+hash differently, the call returns `source_changed` and no bytes. This works
+for files and images. Without `expected_sha256`, pages are not tied together.
 
 ## Opening a missing file in WeChat
 
@@ -1024,6 +1028,10 @@ until it returns a result; each call continues the build.
 row. A call that kept nothing returns `call_timeout`. The CLI commands
 `search`, `sql`, `reveal`, `fetch` and `cdn-download` repeat their reads
 themselves, in one process, for at most 30 calls or about 60 seconds.
+
+A reply from a call that read through an unlisted WeChat build holds
+`"provisional": true`. The field is absent on a listed build. See
+[compatibility.md](compatibility.md#provisional-builds).
 
 When a message shard (`message/message_<n>.db`) has no verified key, the tools
 skip that shard and read the others. Every reply read during that time,

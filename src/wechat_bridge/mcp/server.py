@@ -19,13 +19,14 @@ from ..core.config import load_config
 from ..core.errors import BridgeError
 from ..core.limits import DEFAULT_RECORDS, MAX_RECORDS, MAX_CONTEXT_NEIGHBORS, MAX_QUERY_CHARACTERS
 from ..core.serialize import compact_json
-from .service import ToolService, DEFAULT_CONTENT_BYTES, MAX_CONTENT_BYTES, blocked_status, error_fields
+from .service import ToolService, DEFAULT_CONTENT_BYTES, MAX_CONTENT_BYTES, blocked_status, error_action, error_fields, track_provisional
 
 MAX_METADATA_WIRE = 1048576
 MAX_BINARY_WIRE = 12582912
 RecordLimit = Annotated[int, Field(strict=True, ge=1, le=MAX_RECORDS)]
 Neighbors = Annotated[int, Field(strict=True, ge=0, le=MAX_CONTEXT_NEIGHBORS)]
 ContentLimit = Annotated[int, Field(strict=True, ge=1, le=MAX_CONTENT_BYTES)]
+Sha256 = Annotated[str, Field(strict=True, pattern=r'^[0-9a-fA-F]{64}$')]
 Offset = Annotated[int, Field(strict=True, ge=0, le=(1 << 63) - 1)]
 SearchQuery = Annotated[str, Field(strict=True, min_length=1, max_length=MAX_QUERY_CHARACTERS)]
 NameQuery = Annotated[str, Field(strict=True, max_length=MAX_QUERY_CHARACTERS)]
@@ -129,8 +130,11 @@ class _LazyService:
         return getattr(self.get(), name)
 
 
-def _metadata(data):
+def _metadata(data, seen=None):
     # Bounds the serialized reply, including structured content, before it leaves the process.
+    # A call that read through an unlisted WeChat build marks every dict result provisional true.
+    if seen and seen[0] and isinstance(data, dict):
+        data = data | {'provisional': True}
     reply = CallToolResult(content=[TextContent(type='text', text=_json(data))], structured_content=data)
     if len(reply.model_dump_json(by_alias=True).encode()) > MAX_METADATA_WIRE:
         raise BridgeError('content_too_large')
@@ -139,7 +143,8 @@ def _metadata(data):
 
 def _invoke(callback):
     try:
-        return _metadata(callback())
+        with track_provisional() as seen:
+            return _metadata(callback(), seen)
     except BridgeError as error:
         return _error(error.code, reason=error.reason)
     except Exception:
@@ -147,10 +152,12 @@ def _invoke(callback):
         return _error('internal_error')
 
 
-def _attachment(service, attachment_id, representation, max_bytes, offset=None):
+def _attachment(service, attachment_id, representation, max_bytes, offset=None, expected_sha256=None):
     try:
-        metadata, data = service.attachment(attachment_id, representation=representation, max_bytes=max_bytes, offset=offset)
-        reply = _metadata(metadata)
+        with track_provisional() as seen:
+            metadata, data = service.attachment(attachment_id, representation=representation, max_bytes=max_bytes, offset=offset,
+                                                expected_sha256=expected_sha256)
+        reply = _metadata(metadata, seen)
         if data is None:
             return reply
         encoded = base64.b64encode(data).decode('ascii')
@@ -293,9 +300,9 @@ def create_server(config, *, state_dir=None, enable_send=False, send_driver=None
 
     @tool
     def get_attachment(attachment_id: AttachmentId, representation: str = 'auto', max_bytes: ContentLimit = DEFAULT_CONTENT_BYTES,
-                       offset: Offset | None = None) -> CallToolResult:
-        """Deliver verified file/source bytes or supported decoded image; default1MiB/max8MiB. Auto decodes images (WXGF too, when a decoder exists); source remains separately labeled. Thumbnails remain thumbnails. For larger source files pass offset=0, then each next_offset until it is null."""
-        return _attachment(service, attachment_id, representation, max_bytes, offset)
+                       offset: Offset | None = None, expected_sha256: Sha256 | None = None) -> CallToolResult:
+        """Deliver verified file/source bytes or supported decoded image; default1MiB/max8MiB. Auto decodes images (WXGF too, when a decoder exists); source remains separately labeled. Thumbnails remain thumbnails. For larger source files pass offset=0, then each next_offset until it is null. Pass expected_sha256 (the source_sha256 of the first page) on later pages: a mismatch returns source_changed."""
+        return _attachment(service, attachment_id, representation, max_bytes, offset, expected_sha256)
 
     def sql(query: SqlQuery, database: DatabasePath | None = None, conversation_id: ConversationId | None = None,
             raw: StrictFlag = False) -> CallToolResult:
@@ -331,8 +338,9 @@ def create_server(config, *, state_dir=None, enable_send=False, send_driver=None
         def download_from_cdn(attachment_id: AttachmentId) -> CallToolResult:
             """DANGER: EXPERIMENTAL and UNTESTED. Never tested on a real WeChat account; it may not work. Downloads one missing original image or file from the Tencent CDN, which may break the WeChat terms of use and put the account at risk. Off by default: only the person can turn it on, in a terminal, with `wechat-bridge enable-cdn-download`; this tool cannot. Saves a new private file in the state folder and returns its name, size and sha256. Every result carries a warning."""
             try:
-                data = service.cdn_download(attachment_id)
-                return _metadata(data)
+                with track_provisional() as seen:
+                    data = service.cdn_download(attachment_id)
+                return _metadata(data, seen)
             except BridgeError as error:
                 return _error(error.code, 'download_from_cdn', reason=error.reason)
             except Exception:

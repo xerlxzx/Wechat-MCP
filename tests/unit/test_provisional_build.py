@@ -533,3 +533,14 @@ def test_a_chat_missing_from_session_table_shows_as_unmapped_in_status(tmp_path,
     status = ToolService(cfg).status()
     assert status["source_error"] is None and status["ignored_new_tables"] == {"session/session.db": 1}
     assert status["coverage"]["unmapped_message_tables"] == 1
+
+
+@pytest.mark.parametrize("version, expected", [("1.0+provisional", True), ("1.0", False)])
+def test_tool_results_carry_provisional_only_on_the_provisional_path(monkeypatch, version, expected):
+    from types import SimpleNamespace
+    from wechat_bridge.adapters import wechat_4_1
+    from wechat_bridge.mcp import server, service
+    monkeypatch.setattr(wechat_4_1, "open_adapter", lambda config, **kw: SimpleNamespace(version=version))
+    reply = server._invoke(lambda: (service._open_adapter(None), {"items": []})[1])
+    assert ("provisional" in reply.structured_content) is expected
+    assert reply.structured_content.get("provisional", True) is True

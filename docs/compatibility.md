@@ -103,10 +103,14 @@ records a build as accepted:
   appears in the recorded schemas.
 
 A new message shard has no saved key, because keys bind to the account, the
-path and the database salt. On an unlisted build it is refused with
-`unsupported_build`. The tools return that code until a project update. The
-only way to add the key is setup, which is not validated on an unlisted build,
-so wait for a project update that lists the build and checks setup on it.
+path and the database salt. On an unlisted build the tools skip that shard and
+read the others. Each result then carries `key_coverage_incomplete: true`, and
+a lookup that misses returns `key_coverage_incomplete`, not a definite
+`*_not_found`. The messages in the skipped shard stay unseen until a project
+update lists the build. Setup is not validated on an unlisted build, so it is
+the only way to add the key and you should not run it there. When a core
+database or every message shard has no key, the tools return
+`unsupported_build` with the reason `key_coverage_incomplete`.
 
 The gate does not see a new database outside the required set (the four fixed
 databases and the message shards). If a build moved messages into such a
@@ -118,6 +122,11 @@ Transient failures such as `source_changed` keep their own code and retry as
 usual. An accepted build reports its real version and build, and its adapter
 version ends with `+provisional`, for example in `inspect-schema` output and
 proof reports.
+
+Every result of a tool call that read through an unlisted build carries
+`provisional: true`. The field is absent on a listed build. It tells a client
+that the output may depend on meanings that no test has checked. Error
+replies do not carry it.
 
 A provisional refusal keeps the code `unsupported_build` and adds a redacted
 `reason`. The reason appears in the error output of every MCP tool and of the

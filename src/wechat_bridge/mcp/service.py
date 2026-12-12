@@ -6,6 +6,7 @@ enough of the budget remains.
 
 The switch of the tools to live reads is adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
 """
+from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import cached_property, wraps
 import random
@@ -42,9 +43,27 @@ SKIPPED_SHARD_MISSES = frozenset({'message_not_found', 'attachment_not_found'})
 _UNREADABLE_SHARDS: ContextVar = ContextVar('wechat_bridge_unreadable_shards', default=None)
 
 
+# True in [0] once an adapter of the current tool call came from an unlisted WeChat build (provisional path).
+_PROVISIONAL: ContextVar = ContextVar('wechat_bridge_provisional', default=None)
+
+
+@contextmanager
+def track_provisional():
+    """Yield a one-item list that becomes [True] when a call inside the block opens a provisional adapter."""
+    holder = [False]
+    token = _PROVISIONAL.set(holder)
+    try:
+        yield holder
+    finally:
+        _PROVISIONAL.reset(token)
+
+
 def _open_adapter(config):
     """The live adapter for one call: message shards without a verified key are skipped and counted."""
     adapter = wechat_4_1.open_adapter(config, skip_unreadable_shards=True)
+    seen = _PROVISIONAL.get()
+    if seen is not None and str(getattr(adapter, 'version', '')).endswith(wechat_4_1.PROVISIONAL_SUFFIX):
+        seen[0] = True
     holder = _UNREADABLE_SHARDS.get()
     if holder is not None:
         holder[0] = getattr(adapter, 'unreadable_shard_count', 0)
@@ -272,13 +291,17 @@ class ToolService:
         return cdn.download(self.config, attachment_id, output_dir=output_dir,
                             source=lambda config, attachment_id: self.queries.message_payload(attachment_id))
 
-    def attachment(self, attachment_id: str, *, representation: str = 'auto', max_bytes: int = DEFAULT_CONTENT_BYTES, offset: int | None = None) -> tuple:
+    def attachment(self, attachment_id: str, *, representation: str = 'auto', max_bytes: int = DEFAULT_CONTENT_BYTES, offset: int | None = None,
+                   expected_sha256: str | None = None) -> tuple:
         """Return (metadata, bytes or None) for one attachment, at most max_bytes.
 
         With offset, source bytes are read from that position, so a file larger
         than max_bytes arrives in parts: follow next_offset until it is None.
         Raises invalid_content_limit, invalid_representation, unsupported_representation,
         invalid_offset or content_too_large.
+
+        With expected_sha256 (the source_sha256 of an earlier page), bytes on disk that hash differently
+        raise source_changed. An image carries no recorded digest, so this is the only way to pin it.
         """
         require_int_range(max_bytes, 1, MAX_CONTENT_BYTES, 'invalid_content_limit')
         if offset is not None:
@@ -306,6 +329,8 @@ class ToolService:
             metadata = _flag(metadata, unreadable)
             if result.handle is None:
                 return metadata, None
+            if expected_sha256 is not None and result.source_sha256 != expected_sha256.lower():
+                raise BridgeError('source_changed')
             if content == 'decoded':
                 data = result.decoded.data
                 if len(data) > max_bytes:
