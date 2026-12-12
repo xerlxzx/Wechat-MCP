@@ -136,8 +136,8 @@ interrupt, and makes several silent gaps visible. It is still experimental.
   message and attachment IDs once for each table. Results are the same. On the
   synthetic account the first call took 0.42 s instead of 0.59 s, an
   oldest-first page of a large chat 51 ms instead of 72 ms, the first
-  attachment list 5.3 s instead of 7.2 s, and the server used 10 to 17 MB
-  less memory.
+  attachment list 5.3 s instead of 7.2 s, and the peak memory of the server
+  was 10 to 17 MB lower.
 
 ### Fixed
 
