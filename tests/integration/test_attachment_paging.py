@@ -250,7 +250,7 @@ def test_a_write_to_a_shard_keeps_the_heads_of_the_tables_it_left_alone(tmp_path
     assert after["message/message_1.db"] == before["message/message_1.db"]
 
 
-def test_the_newest_rows_of_many_tables_read_in_several_statements(tmp_path, monkeypatch):
+def test_the_newest_rows_of_many_tables_read_in_several_transactions(tmp_path, monkeypatch):
     from wechat_bridge.adapters import wechat_4_1
     monkeypatch.setattr(wechat_4_1, "NEWEST_ROWS_TABLES", 1)
     cfg, repository = tied_case(tmp_path, monkeypatch)
