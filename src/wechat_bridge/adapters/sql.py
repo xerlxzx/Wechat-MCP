@@ -272,7 +272,7 @@ def _run_jobs(config, jobs, deadline):
 
 # The child runs the package this module was loaded from, with no site or environment changes to its path.
 _PACKAGE_ROOT = str(Path(__file__).resolve().parents[2])
-_CHILD_CODE = "import sys; sys.path.insert(0, sys.argv[1]); from wechat_bridge.adapters.sql import _child_main; _child_main()"
+_CHILD_CODE = "import sys; sys.path.append(sys.argv[1]); from wechat_bridge.adapters.sql import _child_main; _child_main()"
 
 
 def _run_child(config, jobs, deadline):
