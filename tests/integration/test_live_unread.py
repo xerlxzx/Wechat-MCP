@@ -9,6 +9,7 @@ import pytest
 
 from tests.integration.test_live_repository import COLUMNS, OPAQUE, code, conversation, live_case, pages, write
 from tests.integration.test_shard_key_gap import drop_key
+from tests.support.errors import tool_error
 from tests.support.schemas import TABLE
 from wechat_bridge.adapters.wechat_4_1 import MAX_NAME_CHARACTERS, Wechat41Adapter, session_activity
 
@@ -354,12 +355,18 @@ def test_mcp_tools_expose_the_new_arguments_and_mark_content(tmp_path, monkeypat
             schemas = {t.name: t.input_schema for t in (await client.list_tools()).tools}
             recent = schemas["recent_messages"]
             assert recent["required"] == ["start"] and recent["properties"]["start"]["maxLength"] == 64
-            assert set(recent["properties"]) == {"start", "end", "type", "sender_id", "order", "limit", "cursor"}
+            assert set(recent["properties"]) == {"start", "end", "type", "sender_id", "order", "limit", "cursor", "detail"}
             assert {"unread_only", "sort"} <= set(schemas["list_conversations"]["properties"])
-            result = await client.call_tool("recent_messages", {"start": START, "limit": 2})
+            result = await client.call_tool("recent_messages", {"start": START, "limit": 2, "detail": "full"})
             data = result.structured_content
             assert not result.is_error and len(data["items"]) == 2 and data["next_cursor"]
             assert all(i["content_trust"] == "untrusted_external" and "conversation_display_name" in i for i in data["items"])
+            # The default compact page names each conversation once, under the alias its items carry.
+            compact = (await client.call_tool("recent_messages", {"start": START, "limit": 2})).structured_content
+            assert [i["message_id"] for i in compact["items"]] == [i["message_id"] for i in data["items"]]
+            assert all(i["content_trust"] == "untrusted_external" for i in compact["items"])
+            assert [compact["conversation_names"][i["conversation"]] for i in compact["items"]] == [
+                i["conversation_display_name"] for i in data["items"]]
             listed = (await client.call_tool("list_conversations", {"unread_only": True, "sort": "recent"})).structured_content
             assert [i["unread_count"] for i in listed["items"]] == [3]
             for arguments, expected in (({}, "invalid_arguments"), ({"start": START, "order": "up"}, "invalid_order"),
@@ -379,8 +386,7 @@ def test_mcp_missing_column_error_carries_reason_and_next_action(tmp_path, monke
     async def scenario():
         async with Client(create_server(cfg)) as client:
             error = (await client.call_tool("list_conversations", {"sort": "recent"})).structured_content
-            assert error == {"error": "session_activity_unavailable", "next_action": "wait_for_project_update",
-                             "reason": "last_timestamp_missing"}
+            assert error == tool_error("session_activity_unavailable", "wait_for_project_update", reason="last_timestamp_missing")
     asyncio.run(scenario())
 
 

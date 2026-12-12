@@ -10,6 +10,7 @@ from tests.support.encrypted import Engine
 from tests.support.schemas import account_case, CHAT, TABLE
 from wechat_bridge.core.errors import BridgeError
 from wechat_bridge.core.next_action import for_error
+from tests.support.errors import tool_error, tool_error_text
 
 INSERT = f"INSERT INTO {TABLE}(local_id,server_id,local_type,real_sender_id,create_time,message_content,WCDB_CT_message_content,packed_info_data) VALUES"
 CHANGES = {
@@ -356,7 +357,7 @@ def test_mcp_tool_returns_rows_and_refusal_codes(account):
             assert ok.structured_content["results"][0]["rows"] == [{"username": "fictional-alice"},
                                                                     {"username": "fictional-room@chatroom"}]
             denied = await client.call_tool("sql", {"query": "DELETE FROM SessionTable", "database": "session/session.db"})
-            assert denied.is_error and denied.structured_content == {"error": "sql_write_denied", "next_action": "fix_request"}
+            assert denied.is_error and denied.structured_content == tool_error('sql_write_denied', 'fix_request')
             big_ids = await client.call_tool("sql", {"query": "SELECT 9007199254740993 AS id, 9007199254740991 AS safe, "
                                                      "-9223372036854775808 AS low", "database": "session/session.db"})
             assert big_ids.structured_content["results"][0]["rows"] == [
@@ -365,11 +366,11 @@ def test_mcp_tool_returns_rows_and_refusal_codes(account):
                               {"query": "SELECT 1", "database": "session/session.db", "extra": 1},
                               {"query": "SELECT 1", "conversation_id": "not-an-id"}):
                 bad = await client.call_tool("sql", arguments)
-                assert bad.is_error and bad.structured_content == {"error": "invalid_arguments", "next_action": "fix_request"}
+                assert bad.is_error and bad.structured_content == tool_error('invalid_arguments', 'fix_request')
             # The 1 MiB reply cap still applies on top of the 8 MiB result cap.
             big = await client.call_tool("sql", {"query": "SELECT zeroblob(1048576) AS b", "database": "session/session.db",
                                                  "raw": True})
-            assert big.structured_content == {"error": "content_too_large", "next_action": "fix_request"}
+            assert big.structured_content == tool_error('content_too_large', 'fix_request')
 
     asyncio.run(scenario())
 

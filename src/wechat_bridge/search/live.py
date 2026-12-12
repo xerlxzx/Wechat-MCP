@@ -34,7 +34,6 @@ import os
 import threading
 
 from ..adapters.identity import StableIds, load_identity_key, stable_id
-from ..adapters.models import SourceRef
 from ..adapters.wechat_4_1 import ATTACHMENT_TYPE_SQL, MAX_TIME, MIN_TIME, NO_TIME, RAW_TYPE_SQL, TEXT_INDEX_DB, open_adapter
 from ..adapters.wechat_4_1 import MAX_NAME_CHARACTERS
 from ..attachments.models import AttachmentRef

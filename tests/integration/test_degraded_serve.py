@@ -9,11 +9,12 @@ from mcp.client.stdio import stdio_client
 
 from tests.integration.test_mcp import TOOLS
 from tests.integration.test_mcp_service import service_case
+from tests.support.errors import tool_error
 from tests.unit.test_next_action import ENVIRONMENT
 
 
 ZERO = '0' * 64
-BLOCKED = {'error': 'invalid_private_state', 'next_action': 'run_discover'}
+BLOCKED = tool_error('invalid_private_state', 'run_discover')
 # One valid call per tool other than status.
 CALLS = [('list_conversations', {}), ('list_contacts', {}), ('get_group', {'conversation_id': 'conversation_' + ZERO}),
          ('search_messages', {'query': 'x'}), ('get_messages', {'conversation_id': 'conversation_' + ZERO}),

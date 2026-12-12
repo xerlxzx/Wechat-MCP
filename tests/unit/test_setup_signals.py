@@ -6,6 +6,7 @@ import signal
 
 import pytest
 
+from tests.support.errors import tool_error
 from tests.unit.test_setup import prepared
 from wechat_bridge.core.config import write_private_json
 
@@ -280,7 +281,7 @@ def test_a_tool_error_that_would_ask_for_setup_names_the_plan_to_recover(tmp_pat
         "ask_user_consent_for_setup", "wait_for_project_update")
     leave_active(plan)
     result = asyncio.run(_call(server, "list_conversations", {}))
-    assert result == {"error": "setup_required", "next_action": "run_setup_recover", "setup_plan_id": plan.plan_id}
+    assert result == tool_error("setup_required", "run_setup_recover", setup_plan_id=plan.plan_id)
 
 
 def test_a_tool_error_without_a_setup_step_keeps_its_action(tmp_path):

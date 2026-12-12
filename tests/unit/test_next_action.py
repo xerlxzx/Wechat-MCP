@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 import wechat_bridge
+from tests.support.errors import tool_error
 from wechat_bridge.core.next_action import ACTIONS, DEFAULT_ACTION, ERROR_ACTIONS, for_error, for_state
 
 PACKAGE = Path(wechat_bridge.__file__).parent
@@ -193,9 +194,9 @@ def test_a_tool_error_on_a_build_that_setup_refuses_never_suggests_setup(tmp_pat
     from wechat_bridge.adapters import wechat_4_1
     from wechat_bridge.source import release
     monkeypatch.setattr(release, "INFO_PLIST", wechat_4_1.INFO_PLIST)
-    assert _error("setup_required").structured_content == {"error": "setup_required", "next_action": "wait_for_project_update"}
+    assert _error("setup_required").structured_content == tool_error("setup_required", "wait_for_project_update")
     reply = _error("text_index_unavailable", reason="key_missing").structured_content
-    assert reply == {"error": "text_index_unavailable", "next_action": "run_verify_keys", "reason": "key_missing"}
+    assert reply == tool_error("text_index_unavailable", "run_verify_keys", reason="key_missing")
 
 
 def test_index_building_asks_for_the_same_call_again():

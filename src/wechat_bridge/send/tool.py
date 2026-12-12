@@ -89,7 +89,10 @@ def register_send(server, allowed_arguments, get_config, *, metadata, error, dri
 
     annotations = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True)
 
-    def send_message(conversation_id: ConversationId, recipient_name: RecipientName, text: MessageText):
+    def send_message(
+            conversation_id: Annotated[ConversationId, Field(description="The full conversation_ ID of the chat to send to, from list_conversations.")],
+            recipient_name: Annotated[RecipientName, Field(description="The chat's display name exactly as WeChat shows it; the send is refused when it does not match.")],
+            text: Annotated[MessageText, Field(description="The plain text to send. No files, images or formatting.")]):
         return invoke_once(lambda: run(conversation_id, recipient_name, text))
 
     allowed_arguments["send_message"] = set(inspect.signature(send_message).parameters)

@@ -9,6 +9,7 @@ from tests.integration.test_live_repository import live_case, pages
 from tests.support import moments as fixture
 from tests.support.moments import AUTHOR, BASE, FRIEND, SECRETS, add_moments
 from wechat_bridge.core.errors import BridgeError
+from tests.support.errors import tool_error, tool_error_text
 
 ZERO = "0" * 64
 
@@ -418,15 +419,15 @@ def test_mcp_tools_return_pages_and_coded_errors(tmp_path):
             return [await client.call_tool(name, arguments) for name, arguments in calls]
     missing = asyncio.run(scenario([("list_moments", {}), ("get_moment", {"moment_id": "moment_" + ZERO})]))
     assert all(r.is_error for r in missing)
-    assert missing[0].structured_content == {"error": "moments_unavailable", "next_action": "ask_user", "reason": "not_present"}
+    assert missing[0].structured_content == tool_error('moments_unavailable', 'ask_user', reason='not_present')
     add_moments(case.config)
     listed, notes, bad, wrong = asyncio.run(scenario([
         ("list_moments", {"limit": 2}), ("list_moment_notifications", {}),
         ("get_moment", {"moment_id": "moment_" + "G" * 64}), ("get_moment", {"moment_id": "moment_" + ZERO})]))
     assert not listed.is_error and len(listed.structured_content["items"]) == 2 and listed.structured_content["next_cursor"]
     assert not notes.is_error and len(notes.structured_content["items"]) == 4
-    assert bad.structured_content == {"error": "invalid_arguments", "next_action": "fix_request"}
-    assert wrong.structured_content == {"error": "moment_not_found", "next_action": "fix_request"}
+    assert bad.structured_content == tool_error('invalid_arguments', 'fix_request')
+    assert wrong.structured_content == tool_error('moment_not_found', 'fix_request')
     text = "".join(b.text for r in (listed, notes) for b in r.content if b.type == "text")
     for secret in SECRETS:
         assert secret not in text, secret

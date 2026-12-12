@@ -12,6 +12,7 @@ import pytest
 from mcp import Client
 
 from tests.support.encrypted import Engine
+from tests.support.errors import tool_error
 from tests.support.golden import golden_case
 from tests.support.schemas import TABLE
 from tests.unit.test_cdn import KEY, URL, encrypt
@@ -121,13 +122,13 @@ def test_mcp_tool_is_registered_when_on_but_still_checks_at_each_call(tmp_path, 
             assert "download_from_cdn" in client.instructions
             for arguments in ({"attachment_id": ids["image"], "enable": True}, {"attachment_id": "bogus"}):
                 bad = await client.call_tool("download_from_cdn", arguments)
-                assert bad.is_error and bad.structured_content == {
-                    "error": "invalid_arguments", "next_action": "fix_request", "warning": cdn.WARNING}
+                assert bad.is_error and bad.structured_content == tool_error(
+                    "invalid_arguments", "fix_request", warning=cdn.WARNING)
             # The person turns the option off while the server runs: the tool stays listed and refuses.
             cdn.disable_cdn_download(case.config)
             result = await client.call_tool("download_from_cdn", {"attachment_id": ids["image"]})
-            assert result.is_error and result.structured_content == {
-                "error": "cdn_download_disabled", "next_action": "ask_user", "warning": cdn.WARNING}
+            assert result.is_error and result.structured_content == tool_error(
+                "cdn_download_disabled", "ask_user", warning=cdn.WARNING)
     asyncio.run(scenario())
     assert requests == []
 
@@ -143,8 +144,7 @@ def test_mcp_tool_downloads_when_the_person_turned_it_on(tmp_path, monkeypatch):
             assert result.structured_content["status"] == "downloaded"
             assert result.structured_content["warning"] == cdn.WARNING
             again = await client.call_tool("download_from_cdn", {"attachment_id": ids["image"]})
-            assert again.structured_content == {"error": "cdn_output_exists", "next_action": "ask_user",
-                                                "warning": cdn.WARNING}
+            assert again.structured_content == tool_error("cdn_output_exists", "ask_user", warning=cdn.WARNING)
             text = result.content[0].text
             assert URL not in text and KEY.hex() not in text and str(case.config.state_dir) not in text
     asyncio.run(scenario())
@@ -203,8 +203,8 @@ def test_a_file_that_is_already_on_this_mac_stops_before_the_network(tmp_path, m
         from wechat_bridge.mcp.server import create_server
         async with Client(create_server(case.config)) as client:
             result = await client.call_tool("download_from_cdn", {"attachment_id": ids["file"]})
-            assert result.is_error and result.structured_content == {
-                "error": "attachment_already_local", "next_action": "fix_request", "warning": cdn.WARNING}
+            assert result.is_error and result.structured_content == tool_error(
+                "attachment_already_local", "fix_request", warning=cdn.WARNING)
     asyncio.run(scenario())
     assert requests == []
     assert not (case.config.state_dir / cdn.DOWNLOAD_DIR).exists() or not any((case.config.state_dir / cdn.DOWNLOAD_DIR).iterdir())

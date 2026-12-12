@@ -18,7 +18,7 @@ from ..core import budget
 from ..core.config import Config, read_private_json, reject_symlinks
 from ..core.errors import BridgeError
 from ..core.next_action import for_error
-from ..core.limits import DEFAULT_RECORDS, MAX_RECORDS, MAX_CONTEXT_NEIGHBORS, MAX_QUERY_CHARACTERS
+from ..core.limits import DEFAULT_RECORDS, MOMENTS_DEFAULT_RECORDS, MAX_RECORDS, MAX_CONTEXT_NEIGHBORS, MAX_QUERY_CHARACTERS
 from ..search.live import LiveRepository
 from ..search.query import CONTENT_TRUST
 from ..core.validate import require_int_range
@@ -81,7 +81,9 @@ def _flag(result, unreadable):
 def blocked_status(state_dir, code: str) -> dict:
     """Status while setup is incomplete: the blocking code, its next_action and the environment."""
     from ..environment import doctor, error_action
-    return {'error': code, 'next_action': error_action(code, state_dir), 'ready_for_local_queries': False,
+    from ..core.error_help import error_help
+    action = error_action(code, state_dir)
+    return {'error': code, 'next_action': action, **error_help(code, action), 'ready_for_local_queries': False,
             'source': 'local_mac_history', 'read_only': True, 'environment': doctor(state_dir)}
 
 
@@ -251,7 +253,7 @@ class ToolService:
                        'saved_key_count': count, 'saved_key_error': key_error,
                        'source_acceptance': acceptance,
                        'moments': moments_block(live.get('moments_status')),
-                       'limits': {'default_records': DEFAULT_RECORDS, 'maximum_records': MAX_RECORDS,
+                       'limits': {'default_records': DEFAULT_RECORDS, 'moments_default_records': MOMENTS_DEFAULT_RECORDS, 'maximum_records': MAX_RECORDS,
                                   'context_neighbors': MAX_CONTEXT_NEIGHBORS, 'query_characters': MAX_QUERY_CHARACTERS,
                                   'default_content_bytes': DEFAULT_CONTENT_BYTES,
                                   'maximum_content_bytes': MAX_CONTENT_BYTES,

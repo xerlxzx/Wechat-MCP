@@ -10,6 +10,7 @@ from mcp.client.stdio import stdio_client
 
 from tests.integration.test_mcp_service import service_case
 from tests.support.images import png
+from tests.support.errors import tool_error, tool_error_text
 
 TOOLS = {'status', 'list_conversations', 'list_contacts', 'get_group', 'search_messages',
          'get_messages', 'get_context', 'list_attachments', 'list_missing_attachments', 'get_attachment'}
@@ -26,6 +27,7 @@ async def exercise(client):
     assert 'download_from_cdn' not in client.instructions
     assert 'Keep calling while next_cursor is not null.' in client.instructions
     assert 'On index_building, repeat the same call.' in client.instructions
+    assert 'pass full IDs to tools, never aliases' in client.instructions
     search_tool = next(t for t in tools.tools if t.name == 'search_messages')
     assert 'on index_building repeat the same call' in search_tool.description
     status = await client.call_tool('status', {})
@@ -41,7 +43,7 @@ async def exercise(client):
     hit = search.structured_content['items'][0]
     context = await client.call_tool('get_context', {'message_id': hit['message_id']})
     assert context.structured_content['message']['text'] == 'Known message'
-    timeline = await client.call_tool('get_messages', {'conversation_id': group['conversation_id']})
+    timeline = await client.call_tool('get_messages', {'conversation_id': group['conversation_id'], 'detail': 'full'})
     assert len(timeline.structured_content['items']) == 4
     assert any(m['source']['server_id'] == '9007199254740993' for m in timeline.structured_content['items'])
     attachments = await client.call_tool('list_attachments', {})
@@ -93,7 +95,7 @@ def test_sql_tool_is_listed_only_when_the_server_starts_with_enable_sql(tmp_path
             assert 'sql' not in {t.name for t in (await client.list_tools()).tools}
             assert (await client.call_tool('status', {})).structured_content['sql'] == {'enabled': False}
             refused = await client.call_tool('sql', call)
-            assert refused.is_error and refused.structured_content == {'error': 'invalid_arguments', 'next_action': 'fix_request'}
+            assert refused.is_error and refused.structured_content == tool_error('invalid_arguments', 'fix_request')
         async with Client(create_server(case.config, enable_sql=True)) as client:
             tools = {t.name: t for t in (await client.list_tools()).tools}
             assert set(tools) == TOOLS | {'sql'}
@@ -115,9 +117,9 @@ def test_invalid_argument_values_are_normalized_without_echoing_input(tmp_path):
                 tool = 'get_attachment' if 'max_bytes' in arguments else 'search_messages'
                 result = await client.call_tool(tool, arguments | ({'attachment_id': 'attachment_' + '0' * 64} if tool == 'get_attachment' else {}))
                 assert result.is_error
-                assert result.structured_content == {'error': 'invalid_arguments', 'next_action': 'fix_request'}
+                assert result.structured_content == tool_error('invalid_arguments', 'fix_request')
                 text = ''.join(b.text for b in result.content if b.type == 'text')
-                assert text == '{"error":"invalid_arguments","next_action":"fix_request"}'
+                assert text == tool_error_text('invalid_arguments', 'fix_request')
                 assert 'pydantic' not in text and 'input_value' not in text
     asyncio.run(scenario())
 
