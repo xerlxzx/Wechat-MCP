@@ -300,3 +300,27 @@ def test_a_failed_marker_write_does_not_swallow_a_kept_signal(tmp_path, handlers
         capture.run_capture(plan, backend=backend)
     assert not (plan.config.state_dir / "setup/active.json").exists() and not plan.copy_path.exists()
     assert {n: signal.getsignal(n) for n in handlers} == handlers
+
+
+def test_an_interrupt_with_a_plan_left_to_recover_names_it(tmp_path, capsys, monkeypatch):
+    from wechat_bridge.cli import main
+    plan, _, _ = prepared(tmp_path)
+    leave_active(plan)
+
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+    monkeypatch.setattr("wechat_bridge.setup.prepare.load_setup", interrupted)
+    assert main(["--state-dir", str(plan.config.state_dir), "setup", "recover", "--plan-id", plan.plan_id]) == 130
+    assert json.loads(capsys.readouterr().out) == {
+        "error": "operation_cancelled", "next_action": "run_setup_recover", "setup_plan_id": plan.plan_id}
+
+
+def test_an_interrupt_without_a_plan_keeps_its_action(tmp_path, capsys, monkeypatch):
+    from wechat_bridge.cli import main
+    plan, _, _ = prepared(tmp_path)
+
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+    monkeypatch.setattr("wechat_bridge.setup.prepare.load_setup", interrupted)
+    assert main(["--state-dir", str(plan.config.state_dir), "setup", "recover", "--plan-id", plan.plan_id]) == 130
+    assert json.loads(capsys.readouterr().out) == {"error": "operation_cancelled", "next_action": "retry_later"}

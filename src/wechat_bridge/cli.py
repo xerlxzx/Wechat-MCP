@@ -485,8 +485,14 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(output), file=sys.stderr if args.command == 'serve' else sys.stdout)
         return 2
     except KeyboardInterrupt:
-        print(json.dumps({"error": "operation_cancelled", "next_action": for_error("operation_cancelled")}),
-              file=sys.stderr if args.command == 'serve' else sys.stdout)
+        output = {"error": "operation_cancelled", "next_action": for_error("operation_cancelled")}
+        try:
+            # An interrupted setup command can leave a plan that still needs recovery: name it.
+            if setup_plan_pending(args.state_dir)[0]:
+                output = with_setup_plan(output | {"next_action": "run_setup_recover"}, args.state_dir)
+        except Exception:
+            pass
+        print(json.dumps(output), file=sys.stderr if args.command == 'serve' else sys.stdout)
         return 130
     except Exception:
         print(json.dumps({"error": "internal_error", "next_action": for_error("internal_error")}),
