@@ -217,8 +217,9 @@ def test_a_first_page_cut_by_the_hard_deadline_goes_on_in_the_next_call(tmp_path
             outcomes.append(error.code)
     else:
         raise AssertionError(outcomes)
-    # Each cut call kept its opens and asked for the same call again; the last one finished the page.
-    assert outcomes and set(outcomes) == {"index_building"}
+    # The first call kept its opens and asked for the same call again. The second opened the last new table, so
+    # its timeout while it read the kept ones is call_timeout; the third finished the page from the kept heads.
+    assert outcomes == ["index_building", "call_timeout"]
     assert without_times(result["items"]) == without_times(expected["items"])
     assert result["next_cursor"] == expected["next_cursor"]
 
@@ -311,3 +312,19 @@ def test_a_first_scan_goes_on_while_new_messages_arrive_between_calls(tmp_path, 
     expected = getattr(live.LiveRepository(cfg, adapter_factory=factory), tool)(limit=200)
     assert expected["next_cursor"] is None
     assert without_times(items) == without_times(expected["items"])
+
+
+@pytest.mark.parametrize("tool", ["list_attachments", "list_missing_attachments"])
+def test_a_timeout_after_every_table_is_open_is_call_timeout(tmp_path, monkeypatch, tool):
+    from wechat_bridge.search import live
+    cfg, _ = tied_case(tmp_path, monkeypatch)
+    cold = live.LiveRepository(cfg, adapter_factory=factory)
+    real, calls = live.LiveRepository._decode, [0]
+
+    def late_timeout(self, *arguments):
+        calls[0] += 1
+        if calls[0] == 1:  # the first page opens every table before it decodes a row
+            raise BridgeError("call_timeout")
+        return real(self, *arguments)
+    monkeypatch.setattr(live.LiveRepository, "_decode", late_timeout)
+    assert code(lambda: getattr(cold, tool)(limit=50)).code == "call_timeout"

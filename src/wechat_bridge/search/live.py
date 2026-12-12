@@ -703,8 +703,9 @@ class LiveRepository:
         near its place instead of the head of every table. Each table's next key and the keys it gave are kept
         (_heads) when the scan stops, also on an error, so the next call goes on from them. The first call on a
         large account opens many tables it has no head for: near the soft deadline, after at least one such
-        open, it raises index_building, and a call_timeout after such an open becomes index_building (_source).
-        Each call so turns at least one unknown table into a kept one, and the next call opens only the rest.
+        open, it raises index_building, and a call_timeout after such an open becomes index_building (_source)
+        until every such table is open. Each call so turns at least one unknown table into a kept one, and the
+        next call opens only the rest.
         """
         ids = adapter.identities.self_ids
         unknown = math.inf
@@ -726,6 +727,7 @@ class LiveRepository:
         for negative, _, index, _ in heap:
             if -negative == unknown:
                 unknown_tables.setdefault(streams[index][0].relative_path, []).append(streams[index][1])
+        left = [sum(map(len, unknown_tables.values()))]
 
         def keys():
             # The top entry leaves the heap only after its table's next key was read, so the heap, opened and
@@ -753,6 +755,9 @@ class LiveRepository:
                     if first:
                         opens += 1
                         self._progress = self._call  # kept by keep(), so a timeout from here on is index_building
+                        left[0] -= 1
+                        if not left[0]:
+                            self._building = None  # every table is open: a later timeout in this call is call_timeout
                 else:
                     following = next(opened[index], None)
                     emitted[index].append(key[0])
