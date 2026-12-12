@@ -89,9 +89,11 @@ Run every command from the repository root.
    ```
 
    `doctor` prints one JSON object with `python_version`, `architecture`,
-   `sqlcipher_available`, `configured`, `wechat_version` and `wechat_build`.
-   Continue only when `sqlcipher_available` is `true`, `wechat_version` is
-   `4.1.15` and `wechat_build` is `270102` or `270135`. On `4.2.0` build
+   `sqlcipher_available`, `configured`, `setup_recovery_required`,
+   `setup_plan_id`, `wechat_version`, `wechat_build` and `setup_supported`
+   (plus `setup_support_note` when it is `false`). Continue only when
+   `sqlcipher_available` is `true`, `setup_supported` is `true`,
+   `wechat_version` is `4.1.15` and `wechat_build` is `270102` or `270135`. On `4.2.0` build
    `270348`, do not run setup: that build works only with keys saved before
    the update. `setup prepare` and `setup run` refuse every build except
    4.1.15 builds 270102 and 270135 with `setup_build_unvalidated`, before
@@ -392,7 +394,8 @@ While that file exists, `doctor`, `verify-keys` and the MCP `status` tool give
 `next_action` `run_setup_recover`. `doctor` (and `environment` in `status`)
 shows `"setup_recovery_required": true` and the plan in `setup_plan_id`. An
 error or `verify-keys` result with `run_setup_recover` also carries
-`setup_plan_id`. It is `null` when `active.json` cannot be read; the plan
+`setup_plan_id`. After `setup run` or `setup recover` it names that plan when
+no marker remains. It is `null` when `active.json` cannot be read; the plan
 directory under `setup/` then has the id.
 
 `setup run` also recovers when it is stopped by a signal: a closed terminal
