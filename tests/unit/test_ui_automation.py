@@ -132,6 +132,58 @@ def test_reveal_opens_the_conversation_and_passes_the_name_as_an_argument(tmp_pa
     assert options["stdin"] is subprocess.DEVNULL and options["timeout"] > 0 and "shell" not in options
 
 
+class NoAX:
+    """An Accessibility layer that records any use; the name checks must stop reveal before it."""
+    def __init__(self):
+        self.used = []
+
+    def __getattr__(self, name):
+        self.used.append(name)
+        raise AssertionError(name)
+
+
+def contact_sql(case, statement):
+    from tests.support.encrypted import Engine
+    with Engine(case.config.account_root / "db_storage/contact/contact.db") as writer:
+        writer.run(statement)
+
+
+@pytest.mark.parametrize("mode", ["background", "focus", "offspace"])
+@pytest.mark.parametrize("statement", [
+    "INSERT INTO contact VALUES(4,'fictional-carol','Carol','Fictional group')",   # remark, no chat
+    "INSERT INTO contact VALUES(4,'fictional-carol','fictional GROUP','')",        # a look-alike: case
+])
+def test_reveal_refuses_a_chat_name_that_another_contact_holds_before_any_step(tmp_path, mode, statement):
+    from wechat_bridge.ui_automation import reveal
+    case, message_id = enabled_case(tmp_path, mode)
+    contact_sql(case, statement)
+    runner, ax = Runner(), NoAX()
+    with pytest.raises(BridgeError) as caught:
+        reveal(case.config, message_id, runner=runner, ax=ax)
+    assert (caught.value.code, caught.value.reason) == ("ui_element_ambiguous", "chat_name_ambiguous")
+    assert runner.calls == [] and ax.used == []
+
+
+@pytest.mark.parametrize("mode", ["background", "focus", "offspace"])
+@pytest.mark.parametrize("name", ["Fictional\u202egroup", "Fictional group\u200b"])
+def test_reveal_refuses_a_chat_name_with_a_hidden_character_before_any_step(tmp_path, mode, name):
+    from wechat_bridge.ui_automation import reveal
+    case, message_id = enabled_case(tmp_path, mode)
+    contact_sql(case, f"UPDATE contact SET nick_name='{name}' WHERE username='fictional-room@chatroom'")
+    runner, ax = Runner(), NoAX()
+    with pytest.raises(BridgeError) as caught:
+        reveal(case.config, message_id, runner=runner, ax=ax)
+    assert (caught.value.code, caught.value.reason) == ("ui_element_ambiguous", "chat_name_unsafe")
+    assert runner.calls == [] and ax.used == []
+
+
+def test_an_unrelated_contact_does_not_stop_reveal(tmp_path):
+    from wechat_bridge.ui_automation import reveal
+    case, message_id = enabled_case(tmp_path)
+    contact_sql(case, "INSERT INTO contact VALUES(4,'fictional-carol','Fictional group two','Carol')")
+    assert reveal(case.config, message_id, runner=Runner())["conversation_name"] == "Fictional group"
+
+
 def test_reveal_repeats_only_its_reads_while_an_index_builds(tmp_path, monkeypatch):
     from wechat_bridge.search import live
     from wechat_bridge.ui_automation import reveal

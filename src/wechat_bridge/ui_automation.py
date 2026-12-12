@@ -359,7 +359,8 @@ def reveal(config: Config, message_id: str, *, runner=subprocess.run, ax=None) -
     """Open the conversation that holds message_id in WeChat; return the conversation and message time.
 
     Raises ui_automation_disabled when the helper is off; message_not_found,
-    conversation_not_found or conversation_name_unavailable; and, from the
+    conversation_not_found or conversation_name_unavailable; ui_element_ambiguous with reason
+    chat_name_unsafe or chat_name_ambiguous when the chat name could open another chat; and, from the
     Accessibility steps, ui_automation_permission_missing, wechat_window_unavailable,
     ui_automation_unverified, ui_automation_timeout, ui_automation_unavailable or
     ui_automation_failed. Never sends message text or input to the message box.
@@ -369,15 +370,24 @@ def reveal(config: Config, message_id: str, *, runner=subprocess.run, ax=None) -
         raise BridgeError("ui_automation_disabled")
     from .core.budget import repeat_while_building
     from .search.live import LiveRepository
+    from .send.names import unsafe_name
+    from .send.recipient import resolve_recipient
     repository = LiveRepository(config)
 
     def read():
         message = repository.get_context(message_id, before=0, after=0)["message"]
-        return message, repository.get_conversation(message["conversation_id"]).get("display_name")
+        name = repository.get_conversation(message["conversation_id"]).get("display_name")
+        if not name:
+            raise BridgeError("conversation_name_unavailable")
+        # WeChat is given only the chat name, so it must name one chat: the same checks as fetch, before any step
+        # in any mode.
+        if unsafe_name(name):
+            raise BridgeError("ui_element_ambiguous", reason="chat_name_unsafe")
+        if resolve_recipient(config, message["conversation_id"], repository=repository).name_count != 1:
+            raise BridgeError("ui_element_ambiguous", reason="chat_name_ambiguous")
+        return message, name
     # Only the reads repeat on index_building; the Accessibility steps below run once.
     message, name = repeat_while_building(read)
-    if not name:
-        raise BridgeError("conversation_name_unavailable")
     mode = ui_automation_mode(config)
     if mode == "offspace":
         from .offspace import reveal_offspace
