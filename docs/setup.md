@@ -352,7 +352,7 @@ automatically. Both forms exit 2.
 | `status: capture_launch_target_invalid` | `setup run` | LLDB could not load the copy's executable. Existing keys stay. Prepare and run again once. If it repeats, stop and report. |
 | `status: capture_breakpoint_failed` | `setup run` | LLDB could not set the key breakpoint in the copy. Existing keys stay. Stop and report. Do not retry. |
 | `status: capture_arch_unsupported` | `setup run` | The copy did not run as arm64. Capture supports arm64 only. Stop and report. Do not retry. |
-| `status: capture_owned_identity_unavailable` | `setup run` | The helper could not confirm that the launched process is the copy. Existing keys stay. Prepare and run again once. If it repeats, stop and report. |
+| `status: capture_owned_identity_unavailable` | `setup run` | The helper could not confirm, within about three seconds of launch, that the launched process is the copy. It reads the process list in the C locale, so the system language does not matter. Existing keys stay. Prepare and run again once. If it repeats, stop and report. |
 | `status: capture_resume_failed` | `setup run` | LLDB could not resume the copy after a breakpoint. Existing keys stay. Prepare and run again once. If it repeats, stop and report. |
 | `status: capture_source_symlink` | `setup run` | A path under `db_storage` is a symbolic link. Capture refuses it. Stop and report. Do not retry. |
 | `status: capture_no_encrypted_pages` | `setup run` | `db_storage` holds no encrypted database to check keys against. Run `discover` and check the account. Stop and report. |
