@@ -1,4 +1,4 @@
-"""Live bounded queries answered from WeChat's databases at call time; no archive, nothing written per call.
+"""Live bounded queries answered from WeChat's databases at call time; no archive, and no write to the .db files (a read-only open can leave -wal and -shm companion files).
 
 Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
 
