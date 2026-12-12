@@ -18,6 +18,7 @@ import math
 import re
 from dataclasses import replace
 
+from ..core import budget
 from ..core.clock import now_utc
 from ..core.config import Config, read_private_json, write_private_json
 from ..core.errors import BridgeError
@@ -85,6 +86,10 @@ TIME_VALID = f"(typeof(create_time)='integer' AND create_time BETWEEN {MIN_TIME}
 NO_TIME = -(1 << 63)
 NEWEST_ROWS_TABLES = 200  # tables per newest_rows read transaction
 KEY_RUN_LIMITS = (200, 2000)  # keys of the first statement of a kept key run, and of each statement that extends it
+# A run extends with KEY_RUN_LIMITS[1] keys only when its last statement took less than this share of the reader's
+# statement limit; a slower table extends by KEY_RUN_LIMITS[0], as each batch read before, so a table whose
+# 200-key statement passes the limit never meets a larger statement.
+WIDE_RUN_SHARE = 0.5
 MAX_RUN_KEYS = 20000  # keys one kept run holds; its oldest keys go first
 MAX_KEPT_KEYS = 200000  # keys all kept runs of one adapter hold; the least recently used run goes first
 BEGIN = (-math.inf, -math.inf)  # the order key before every key of a stream
@@ -513,11 +518,12 @@ class _Run:
     begin is the order key the keys come after; ids and sorts hold them in stream order; complete says that no key
     follows the last one. reader and version name the connection and PRAGMA data_version they were read at.
     """
-    __slots__ = ("reader", "version", "begin", "sorts", "ids", "complete")
+    __slots__ = ("reader", "version", "begin", "sorts", "ids", "complete", "seconds")
 
     def __init__(self, reader, version, begin):
         self.reader, self.version, self.begin = reader, version, begin
         self.sorts, self.ids, self.complete = array("q"), array("q"), False
+        self.seconds = float("inf")  # the time the last statement took
 
     def _key(self, index, sign):
         return (sign * self.sorts[index], sign * self.ids[index])
@@ -994,7 +1000,8 @@ class Wechat41Adapter:
         the pragma starts the transaction's snapshot, so equal numbers on one connection mean the same data. A
         batch serves keys from the run only when its own transaction sees the run's number, so a served batch
         is what the statement would return in that transaction. A run that ends before the batch continues with
-        a statement of KEY_RUN_LIMITS[1] keys; any other miss reads a new run of KEY_RUN_LIMITS[0].
+        a statement of KEY_RUN_LIMITS[1] keys when its last statement took less than WIDE_RUN_SHARE of the
+        statement limit, else of KEY_RUN_LIMITS[0]; any other miss reads a new run of KEY_RUN_LIMITS[0].
         """
         sign = -1 if descending else 1
         position = origin
@@ -1009,15 +1016,20 @@ class Wechat41Adapter:
                     complete = run is not None and run.complete
                     if keys is None:
                         extend = run is not None and run.ends_at(position, sign)
-                        limit = KEY_RUN_LIMITS[1] if extend else KEY_RUN_LIMITS[0]
+                        wide = extend and run.seconds < WIDE_RUN_SHARE * reader.query_timeout
+                        limit = KEY_RUN_LIMITS[1] if wide else KEY_RUN_LIMITS[0]
+                        began = budget.now()
                         after = None if position is origin else (sign * position[0], sign * position[1])
                         rows = tx.keys(*statement(after, limit), max_rows=limit)
+                        seconds = budget.now() - began
                         for row in rows:
                             if type(row[1]) is not int:
                                 raise BridgeError("source_identity_invalid")
                         found = [(NO_TIME if sort is None else sort, local_id) for sort, local_id in rows]
                         complete = len(rows) < limit
-                        self._keep_run(stream, run if extend else _Run(reader, version, position), found, complete, sign)
+                        target = run if extend else _Run(reader, version, position)
+                        target.seconds = seconds
+                        self._keep_run(stream, target, found, complete, sign)
                         keys = found[:batch_size]
                     self.observations[schema.database_id] = now_utc()
                 yield from keys
