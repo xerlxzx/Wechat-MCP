@@ -339,7 +339,7 @@ automatically. Both forms exit 2.
 | Code | Where | Action |
 | --- | --- | --- |
 | `invalid_private_state` | any command | `config.json` is missing or unreadable. Run `discover` (step 2). |
-| `inventory_missing`, `invalid_inventory` | any command that reads the source | `inventory.json` is missing while `keys.json` exists, or it is damaged. The bridge never makes a new one, because new IDs would leave every saved key unused. Stop and report. Do not delete `keys.json`. |
+| `inventory_missing`, `invalid_inventory` | any command that reads the source | `inventory.json` is missing while `keys.json`, `master_secrets.json` or `identity.json` exists, or it is damaged. The bridge never makes a new one, because new IDs would leave every saved key unused. Stop and report. Do not delete `keys.json`. |
 | `setup_prerequisites_missing` | `setup prepare` | The Mac is not arm64 or is running as root. Stop and report. |
 | `setup_build_unvalidated` | `setup prepare`, `setup run` | The installed WeChat is not 4.1.15 build 270102 or 270135. Setup capture is not validated on this build, so nothing was copied or launched. Existing keys stay. Do not retry and do not downgrade. Wait for a project update. |
 | `source_version_unavailable` | `setup prepare`, `setup run` | Setup could not read the build from `/Applications/WeChat.app/Contents/Info.plist`. Check that WeChat is installed there, then run `doctor`. If it repeats, stop and report. |

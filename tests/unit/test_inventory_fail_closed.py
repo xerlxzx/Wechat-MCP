@@ -36,6 +36,16 @@ def test_a_missing_registry_with_saved_keys_is_refused_and_nothing_is_written(tm
     assert not (cfg.state_dir / "inventory.json").exists()
 
 
+@pytest.mark.parametrize("name", ["keys.json", "master_secrets.json", "identity.json"])
+def test_any_account_bound_file_blocks_a_new_account_id(tmp_path, source_root, name):
+    cfg, _ = discovered(tmp_path, source_root)
+    write_private_json(cfg.state_dir / name, {"version": 1})
+    (cfg.state_dir / "inventory.json").unlink()
+    with pytest.raises(BridgeError, match="inventory_missing"):
+        discover(cfg)
+    assert not (cfg.state_dir / "inventory.json").exists()
+
+
 def test_a_keys_symlink_also_counts_as_saved_keys(tmp_path, source_root):
     cfg, _ = discovered(tmp_path, source_root)
     (cfg.state_dir / "inventory.json").unlink()

@@ -54,6 +54,8 @@ def source_path(db: SourceDb, config: Config) -> Path:
 
 
 SALT_HEX = re.compile(r"[0-9a-f]{32}")
+# Private files bound to the account_id in inventory.json; while any exists, a new account_id is refused.
+ACCOUNT_BOUND_FILES = ("keys.json", "master_secrets.json", "identity.json")
 
 
 def _uuid_text(value) -> bool:
@@ -74,17 +76,17 @@ def _valid_row(row) -> bool:
 
 
 def load_registry(config: Config):
-    """inventory.json, or a new registry with a new account_id when no keys exist yet; never a silent reset.
+    """inventory.json, or a new registry with a new account_id when no account state exists yet; never a silent reset.
 
-    The account_id and every database_id come from this file, and saved keys are bound
-    to them. A new account_id while keys.json exists would change every ID and orphan
-    every key, so it is refused. Returns (registry, None) for a new one and
-    (registry, registry) otherwise. Raises inventory_missing, invalid_inventory or a
+    The account_id and every database_id come from this file. keys.json, master_secrets.json
+    and identity.json are bound to them. A new account_id while any of those exists would
+    change every ID and orphan that state, so it is refused. Returns (registry, None) for a
+    new one and (registry, registry) otherwise. Raises inventory_missing, invalid_inventory or a
     private-state error (unsafe_state_path, private_permissions, state_too_large).
     """
     path = config.state_dir / "inventory.json"
     if not os.path.lexists(path):
-        if os.path.lexists(config.state_dir / "keys.json"):
+        if any(os.path.lexists(config.state_dir / name) for name in ACCOUNT_BOUND_FILES):
             raise BridgeError("inventory_missing")
         return {"version": 1, "account_id": str(uuid.uuid4()), "databases": {}}, None
     try:
