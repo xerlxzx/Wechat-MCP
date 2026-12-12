@@ -6,12 +6,15 @@ retain diagnostics rather than inferred relationships.
 Live read methods adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
 """
 from array import array
+from bisect import bisect_right
+from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 import weakref
 import hashlib
 import heapq
 import json
+import math
 import re
 from dataclasses import replace
 
@@ -81,6 +84,10 @@ TIME_VALID = f"(typeof(create_time)='integer' AND create_time BETWEEN {MIN_TIME}
 # assigned in Python to rows of the separate invalid-time stream, never written in SQL.
 NO_TIME = -(1 << 63)
 NEWEST_ROWS_TABLES = 200  # tables per newest_rows read transaction
+KEY_RUN_LIMITS = (200, 2000)  # keys of the first statement of a kept key run, and of each statement that extends it
+MAX_RUN_KEYS = 20000  # keys one kept run holds; its oldest keys go first
+MAX_KEPT_KEYS = 200000  # keys all kept runs of one adapter hold; the least recently used run goes first
+BEGIN = (-math.inf, -math.inf)  # the order key before every key of a stream
 # Source types each decoded message type can come from: a superset, decoding decides the final type.
 # A pat is type 49 with subtype 62 in the high 32 bits, or with no subtype (decoding refuses any other subtype
 # as appmsg_type_mismatch, so no other type 49 row can become a pat). Only a notice (10000) is a system message.
@@ -500,6 +507,45 @@ def _close_readers(readers):
         reader.close()
 
 
+class _Run:
+    """The keys of one message key stream from one position, as statements returned them (Wechat41Adapter._kept_keys).
+
+    begin is the order key the keys come after; ids and sorts hold them in stream order; complete says that no key
+    follows the last one. reader and version name the connection and PRAGMA data_version they were read at.
+    """
+    __slots__ = ("reader", "version", "begin", "sorts", "ids", "complete")
+
+    def __init__(self, reader, version, begin):
+        self.reader, self.version, self.begin = reader, version, begin
+        self.sorts, self.ids, self.complete = array("q"), array("q"), False
+
+    def _key(self, index, sign):
+        return (sign * self.sorts[index], sign * self.ids[index])
+
+    def after(self, position, count, sign):
+        """Up to count keys after the order key position, or None when this run cannot say which keys follow it."""
+        if position < self.begin:
+            return None
+        at = bisect_right(range(len(self.ids)), position, key=lambda index: self._key(index, sign))
+        if at == len(self.ids) and not self.complete:
+            return None
+        end = min(at + count, len(self.ids))
+        return list(zip(self.sorts[at:end], self.ids[at:end]))
+
+    def ends_at(self, position, sign):
+        """True when position is this run's last key, so a statement after it extends the run."""
+        return len(self.ids) > 0 and not self.complete and position == self._key(len(self.ids) - 1, sign)
+
+    def extend(self, keys, complete, sign):
+        self.sorts.extend(sort for sort, _ in keys)
+        self.ids.extend(local_id for _, local_id in keys)
+        self.complete = complete
+        if len(self.ids) > MAX_RUN_KEYS:
+            drop = len(self.ids) - MAX_RUN_KEYS
+            self.begin = self._key(drop - 1, sign)
+            del self.sorts[:drop], self.ids[:drop]
+
+
 class Wechat41Adapter:
     """Maps WeChat 4.1.15 and 4.2.0 tables to bridge records. Reads are bounded and read-only; callers use open_adapter."""
     version = ADAPTER_VERSION
@@ -530,6 +576,9 @@ class Wechat41Adapter:
         self.schema_versions = {}
         self._signature = None
         self._finalizer = weakref.finalize(self, _close_readers, self._readers)
+        # Kept key runs (_kept_keys) by stream, least recently used first, and the keys they hold in all.
+        self._runs = OrderedDict()
+        self._kept_total = 0
 
     def is_current(self) -> bool:
         """True while nothing that open_adapter read has changed, so this adapter can serve another call.
@@ -934,78 +983,110 @@ class Wechat41Adapter:
                 continue
             yield from stream(schema, table, where, params, descending, start, lower, upper, batch_size)
 
+    def _kept_keys(self, schema, table, stream, descending, origin, statement, batch_size):
+        """Yield the keys of one stream strictly after origin, at most batch_size per read transaction.
+
+        Keys compare by their order key, (sort, local_id) negated when descending, so that stream order is
+        ascending order. stream names the statement without its position. statement(after, limit) gives (sql, arguments) of the first
+        limit keys after the key after (None: from the stream's own start, which origin stands for). A run is
+        the rows of one such statement, kept with its connection and the PRAGMA data_version that the same read
+        transaction saw first: SQLite gives that value a new number for every commit of another connection, and
+        the pragma starts the transaction's snapshot, so equal numbers on one connection mean the same data. A
+        batch serves keys from the run only when its own transaction sees the run's number, so a served batch
+        is what the statement would return in that transaction. A run that ends before the batch continues with
+        a statement of KEY_RUN_LIMITS[1] keys; any other miss reads a new run of KEY_RUN_LIMITS[0].
+        """
+        sign = -1 if descending else 1
+        position = origin
+        with self._open(schema.relative_path) as reader:
+            while True:
+                with reader.transaction() as tx:
+                    version = tx.query("PRAGMA data_version", max_rows=1)[0]["data_version"]
+                    run = self._runs.get(stream)
+                    if run is not None and (run.reader is not reader or run.version != version):
+                        run = None
+                    keys = run.after(position, batch_size, sign) if run is not None else None
+                    complete = run is not None and run.complete
+                    if keys is None:
+                        extend = run is not None and run.ends_at(position, sign)
+                        limit = KEY_RUN_LIMITS[1] if extend else KEY_RUN_LIMITS[0]
+                        after = None if position is origin else (sign * position[0], sign * position[1])
+                        rows = tx.keys(*statement(after, limit), max_rows=limit)
+                        for row in rows:
+                            if type(row[1]) is not int:
+                                raise BridgeError("source_identity_invalid")
+                        found = [(NO_TIME if sort is None else sort, local_id) for sort, local_id in rows]
+                        complete = len(rows) < limit
+                        self._keep_run(stream, run if extend else _Run(reader, version, position), found, complete, sign)
+                        keys = found[:batch_size]
+                    self.observations[schema.database_id] = now_utc()
+                yield from keys
+                if complete and len(keys) < batch_size:  # as a statement of batch_size keys that returns fewer
+                    return
+                position = (sign * keys[-1][0], sign * keys[-1][1])
+
+    def _keep_run(self, stream, run, found, complete, sign):
+        """Add found (the keys after run's last key, or its first keys) to run and keep it as the newest used run."""
+        runs = self._runs
+        old = runs.pop(stream, None)
+        self._kept_total -= len(old.ids) if old is not None else 0
+        run.extend(found, complete, sign)
+        runs[stream] = run
+        self._kept_total += len(run.ids)
+        while self._kept_total > MAX_KEPT_KEYS and len(runs) > 1:
+            _, dropped = runs.popitem(last=False)
+            self._kept_total -= len(dropped.ids)
+
     def _valid_keys(self, schema, table, where, params, descending, start, lower, upper, batch_size):
         bounds, values = [TIME_VALID], []
-        for value, operator in ((lower, ">="), (upper, "<="), (start, "<=" if descending else ">=")):
+        for value, operator in ((lower, ">="), (upper, "<=")):
             if value is not None:
                 bounds.append("create_time" + operator + "?"); values.append(value)
         later, order = ("<", "DESC") if descending else (">", "ASC")
-        position = None
         quoted = schema.quote_table(table)
-        with self._open(schema.relative_path) as reader:
-            while True:
-                clauses, arguments = bounds + where, values + params
-                if position is not None:
-                    clauses = clauses + [f"(create_time{later}? OR (create_time=? AND local_id{later}?))"]
-                    arguments = arguments + [position[0], position[0], position[1]]
-                with reader.transaction() as tx:
-                    rows = tx.query("SELECT create_time,local_id FROM " + quoted + " WHERE " + " AND ".join(clauses)
-                                    + f" ORDER BY create_time {order},local_id {order} LIMIT ?", (*arguments, batch_size), max_rows=batch_size)
-                    self.observations[schema.database_id] = now_utc()
-                for row in rows:
-                    if type(row["local_id"]) is not int:
-                        raise BridgeError("source_identity_invalid")
-                    yield row["create_time"], row["local_id"]
-                if len(rows) < batch_size:
-                    return
-                position = (rows[-1]["create_time"], rows[-1]["local_id"])
+
+        def statement(after, limit):
+            clauses, arguments = bounds + where, values + params
+            if after is not None:
+                clauses = clauses + [f"(create_time{later}? OR (create_time=? AND local_id{later}?))"]
+                arguments = arguments + [after[0], after[0], after[1]]
+            elif start is not None:
+                clauses = clauses + ["create_time" + ("<=" if descending else ">=") + "?"]; arguments = arguments + [start]
+            return ("SELECT create_time,local_id FROM " + quoted + " WHERE " + " AND ".join(clauses)
+                    + f" ORDER BY create_time {order},local_id {order} LIMIT ?", (*arguments, limit))
+        # A start bounds create_time inclusively: its keys are the ones after (start, before every local_id).
+        origin = BEGIN if start is None else ((-1 if descending else 1) * start, -math.inf)
+        stream = ("valid", schema.relative_path, table, descending, tuple(where), tuple(params), lower, upper)
+        yield from self._kept_keys(schema, table, stream, descending, origin, statement, batch_size)
 
     def _ascending_keys(self, schema, table, where, params, batch_size):
-        """The ascending keys of _invalid_keys then _valid_keys, unbounded, in the same order: one scan per batch."""
-        position = None
+        """The ascending keys of _invalid_keys then _valid_keys, unbounded, in the same order: one scan per run."""
         quoted = schema.quote_table(table)
         order = f" ORDER BY {TIME_VALID},CASE WHEN {TIME_VALID} THEN create_time END,local_id LIMIT ?"
-        with self._open(schema.relative_path) as reader:
-            while True:
-                clauses, arguments = list(where), list(params)
-                if position is not None and position[0] == NO_TIME:
-                    clauses.append(f"((NOT {TIME_VALID} AND local_id>?) OR {TIME_VALID})"); arguments.append(position[1])
-                elif position is not None:
-                    clauses.append(f"({TIME_VALID} AND (create_time>? OR (create_time=? AND local_id>?)))")
-                    arguments += [position[0], position[0], position[1]]
-                with reader.transaction() as tx:
-                    rows = tx.query(f"SELECT {TIME_VALID} AS valid,create_time,local_id FROM " + quoted
-                                    + (" WHERE " + " AND ".join(clauses) if clauses else "") + order,
-                                    (*arguments, batch_size), max_rows=batch_size)
-                    self.observations[schema.database_id] = now_utc()
-                for row in rows:
-                    if type(row["local_id"]) is not int:
-                        raise BridgeError("source_identity_invalid")
-                    yield (row["create_time"] if row["valid"] else NO_TIME), row["local_id"]
-                if len(rows) < batch_size:
-                    return
-                last = rows[-1]
-                position = (last["create_time"] if last["valid"] else NO_TIME, last["local_id"])
+
+        def statement(after, limit):
+            clauses, arguments = list(where), list(params)
+            if after is not None and after[0] == NO_TIME:
+                clauses.append(f"((NOT {TIME_VALID} AND local_id>?) OR {TIME_VALID})"); arguments.append(after[1])
+            elif after is not None:
+                clauses.append(f"({TIME_VALID} AND (create_time>? OR (create_time=? AND local_id>?)))")
+                arguments += [after[0], after[0], after[1]]
+            return (f"SELECT CASE WHEN {TIME_VALID} THEN create_time END,local_id FROM " + quoted
+                    + (" WHERE " + " AND ".join(clauses) if clauses else "") + order, (*arguments, limit))
+        stream = ("ascending", schema.relative_path, table, tuple(where), tuple(params))
+        yield from self._kept_keys(schema, table, stream, False, BEGIN, statement, batch_size)
 
     def _invalid_keys(self, schema, table, where, params, descending, start, lower, upper, batch_size):
         later, order = ("<", "DESC") if descending else (">", "ASC")
-        position = None
         quoted = schema.quote_table(table)
-        with self._open(schema.relative_path) as reader:
-            while True:
-                clauses = ["NOT " + TIME_VALID] + where + ([f"local_id{later}?"] if position is not None else [])
-                arguments = params + ([position] if position is not None else [])
-                with reader.transaction() as tx:
-                    rows = tx.query("SELECT local_id FROM " + quoted + " WHERE " + " AND ".join(clauses)
-                                    + f" ORDER BY local_id {order} LIMIT ?", (*arguments, batch_size), max_rows=batch_size)
-                    self.observations[schema.database_id] = now_utc()
-                for row in rows:
-                    if type(row["local_id"]) is not int:
-                        raise BridgeError("source_identity_invalid")
-                    yield NO_TIME, row["local_id"]
-                if len(rows) < batch_size:
-                    return
-                position = rows[-1]["local_id"]
+
+        def statement(after, limit):
+            clauses = ["NOT " + TIME_VALID] + where + ([f"local_id{later}?"] if after is not None else [])
+            arguments = params + ([after[1]] if after is not None else [])
+            return ("SELECT NULL,local_id FROM " + quoted + " WHERE " + " AND ".join(clauses)
+                    + f" ORDER BY local_id {order} LIMIT ?", (*arguments, limit))
+        stream = ("invalid", schema.relative_path, table, descending, tuple(where), tuple(params))
+        yield from self._kept_keys(schema, table, stream, descending, BEGIN, statement, batch_size)
 
     def messages_at(self, schema, table, username, local_ids):
         """Decode the given rows of one message table; returns {local_id: Message} for rows that still exist.
