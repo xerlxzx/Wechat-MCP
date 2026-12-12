@@ -21,11 +21,13 @@ is process-wide: in the server process it would bind every other reader too.
 import ctypes as C
 import marshal
 import math
+import os
 from pathlib import Path
 import re
 import sqlite3 as constants
 import subprocess
 import sys
+import threading
 import time
 
 from ..core import budget
@@ -314,8 +316,14 @@ def _run_child(config, jobs, deadline):
 
 
 def _child_main():
-    """Child process entry: read one request from stdin, write rows or one error code to stdout."""
+    """Child process entry: read one request from stdin, write rows or one error code to stdout.
+
+    A watchdog thread ends the process soon after the deadline, so a child whose server was killed before it
+    could kill the child does not keep running with the keys. ctypes releases the GIL during a SQLite call,
+    so the thread runs even while one engine step is busy."""
     request = marshal.loads(sys.stdin.buffer.read())
+    ends = [request["deadline"]] + ([request["call_deadline"]] if request["call_deadline"] is not None else [])
+    threading.Thread(target=_exit_at, args=(min(ends) + 2 * KILL_GRACE_SECONDS,), daemon=True).start()
     try:
         config = Config(Path(request["state_dir"]), Path(request["account_root"]), Path(request["library"]))
         lib = load_native(config.sqlcipher_library)
@@ -335,3 +343,9 @@ def _child_main():
         reply = {"error": "internal_error", "native": None}
     sys.stdout.buffer.write(marshal.dumps(reply))
     sys.stdout.buffer.flush()
+
+
+def _exit_at(end):
+    while (left := end - time.monotonic()) > 0:
+        time.sleep(left)
+    os._exit(3)

@@ -284,6 +284,31 @@ def test_keys_reach_the_child_over_a_pipe_only(account, monkeypatch):
     assert KEY.hex() not in " ".join(args) and KEY.hex().upper() not in " ".join(args) and env is None
 
 
+def test_a_child_left_alone_by_a_killed_server_ends_itself_after_the_deadline(account):
+    """The server's kill never comes when the server itself was killed: the child's own watchdog ends it."""
+    import marshal, subprocess, sys, time
+    from wechat_bridge.adapters import sql
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    with open_adapter(account) as adapter:
+        db = adapter._dbs["contact/contact.db"]
+        entry = adapter._keys[db.database_id]
+        job = {"db": sql._db_fields(db), "key": entry.raw_key, "profile": entry.profile, "statement": STALLS[2]}
+    start = time.monotonic()
+    request = {"library": str(account.sqlcipher_library), "state_dir": str(account.state_dir),
+               "account_root": str(account.account_root), "jobs": [job], "deadline": start + 60, "call_deadline": start + 0.5}
+    child = subprocess.Popen([sys.executable, "-I", "-B", "-c", sql._CHILD_CODE, sql._PACKAGE_ROOT],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        child.stdin.write(marshal.dumps(request))
+        child.stdin.close()
+        # The progress deadline cannot stop this step; only the watchdog's exit can.
+        assert child.wait(timeout=10) == 3
+        assert time.monotonic() - start < 0.5 + 2 * sql.KILL_GRACE_SECONDS + 1.5
+    finally:
+        child.kill()
+        child.wait()
+
+
 def test_a_child_that_dies_gives_internal_error(account, monkeypatch):
     from wechat_bridge.adapters import sql
     monkeypatch.setattr(sql, "_CHILD_CODE", "import sys; sys.exit(3)")
