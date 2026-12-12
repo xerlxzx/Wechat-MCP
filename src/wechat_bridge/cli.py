@@ -42,9 +42,9 @@ def doctor(state_dir: Path) -> dict:
     return result
 
 
-# A fixed sentence for the person; it names no command, so an agent is not led to the owner's override.
+# A fixed sentence for the person. It names no command: testing setup on a new build is a manual step.
 SETUP_UNSUPPORTED_NOTE = ("Key capture (setup) is not validated on this WeChat build. Saved keys keep working. "
-                          "A first setup waits for a project update; docs/setup.md describes the owner-only test.")
+                          "A first setup waits for a project update; docs/setup.md describes how to test a new build.")
 
 
 def setup_allowed(environment: dict) -> bool | None:

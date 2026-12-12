@@ -32,7 +32,7 @@ def test_doctor_reports_setup_support_for_the_installed_build(tmp_path, monkeypa
     assert result.get("setup_support_note") == (None if supported else SETUP_UNSUPPORTED_NOTE)
 
 
-def test_the_note_names_no_command_an_agent_could_run():
+def test_the_note_names_no_command():
     from wechat_bridge.cli import SETUP_UNSUPPORTED_NOTE
     assert "--" not in SETUP_UNSUPPORTED_NOTE and "wechat-bridge" not in SETUP_UNSUPPORTED_NOTE
 

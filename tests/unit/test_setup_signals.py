@@ -34,7 +34,7 @@ def test_a_signal_during_capture_runs_the_recovery(tmp_path, handlers, number):
     plan, backend, _ = prepared(tmp_path); backend.running = False
 
     def capture(plan):
-        # The helper wrote its raw keys, then the terminal closed or the agent stopped setup.
+        # The helper wrote its raw keys, then the terminal closed or the parent process stopped setup.
         write_private_json(plan.directory / "captured.json", {"keys": backend.candidates})
         signal.raise_signal(number)
         raise AssertionError("the signal did not interrupt setup run")
@@ -238,7 +238,7 @@ print(result.status, result.recovery_status, result.key_copies_removed, flush=Tr
 
 @pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
 def test_a_real_signal_from_another_process_still_recovers(tmp_path, number):
-    """The case of a closed terminal or a stopped agent: another process signals setup run."""
+    """A closed terminal or a stopped parent process: another process signals setup run."""
     import subprocess
     import sys
     from pathlib import Path

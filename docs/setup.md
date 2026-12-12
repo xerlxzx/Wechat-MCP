@@ -399,7 +399,7 @@ no marker remains. It is `null` when `active.json` cannot be read; the plan
 directory under `setup/` then has the id.
 
 `setup run` also recovers when it is stopped by a signal: a closed terminal
-(SIGHUP), a stopped agent or tool call (SIGTERM), or Ctrl-C (SIGINT). The first
+(SIGHUP), a stopped parent process or tool call (SIGTERM), or Ctrl-C (SIGINT). The first
 such signal ends the capture with `status` `cancelled`, and recovery then runs
 to its end. Later signals do not stop recovery. Only a forced kill (SIGKILL)
 or a power loss skips recovery; the next `doctor` then shows the plan to

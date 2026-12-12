@@ -31,7 +31,7 @@ class SetupInterrupted(KeyboardInterrupt):
 class SignalGuard:
     """Turns the first SIGTERM, SIGHUP or SIGINT of a setup run into SetupInterrupted.
 
-    A closed terminal (SIGHUP) or a stopped agent (SIGTERM) would otherwise end the
+    A closed terminal (SIGHUP) or a stopped parent process (SIGTERM) would otherwise end the
     process before recovery, and leave the raw-key copy, the re-signed app copy and the
     active marker. Later signals are ignored, so they cannot stop recovery halfway. In
     defer mode a signal is kept and raised by arm(); in hold mode it is only kept.
