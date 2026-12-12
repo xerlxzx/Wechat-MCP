@@ -55,14 +55,17 @@ def test_serve_without_config_starts_degraded_and_prints_nothing(tmp_path, capsy
                         lambda config, **kwargs: started.update(config=config, **kwargs))
     state = tmp_path.resolve() / 'missing'
     assert main(['--state-dir', str(state), 'serve']) == 0
-    assert started == {'config': None, 'state_dir': state, 'enable_send': False}
+    assert started == {'config': None, 'state_dir': state, 'enable_send': False, 'enable_sql': False}
     output = capsys.readouterr()
     assert output.out == '' and output.err == ''
     # The v0.2.0 flag is accepted and ignored, so an old client configuration still starts the server.
     started.clear()
     assert main(['--state-dir', str(state), 'serve', '--no-watch']) == 0
-    assert started == {'config': None, 'state_dir': state, 'enable_send': False}
+    assert started == {'config': None, 'state_dir': state, 'enable_send': False, 'enable_sql': False}
     assert capsys.readouterr().out == ''
+    started.clear()
+    assert main(['--state-dir', str(state), 'serve', '--enable-sql']) == 0
+    assert started == {'config': None, 'state_dir': state, 'enable_send': False, 'enable_sql': True}
 
 
 def test_server_startup_failure_never_prints_nonprotocol_stdout(tmp_path, capsys, monkeypatch):

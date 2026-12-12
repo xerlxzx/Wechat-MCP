@@ -5,9 +5,9 @@ Python SDK (`mcp==2.3.0`). Stdout carries protocol only; diagnostics go to
 stderr. There is no network listener. Source: `src/wechat_bridge/mcp/`.
 
 The bridge is read-only unless sending (`serve --enable-send`) or the
-experimental CDN download (`enable-cdn-download`) is on. The `sql` tool can
-read any row of the source databases, with raw WeChat IDs, paths and media
-fields.
+experimental CDN download (`enable-cdn-download`) is on. The `sql` tool is off
+by default; `serve --enable-sql` turns it on. It can read any row of the source
+databases, with raw WeChat IDs, paths and media fields.
 
 ## Launching
 
@@ -17,6 +17,10 @@ uv run wechat-bridge serve
 
 `serve --enable-send` also registers `send_message`. It is off by default; read
 [Sending messages (optional)](#sending-messages-optional) first.
+
+`serve --enable-sql` also registers `sql`. It is off by default; read [SQL](#sql)
+first. The two flags can be used together. Without the flag the server does not
+list `sql`, and a call to it fails with `invalid_arguments`.
 
 Every tool reads WeChat's own databases at the time of the call. The server
 opens them read-only with the saved keys and writes nothing per call. A new
@@ -100,7 +104,7 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `ignored_new_tables` (on an unlisted build, the number of new tables in each database that the schema check ignored; `{}` otherwise; see [compatibility](compatibility.md)), `legacy_archive_present` (an archive file from v0.2.0 exists) with `legacy_archive_hint` only then, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`), and `read_only`. `read_only` is `false` while `send_message` or `download_from_cdn` is registered, and `read_only_exceptions` lists each one (`cdn_download`, `send`); it is `[]` otherwise. The legacy archive never sets `next_action`, because it can hold messages that WeChat no longer has |
+| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `ignored_new_tables` (on an unlisted build, the number of new tables in each database that the schema check ignored; `{}` otherwise; see [compatibility](compatibility.md)), `legacy_archive_present` (an archive file from v0.2.0 exists) with `legacy_archive_hint` only then, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`), whether the `sql` tool is registered (`sql.enabled`), and `read_only`. `read_only` is `false` while `send_message` or `download_from_cdn` is registered, and `read_only_exceptions` lists each one (`cdn_download`, `send`); it is `[]` otherwise. The legacy archive never sets `next_action`, because it can hold messages that WeChat no longer has |
 | `list_conversations` | `query`, `kind` (`direct`\|`group`), `unread_only` (`false`), `sort` (`name`\|`recent`), `limit`, `cursor` | Conversations, each with `unread_count` and `last_timestamp`. See [Unread counts and recency](#unread-counts-and-recency) |
 | `list_contacts` | `query`, `limit`, `cursor` | Contacts; duplicate names keep distinct IDs |
 | `get_group` | `conversation_id`, `limit`, `cursor` | Group metadata and locally observed membership (not a historical roster) |
@@ -111,7 +115,7 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 | `list_attachments` | `message_id`, `kind` (`image`\|`file`), `representation` (`original`\|`thumbnail`), `availability`, `limit`, `cursor` | Attachment metadata; `local_unverified` means bytes not yet checked |
 | `list_missing_attachments` | `conversation_id`, `kind` (`image`\|`file`), `limit`, `cursor` | Original files and images that are not on this Mac, newest first. Each item holds the attachment, its message (time, type, a 240-character excerpt), the conversation and the sender, so the user can open it in WeChat to download it. The reply also holds `how_to_get` and `open_in_wechat` (helper state and CLI commands, including `fetch_command`) |
 | `get_attachment` | `attachment_id`, `representation` (`auto`\|`source`\|`decoded`), `max_bytes`, `offset` | Verified bytes plus metadata (hashes, labels, resource URI). Source replies also carry `offset`, `total_size` and `next_offset` |
-| `sql` | `query` (required), one of `database` or `conversation_id`, `raw` (`false`) | Rows of one read-only SQL statement on the source databases, with raw source values. See [SQL](#sql) |
+| `sql` | `query` (required), one of `database` or `conversation_id`, `raw` (`false`) | Off by default; listed only with `serve --enable-sql`. Rows of one read-only SQL statement on the source databases, with raw source values. See [SQL](#sql) |
 | `list_moments` | `author_id`, `query`, `start`, `end`, `limit`, `cursor` | Moments posts, newest first, with the newest 5 comments and first 10 likes of each. See [Moments](#moments) |
 | `get_moment` | `moment_id` | One Moments post with every parsed like and comment |
 | `list_moment_notifications` | `moment_id`, `start`, `end`, `limit`, `cursor` | Rows of the account's Moments notification table (likes and comments on posts), newest first |
@@ -568,6 +572,10 @@ when it is not 0, `fetch` stops in that chat window.
 `sql` runs one SQL statement that you write on the decrypted source
 databases. Use it for a question that the other tools do not answer. It reads
 the source databases at call time.
+
+The MCP tool is off by default. Start the server with `serve --enable-sql` to
+list it. Before v0.3.1 it was on by default. The `sql` CLI command needs no
+flag, because only a person at a terminal runs it.
 
 Give exactly one target:
 

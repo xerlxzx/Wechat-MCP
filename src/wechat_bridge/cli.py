@@ -207,6 +207,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--no-watch", action="store_true", help=argparse.SUPPRESS)  # v0.2.0 flag; accepted and ignored
     serve.add_argument("--enable-send", action="store_true",
                        help="also register the text-only send_message tool (drives the WeChat app; see docs/mcp.md)")
+    serve.add_argument("--enable-sql", action="store_true",
+                       help="also register the read-only sql tool (raw rows of any source table; see docs/mcp.md)")
     prove = subs.add_parser("prove", help="run the source-acceptance proof (maintainer tool)")
     prove.add_argument("--selection", type=Path, required=True)
     verify = subs.add_parser("verify-keys", help="check saved keys against each database")
@@ -326,7 +328,7 @@ def main(argv: list[str] | None = None) -> int:
                 config = load_config(args.state_dir)
             except BridgeError:
                 config = None  # Degraded: every tool reports the blocking code until setup completes.
-            serve(config, state_dir=args.state_dir, enable_send=args.enable_send)
+            serve(config, state_dir=args.state_dir, enable_send=args.enable_send, enable_sql=args.enable_sql)
             return 0
         elif args.command == "send-message":
             result = send_message_command(args)

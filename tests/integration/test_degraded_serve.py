@@ -2,6 +2,8 @@
 import asyncio
 import sys
 
+import pytest
+
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -25,7 +27,8 @@ def schemas(tools):
     return {t.name: t.input_schema for t in tools.tools}
 
 
-def test_degraded_server_keeps_every_tool_and_reports_the_blocking_code(tmp_path, monkeypatch):
+@pytest.mark.parametrize('enable_sql', [False, True])
+def test_degraded_server_keeps_every_tool_and_reports_the_blocking_code(tmp_path, monkeypatch, enable_sql):
     from wechat_bridge.mcp.server import create_server
     monkeypatch.setattr('wechat_bridge.cli.doctor', lambda state_dir: dict(ENVIRONMENT, configured=False))
     case, _ = service_case(tmp_path)
@@ -33,17 +36,20 @@ def test_degraded_server_keeps_every_tool_and_reports_the_blocking_code(tmp_path
     (state / 'config.json').rename(state / 'config.moved')
 
     async def scenario():
-        async with Client(create_server(case.config)) as client:
+        async with Client(create_server(case.config, enable_sql=enable_sql)) as client:
             expected = schemas(await client.list_tools())
-        async with Client(create_server(None, state_dir=state)) as client:
+        async with Client(create_server(None, state_dir=state, enable_sql=enable_sql)) as client:
             tools = await client.list_tools()
-            assert {t.name for t in tools.tools} == TOOLS and schemas(tools) == expected
+            assert {t.name for t in tools.tools} == TOOLS | ({'sql'} if enable_sql else set()) and schemas(tools) == expected
             status = await client.call_tool('status', {})
             assert status.is_error
             assert status.structured_content == BLOCKED | {'ready_for_local_queries': False, 'read_only': True, 'read_only_exceptions': [],
                                                            'source': 'local_mac_history', 'send': {'enabled': False},
+                                                           'sql': {'enabled': enable_sql},
                                                            'environment': dict(ENVIRONMENT, configured=False)}
             for name, arguments in CALLS:
+                if name == 'sql' and not enable_sql:
+                    continue
                 result = await client.call_tool(name, arguments)
                 assert result.is_error and result.structured_content == BLOCKED, name
             # Setup finishes in the same session: tools read live at once; no restart is needed.

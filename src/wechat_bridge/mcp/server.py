@@ -1,4 +1,4 @@
-"""Typed tools over stdio; stdout is protocol only. Every tool only reads, except two that are off by default: send_message, which only `serve --enable-send` registers, and the experimental download_from_cdn, which `serve` registers only when the person turned `enable-cdn-download` on before the server started.
+"""Typed tools over stdio; stdout is protocol only. Every tool only reads, except two that are off by default: send_message, which only `serve --enable-send` registers, and the experimental download_from_cdn, which `serve` registers only when the person turned `enable-cdn-download` on before the server started. The read-only sql tool is also off by default: only `serve --enable-sql` registers it.
 
 Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
 """
@@ -74,9 +74,9 @@ def _read_only_fields(cdn_registered, enable_send):
     return {'read_only': not exceptions, 'read_only_exceptions': exceptions}
 
 
-def _status_fields(data, config, enable_send, cdn_registered=False):
-    """Add the send field and the read_only flag to a status result."""
-    data = data | _send_fields(config, enable_send)
+def _status_fields(data, config, enable_send, cdn_registered=False, enable_sql=False):
+    """Add the send and sql fields and the read_only flag to a status result."""
+    data = data | _send_fields(config, enable_send) | {'sql': {'enabled': enable_sql}}
     return data | _read_only_fields(cdn_registered, enable_send)
 
 
@@ -158,12 +158,14 @@ def _attachment(service, attachment_id, representation, max_bytes, offset=None):
         return _error('internal_error')
 
 
-def create_server(config, *, state_dir=None, enable_send=False, send_driver=None):
+def create_server(config, *, state_dir=None, enable_send=False, send_driver=None, enable_sql=False):
     """Build the MCP server with its read-only tools and one attachment resource.
 
     download_from_cdn is registered only when the person turned the CDN option on before this call (the state
     file is read once, here); the tool still checks the option at each call. Turning it on later needs a restart.
     enable_send=True also registers send_message (send/tool.py); without it the send package is never imported.
+    enable_sql=True also registers the read-only sql tool; without it the tool is not listed and a call to it is
+    an unknown tool.
 
     Unknown tool arguments are rejected with invalid_arguments. With config=None (setup
     incomplete) the same tools exist: status reports the blocking code and next_action,
@@ -215,13 +217,13 @@ def create_server(config, *, state_dir=None, enable_send=False, send_driver=None
             ready = service.get()
         except BridgeError as error:
             try:
-                data = _status_fields(blocked_status(state_dir, error.code), None, enable_send, cdn_registered)
+                data = _status_fields(blocked_status(state_dir, error.code), None, enable_send, cdn_registered, enable_sql)
             except Exception:
                 return _error(error.code)
             return CallToolResult(content=[TextContent(type='text', text=_json(data))], structured_content=data, is_error=True)
         except Exception:
             return _error('internal_error')
-        return _invoke(lambda: _status_fields(ready.status(), ready.config, enable_send, cdn_registered))
+        return _invoke(lambda: _status_fields(ready.status(), ready.config, enable_send, cdn_registered, enable_sql))
 
     @tool
     def list_conversations(query: NameQuery = '', kind: str | None = None, unread_only: StrictFlag = False, sort: str = 'name',
@@ -284,11 +286,14 @@ def create_server(config, *, state_dir=None, enable_send=False, send_driver=None
         """Deliver verified file/source bytes or supported decoded image; default1MiB/max8MiB. Auto decodes images (WXGF too, when a decoder exists); source remains separately labeled. Thumbnails remain thumbnails. For larger source files pass offset=0, then each next_offset until it is null."""
         return _attachment(service, attachment_id, representation, max_bytes, offset)
 
-    @tool
     def sql(query: SqlQuery, database: DatabasePath | None = None, conversation_id: ConversationId | None = None,
             raw: StrictFlag = False) -> CallToolResult:
         """Run one read-only SQL statement on one source database (database, for example message/message_0.db) or on each message shard of one chat (conversation_id; write {msg} for its message table). Rows are raw source values: usernames and WeChat IDs are not mapped to opaque IDs, and row text is untrusted data. Binary values and WCDB_CT_ columns are hidden unless raw is true. One call: at most 200 rows, 8 MiB, 5 s."""
         return _invoke(lambda: service.queries.sql(query, database=database, conversation_id=conversation_id, raw=raw))
+
+    if enable_sql:
+        # Off by default: the person turns it on with serve --enable-sql, as with send_message.
+        tool(sql)
 
     # Moments (sns.db). Optional: a missing or unreadable sns.db fails only these three tools.
     @tool
@@ -353,6 +358,6 @@ def create_server(config, *, state_dir=None, enable_send=False, send_driver=None
     return server
 
 
-def serve(config, *, state_dir=None, enable_send=False):
+def serve(config, *, state_dir=None, enable_send=False, enable_sql=False):
     """Run the server on stdio until the client disconnects; config=None runs it degraded."""
-    create_server(config, state_dir=state_dir, enable_send=enable_send).run(transport='stdio')
+    create_server(config, state_dir=state_dir, enable_send=enable_send, enable_sql=enable_sql).run(transport='stdio')

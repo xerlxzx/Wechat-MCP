@@ -19,9 +19,9 @@ And an experimental, untested CDN download can fetch a missing image or file
 from Tencent's servers. Read the caution in
 [Privacy and safety](#privacy-and-safety) first.
 
-One thing is on by default that you should know about: the `sql` tool. It can
-read any row of WeChat's databases, raw WeChat IDs, paths and media fields
-included.
+The `sql` tool is off by default. Add `--enable-sql` after `serve` to turn it
+on. It can read any row of WeChat's databases, raw WeChat IDs, paths and media
+fields included.
 
 > **Status: experimental.** v0.3.0 rewrote how the bridge reads WeChat: it now
 > reads WeChat's databases live at each call. It passes its synthetic test
@@ -458,8 +458,9 @@ sending on, it can send text messages through the WeChat app (see
 [Send messages (optional)](#send-messages-optional)). With the CDN download
 on, it can fetch a file from Tencent's CDN into the bridge's own private
 folder. It has no way to edit or delete a message, and no command that runs
-shell commands for the assistant. The `sql` tool runs one read-only database
-query and can read any row, raw WeChat IDs, paths and media fields included.
+shell commands for the assistant. The `sql` tool, which you turn on with
+`serve --enable-sql`, runs one read-only database query and can read any row,
+raw WeChat IDs, paths and media fields included.
 The one-time setup is different: it runs a modified copy of WeChat, as
 described below.
 
@@ -757,7 +758,7 @@ The state directory defaults to `~/Library/Application Support/WechatBridge`
 | `archive-refresh`, `archive-status`, `archive-watch`, `search-index` | Removed in v0.3.0; each prints `command_removed` with a hint |
 | `search QUERY [--limit N]` | Print matching message excerpts, read live through WeChat's text index, or from the message tables when the index cannot be read |
 | `sql QUERY (--database PATH \| --conversation-id ID) [--raw]` | Run one read-only SQL statement on the source databases and print the raw rows; see [docs/mcp.md](docs/mcp.md#sql) |
-| `serve [--enable-send]` | Run the MCP server over stdio; `--enable-send` adds `send_message` (off by default); the v0.2.0 flag `--no-watch` is accepted and ignored |
+| `serve [--enable-send] [--enable-sql]` | Run the MCP server over stdio; `--enable-send` adds `send_message` and `--enable-sql` adds `sql` (both off by default); the v0.2.0 flag `--no-watch` is accepted and ignored |
 | `send-message --conversation-id ID --enable-send` | Send one text message from stdin through WeChat after you type the chat's display name and `send` in the terminal |
 | `send-unblock --conversation-id ID` | Allow sends to a chat again after an `unconfirmed` send, after you type `unblock` |
 | `ui-automation on\|off\|status\|probe [--mode background\|focus\|offspace] [--offspace]` | Turn the optional WeChat-opening helper on or off (off by default); `background` and `offspace` never take focus; on WeChat 4.2, or with WeChat on another Space, use `--mode offspace`; `probe` is a read-only diagnostic, and `probe --offspace` reads the windows that the `offspace` path uses |
@@ -781,14 +782,17 @@ again. The MCP server keeps a build going between calls.
 
 ### MCP tools
 
-By default the server lists 15 tools: `status`, `list_conversations`,
+By default the server lists 14 tools: `status`, `list_conversations`,
 `list_contacts`, `get_group`, `search_messages`, `get_messages`,
 `recent_messages`, `get_context`, `list_attachments`,
-`list_missing_attachments`, `get_attachment`, `sql`, `list_moments`,
-`get_moment` and `list_moment_notifications`. The three Moments tools read
-posts and notifications from `sns/sns.db`.
+`list_missing_attachments`, `get_attachment`, `list_moments`, `get_moment`
+and `list_moment_notifications`. The three Moments tools read posts and
+notifications from `sns/sns.db`.
 
-Two optional tools bring the total to at most 17. The experimental
+Three optional tools bring the total to at most 17. With
+`serve --enable-sql`, the server also lists the read-only `sql` tool. It runs
+one SQL statement that the assistant writes and returns raw rows, WeChat IDs
+included; see [docs/mcp.md](docs/mcp.md#sql). The experimental
 `download_from_cdn` is untested and off by default (DANGER). The server only
 lists it if the option was on when the server started, so restart `serve`
 after `enable-cdn-download`. See the caution in

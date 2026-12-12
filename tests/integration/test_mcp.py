@@ -12,7 +12,7 @@ from tests.integration.test_mcp_service import service_case
 from tests.support.images import png
 
 TOOLS = {'status', 'list_conversations', 'list_contacts', 'get_group', 'search_messages',
-         'get_messages', 'get_context', 'list_attachments', 'list_missing_attachments', 'get_attachment', 'sql'}
+         'get_messages', 'get_context', 'list_attachments', 'list_missing_attachments', 'get_attachment'}
 # Unread counts, recency and recent_messages.
 TOOLS |= {'recent_messages'}
 # Moments.
@@ -81,6 +81,27 @@ def test_official_client_in_memory_exercises_all_tools_and_binary_resources(tmp_
     async def scenario():
         async with Client(create_server(case.config)) as client:
             await exercise(client)
+    asyncio.run(scenario())
+
+
+def test_sql_tool_is_listed_only_when_the_server_starts_with_enable_sql(tmp_path):
+    from wechat_bridge.mcp.server import create_server
+    case, _ = service_case(tmp_path)
+    call = {'query': 'SELECT 1 AS n', 'database': 'contact/contact.db'}
+    async def scenario():
+        async with Client(create_server(case.config)) as client:
+            assert 'sql' not in {t.name for t in (await client.list_tools()).tools}
+            assert (await client.call_tool('status', {})).structured_content['sql'] == {'enabled': False}
+            refused = await client.call_tool('sql', call)
+            assert refused.is_error and refused.structured_content == {'error': 'invalid_arguments', 'next_action': 'fix_request'}
+        async with Client(create_server(case.config, enable_sql=True)) as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            assert set(tools) == TOOLS | {'sql'}
+            assert tools['sql'].annotations.read_only_hint and not tools['sql'].annotations.destructive_hint
+            status = (await client.call_tool('status', {})).structured_content
+            assert status['sql'] == {'enabled': True} and status['read_only'] is True
+            result = await client.call_tool('sql', call)
+            assert not result.is_error and result.structured_content['results'][0]['rows'] == [{'n': 1}]
     asyncio.run(scenario())
 
 

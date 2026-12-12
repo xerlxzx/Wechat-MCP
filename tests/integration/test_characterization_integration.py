@@ -21,7 +21,7 @@ def test_tool_input_schema_bounds_are_pinned(tmp_path):
     case, _ = service_case(tmp_path)
 
     async def scenario():
-        async with Client(create_server(case.config)) as client:
+        async with Client(create_server(case.config, enable_sql=True)) as client:
             return {t.name: t.input_schema for t in (await client.list_tools()).tools}
 
     schemas = asyncio.run(scenario())

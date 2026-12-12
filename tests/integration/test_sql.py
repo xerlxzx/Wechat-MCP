@@ -317,7 +317,7 @@ def test_mcp_tool_returns_rows_and_refusal_codes(account):
     from wechat_bridge.mcp.server import create_server
 
     async def scenario():
-        async with Client(create_server(account)) as client:
+        async with Client(create_server(account, enable_sql=True)) as client:
             tool = next(t for t in (await client.list_tools()).tools if t.name == "sql")
             assert tool.annotations.read_only_hint and not tool.annotations.destructive_hint
             ok = await client.call_tool("sql", {"query": "SELECT username FROM SessionTable ORDER BY username",
