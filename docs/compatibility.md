@@ -107,8 +107,8 @@ path and the database salt. On an unlisted build the tools skip that shard and
 read the others. Each result then carries `key_coverage_incomplete: true`, and
 a lookup that misses returns `key_coverage_incomplete`, not a definite
 `*_not_found`. The messages in the skipped shard stay unseen until a project
-update lists the build. Setup is not validated on an unlisted build, so it is
-the only way to add the key and you should not run it there. When a core
+update lists the build. Setup is the only way to add the key, but it is not
+validated on an unlisted build, so do not run it there. When a core
 database or every message shard has no key, the tools return
 `unsupported_build` with the reason `key_coverage_incomplete`.
 

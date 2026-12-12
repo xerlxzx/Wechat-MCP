@@ -7,7 +7,8 @@ removed the private archive that v0.2.0 kept; `archive-remove`
 
 The bridge is read-only unless sending (`enable-send` in a terminal and
 `serve --enable-send`) or the experimental CDN download
-(`enable-cdn-download`) is on. Both are off by default. The send path in `send/` drives the WeChat app through
+(`enable-cdn-download`) is on. Both are off by default. The send path in
+`send/` drives the WeChat app through
 Accessibility. The CDN download in `attachments/cdn.py` reaches Tencent's CDN
 and writes a new file. The `sql` tool is off by default (`serve --enable-sql`
 turns it on). It can read any row of the source databases, with raw WeChat
