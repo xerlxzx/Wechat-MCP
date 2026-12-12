@@ -6,6 +6,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-12
+
 This release hardens the bridge. It closes a `sql` denial of service, puts
 the `sql` tool and sending behind explicit switches, makes setup safe to
 interrupt, and makes several silent gaps visible. It is still experimental.
@@ -658,7 +660,8 @@ Known limitations).
 - The bridge supports the tested WeChat line and fails closed on other builds
   with `unsupported_build`.
 
-[Unreleased]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.2.0...v0.3.0
 [0.2.1]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.2.0...v0.2.1
