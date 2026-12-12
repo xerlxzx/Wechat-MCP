@@ -133,7 +133,9 @@ def test_verify_keys_success_needs_no_archive(tmp_path, capsys, monkeypatch):
 def test_verify_keys_incomplete_coverage_asks_for_setup_consent(tmp_path, source_root, capsys, monkeypatch):
     from wechat_bridge.core.config import create_config
     from wechat_bridge.cli import main
+    from wechat_bridge.source.discovery import discover
     cfg = create_config(tmp_path / "state", source_root)
+    discover(cfg)   # Keys only ever exist after the first discover wrote inventory.json.
     (cfg.state_dir / "keys.json").write_text("{}")
     _stub_verify(monkeypatch, False)
     assert main(["--state-dir", str(cfg.state_dir), "verify-keys"]) == 2

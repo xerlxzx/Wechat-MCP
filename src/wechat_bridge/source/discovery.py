@@ -1,10 +1,12 @@
 """Discover database identities without reading messages."""
 from dataclasses import dataclass, field
 import copy
+import os
 from pathlib import Path
 import re
 import itertools
 import uuid
+from uuid import UUID
 
 from ..core.config import Config, read_private_json, write_private_json, reject_symlinks, state_lock
 from ..core.errors import BridgeError
@@ -51,18 +53,63 @@ def source_path(db: SourceDb, config: Config) -> Path:
     return path
 
 
+SALT_HEX = re.compile(r"[0-9a-f]{32}")
+
+
+def _uuid_text(value) -> bool:
+    try:
+        return isinstance(value, str) and str(UUID(value)) == value
+    except ValueError:
+        return False
+
+
+def _valid_row(row) -> bool:
+    """One registry row: the fields discover and key publication read, with their types."""
+    identity = row.get("file_identity") if isinstance(row, dict) else None
+    return (isinstance(row, dict) and isinstance(row.get("database_id"), str) and row["database_id"] != ""
+            and isinstance(row.get("salt_hex"), str) and SALT_HEX.fullmatch(row["salt_hex"]) is not None
+            and isinstance(identity, list) and len(identity) == 2
+            and all(type(part) is int for part in identity)
+            and isinstance(row.get("replaced", False), bool))
+
+
+def load_registry(config: Config):
+    """inventory.json, or a new registry with a new account_id when no keys exist yet; never a silent reset.
+
+    The account_id and every database_id come from this file, and saved keys are bound
+    to them. A new account_id while keys.json exists would change every ID and orphan
+    every key, so it is refused. Returns (registry, None) for a new one and
+    (registry, registry) otherwise. Raises inventory_missing, invalid_inventory or a
+    private-state error (unsafe_state_path, private_permissions, state_too_large).
+    """
+    path = config.state_dir / "inventory.json"
+    if not os.path.lexists(path):
+        if os.path.lexists(config.state_dir / "keys.json"):
+            raise BridgeError("inventory_missing")
+        return {"version": 1, "account_id": str(uuid.uuid4()), "databases": {}}, None
+    try:
+        registry = read_private_json(path)
+    except BridgeError as error:
+        if error.code == "invalid_private_state":
+            raise BridgeError("invalid_inventory") from None
+        raise
+    rows = registry.get("databases") if isinstance(registry, dict) else None
+    if (not isinstance(registry, dict) or registry.get("version") != 1 or not _uuid_text(registry.get("account_id"))
+            or not isinstance(rows, dict) or not all(isinstance(k, str) and _valid_row(v) for k, v in rows.items())):
+        raise BridgeError("invalid_inventory")
+    return registry, copy.deepcopy(registry)
+
+
 def discover(config: Config) -> Inventory:
     """Scan db_storage (at most 4096 entries), read each 16-byte salt and update the ID registry.
 
     Reads no message content; inventory.json is written only when it changes. Raises source_unreadable, source_symlink,
-    source_inventory_limit or source_header_invalid.
+    source_inventory_limit, source_header_invalid, inventory_missing or invalid_inventory.
     """
     try:
         with state_lock(config):
             registry_path = config.state_dir / "inventory.json"
-            registry = read_private_json(registry_path) if registry_path.exists() else {
-                "version": 1, "account_id": str(uuid.uuid4()), "databases": {}}
-            original = copy.deepcopy(registry) if registry_path.exists() else None
+            registry, original = load_registry(config)
             root = config.account_root / "db_storage"
             reject_symlinks(root, "source_symlink")
             if not root.is_dir():
