@@ -50,7 +50,7 @@ jobs:
         run: uv sync --locked
 
       - name: Run tests
-        run: uv run pytest -q -rs 2>&1 | tee pytest.log
+        run: uv run pytest -q -n auto -rs 2>&1 | tee pytest.log
 
       # Only the opt-in LLDB tests may skip. Any other skip fails the job.
       - name: Check for skipped tests
