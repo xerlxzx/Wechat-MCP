@@ -53,14 +53,14 @@ def _d(text):
 
 # Argument descriptions shared by several tools.
 LIMIT = _d('Items per page.')
-CURSOR = _d('next_cursor of the previous page of this same call.')
-START = _d('Earliest time, ISO-8601 with a timezone, for example 2026-01-31T09:00:00+08:00.')
+CURSOR = _d('Previous page\'s next_cursor.')
+START = _d('Earliest time, ISO-8601 with a timezone.')
 END = _d('Latest time, ISO-8601 with a timezone.')
 MESSAGE_TYPE = _d('Only this type: text, image, file, reply, voice, video, system, pat or unsupported.')
-SENDER = _d('Only this sender: a full contact_ ID from list_contacts or a page\'s ids table.')
-CONVERSATION = _d('A full conversation_ ID from list_conversations or a page\'s ids table.')
-IN_CONVERSATION = _d('Only this conversation: a full conversation_ ID from list_conversations or a page\'s ids table.')
-DETAIL = _d('compact: items carry page aliases (c1, u1) for IDs, listed in the page\'s ids table; no source block. full: every field.')
+SENDER = _d('Only this sender: a full contact_ ID.')
+CONVERSATION = _d('A full conversation_ ID.')
+IN_CONVERSATION = _d('Only this conversation: a full conversation_ ID.')
+DETAIL = _d('compact or full (every field).')
 
 
 CDN_INSTRUCTIONS = 'The experimental download_from_cdn tool reaches the network and writes a file; it is untested and exists only because the person turned it on in a terminal before this server started. '
