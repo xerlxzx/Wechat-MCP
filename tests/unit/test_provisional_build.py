@@ -541,6 +541,9 @@ def test_tool_results_carry_provisional_only_on_the_provisional_path(monkeypatch
     from wechat_bridge.adapters import wechat_4_1
     from wechat_bridge.mcp import server, service
     monkeypatch.setattr(wechat_4_1, "open_adapter", lambda config, **kw: SimpleNamespace(version=version))
-    reply = server._invoke(lambda: (service._open_adapter(None), {"items": []})[1])
-    assert ("provisional" in reply.structured_content) is expected
-    assert reply.structured_content.get("provisional", True) is True
+    # The live layer reports the adapter that serves each call (on_call): one it opened, then the same one kept.
+    kept = service._open_adapter(None)
+    for _ in range(2):
+        reply = server._invoke(lambda: (service._count_unreadable(kept), {"items": []})[1])
+        assert ("provisional" in reply.structured_content) is expected
+        assert reply.structured_content.get("provisional", True) is True
