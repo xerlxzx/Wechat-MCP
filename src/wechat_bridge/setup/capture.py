@@ -13,7 +13,7 @@ from ..source.discovery import discover
 from ..source.keys import (SECRET_MAX_BYTES, KeyEntry, KeyManifest, confirm_master_secret,
                            publish_verified_manifest, save_master_secret, verify_keys)
 from .prepare import SetupPlan, fingerprint, require_validated_build, update_journal
-from .recovery import recover_setup, scrub_master_secrets
+from .recovery import recover_setup_holding_lock, scrub_master_secrets
 from .lock import setup_lock, check_active_plan
 
 @dataclass(frozen=True)
@@ -175,7 +175,7 @@ def _run_capture(plan: SetupPlan, *, backend=None, guard: SignalGuard | None = N
         except (BridgeError, OSError):
             status = "journal_write_failed"
         finally:
-            recovered = recover_setup(plan, backend=backend)
+            recovered = recover_setup_holding_lock(plan, backend=backend)
     return CaptureResult(status, recovered.status, recovered.key_copies_removed)
 
 

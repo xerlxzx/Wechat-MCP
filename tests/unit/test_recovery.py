@@ -53,3 +53,20 @@ def test_unknown_process_inspection_does_not_prove_exit(tmp_path, monkeypatch):
         raise subprocess.TimeoutExpired('ps', 5)
     monkeypatch.setattr(subprocess, 'run', unavailable)
     assert SystemBackend().stop_owned(plan) is False
+
+
+def test_recovery_refuses_while_another_caller_holds_the_setup_lock(tmp_path):
+    # A recover in a second terminal must not delete the key copies or the copy while setup runs.
+    import pytest
+    from wechat_bridge.core.errors import BridgeError
+    from wechat_bridge.setup.lock import setup_lock
+    from wechat_bridge.setup.recovery import recover_setup
+    plan, backend, _ = prepared(tmp_path)
+    backend.running = False
+    backend.copy_bundle(backend.app, plan.copy_path)
+    with setup_lock(plan.config):
+        with pytest.raises(BridgeError) as raised:
+            recover_setup(plan, backend=backend)
+    assert raised.value.code == "setup_busy"
+    assert plan.copy_path.exists()
+    assert backend.stopped == []
