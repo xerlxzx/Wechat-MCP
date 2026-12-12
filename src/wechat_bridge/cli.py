@@ -94,6 +94,12 @@ def error_action(code: str, state_dir: Path, command: str | None = None, reason:
     return action
 
 
+def setup_plan_pending(state_dir: Path) -> tuple[bool, str | None]:
+    """(True, plan ID or None) while a setup plan waits for recovery; never raises."""
+    from .setup.lock import active_plan
+    return active_plan(state_dir)
+
+
 def with_setup_plan(result: dict, state_dir: Path, plan_id: str | None = None) -> dict:
     """Add setup_plan_id when next_action is run_setup_recover, so the person can run `setup recover`.
 

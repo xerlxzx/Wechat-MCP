@@ -257,3 +257,28 @@ def test_a_real_signal_from_another_process_still_recovers(tmp_path, number):
     assert out.split() == ["cancelled", "recovered", "True"]
     assert not any(os.path.lexists(directory / name) for name in KEY_COPIES + ("WeChat-trial.app", "WeChat.disabled"))
     assert not (directory.parent / "active.json").exists()
+
+
+async def _call(server, name, arguments):
+    from mcp import Client
+    async with Client(server) as client:
+        return (await client.call_tool(name, arguments)).structured_content
+
+
+def test_a_tool_error_that_would_ask_for_setup_names_the_plan_to_recover(tmp_path):
+    from wechat_bridge.mcp.server import create_server
+    plan, _, _ = prepared(tmp_path)   # no keys.json yet: every tool needs setup
+    server = create_server(plan.config)
+    assert asyncio.run(_call(server, "list_conversations", {}))["next_action"] in (
+        "ask_user_consent_for_setup", "wait_for_project_update")
+    leave_active(plan)
+    result = asyncio.run(_call(server, "list_conversations", {}))
+    assert result == {"error": "setup_required", "next_action": "run_setup_recover", "setup_plan_id": plan.plan_id}
+
+
+def test_a_tool_error_without_a_setup_step_keeps_its_action(tmp_path):
+    from wechat_bridge.mcp.server import create_server
+    plan, _, _ = prepared(tmp_path)
+    leave_active(plan)
+    result = asyncio.run(_call(create_server(plan.config), "get_message", {"message_id": "not-an-id"}))
+    assert result["next_action"] != "run_setup_recover" and "setup_plan_id" not in result

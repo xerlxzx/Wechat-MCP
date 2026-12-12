@@ -63,6 +63,19 @@ def blocked_status(state_dir, code: str) -> dict:
             'source': 'local_mac_history', 'read_only': True, 'environment': doctor(state_dir)}
 
 
+def error_fields(code: str, reason: str | None = None, state_dir=None) -> dict:
+    """error, next_action and, while a setup plan waits for recovery, setup_plan_id for one tool error.
+
+    With state_dir, an action that would ask for setup becomes run_setup_recover while a plan is active.
+    """
+    if state_dir is not None and for_error(code, reason=reason) in ('ask_user_consent_for_setup', 'run_setup_recover'):
+        from ..cli import setup_plan_pending
+        pending, plan_id = setup_plan_pending(state_dir)
+        if pending:
+            return {'error': code, 'next_action': 'run_setup_recover', 'setup_plan_id': plan_id}
+    return {'error': code, 'next_action': error_action(code, reason)}
+
+
 def error_action(code: str, reason: str | None = None) -> str:
     """next_action of one tool error and its reason; setup is never suggested on a build that setup refuses."""
     action = for_error(code, reason=reason)

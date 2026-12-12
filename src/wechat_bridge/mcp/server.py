@@ -19,7 +19,7 @@ from ..core.config import load_config
 from ..core.errors import BridgeError
 from ..core.limits import DEFAULT_RECORDS, MAX_RECORDS, MAX_CONTEXT_NEIGHBORS, MAX_QUERY_CHARACTERS
 from ..core.serialize import compact_json
-from .service import ToolService, DEFAULT_CONTENT_BYTES, MAX_CONTENT_BYTES, blocked_status, error_action
+from .service import ToolService, DEFAULT_CONTENT_BYTES, MAX_CONTENT_BYTES, blocked_status, error_fields
 
 MAX_METADATA_WIRE = 1048576
 MAX_BINARY_WIRE = 12582912
@@ -84,9 +84,19 @@ def _json(value):
     return compact_json(value)
 
 
+# The state folder of the server this process runs (serve starts one), so a tool error can name a setup
+# plan that waits for recovery. create_server sets it.
+_STATE_DIR = [None]
+
+
 def _error(code, tool=None, *, reason=None):
-    # Error replies carry the code, its redacted reason and its next_action only, never source text.
-    data = {'error': code, 'next_action': error_action(code, reason)} | ({'reason': reason} if reason else {})
+    # Error replies carry the code, its redacted reason and its next_action only, never source text,
+    # plus setup_plan_id when the next step is recovery of a setup plan.
+    try:
+        data = error_fields(code, reason, _STATE_DIR[0])
+    except Exception:
+        data = error_fields(code, reason)
+    data |= ({'reason': reason} if reason else {})
     if tool == 'download_from_cdn':
         from ..attachments.cdn import WARNING
         data['warning'] = WARNING
@@ -172,6 +182,7 @@ def create_server(config, *, state_dir=None, enable_send=False, send_driver=None
     and every other tool returns that code.
     """
     state_dir = config.state_dir if config is not None else state_dir
+    _STATE_DIR[0] = state_dir
     service = _LazyService(config, state_dir)
     allowed_arguments = {}
     cdn_registered = config is not None and cdn_download_enabled(config)
