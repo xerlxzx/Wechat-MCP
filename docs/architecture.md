@@ -198,7 +198,9 @@ holder leaves no stale lock.
   points at the source closes the adapter and all its connections, so a retry
   opens every file again. So a new shard, a new table or a replaced database is
   seen before the call reads. Message data needs no check: each read
-  transaction sees the latest commit. Caches live in memory only. While the
+  transaction sees the latest commit. Caches of message data live in memory
+  only; the schema of each database (table names and definitions, no message
+  data) is saved in `adapter-schemas.json`. While the
   server runs, the kept adapter holds the verified keys, and SQLCipher holds key
   material in its open connections.
   A cache hit is a candidate: the row is decoded and its ID computed again

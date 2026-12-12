@@ -120,7 +120,8 @@ into a second store. Up to v0.2.0 an import step filled a private archive;
   version of every open connection). A difference, or a database that the open
   found busy or unreadable, opens a fresh adapter, so a
   new shard, a new table or a replaced database is seen before the call reads.
-  Caches live in memory only, keyed by database file signatures. Search reads
+  Caches of message data live in memory only, keyed by database file
+  signatures; the saved schemas hold no message data. Search reads
   WeChat's own text index (`message_fts.db`) and confirms each hit on the
   decoded text after NFKC normalization and case folding. Before Python reads
   an index row, SQL keeps only the rows that hold a literal form of one query

@@ -109,7 +109,8 @@ new agent session) to get the tool. It still checks the option at each call.
 Unknown arguments return `invalid_arguments`, as do SDK argument-validation
 failures (the caller's rejected value is not echoed). Opaque IDs have the form
 `<kind>_<hex>`: 64 hex characters for contact, conversation and moment IDs, and
-74 to 160 for message and attachment IDs. A message or attachment ID from
+74 to 92 for message IDs and 76 to 126 for attachment IDs (the input schema
+accepts 64 to 160). A message or attachment ID from
 v0.3 or earlier (64 hex characters) returns `invalid_id` with the reason
 `id_from_older_version`; read the message or attachment again to get its
 current ID. See [IDs](#ids).

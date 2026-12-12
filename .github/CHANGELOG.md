@@ -17,8 +17,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   IDs again after the upgrade.
 - `list_attachments` lists the newest message first, then attachment ID. A
   later page reads only the message tables near its place. Messages with the
-  same time can come in another order in `recent_messages` and search
-  results, because the order of equal times follows the new IDs. On the synthetic
+  same time can come in another order in `get_messages`, `recent_messages`,
+  `list_missing_attachments` and search results, because the order of equal
+  times follows the new IDs. On the synthetic
   account the first page took 1.8 s instead of 5.0 s, a lookup by attachment
   ID 0.35 s instead of 4.9 s, and 40 pages 3.9 s instead of 8.2 s.
 - On a large account, any page of `list_attachments` without `message_id`
@@ -41,11 +42,22 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   a compact shape by default: conversation and sender IDs are written once per
   page under short aliases (`c1`, `u1`) in the page's `ids` table, and the
   per-item `source` block is left out. `conversation_names` maps each
-  conversation alias to its display name. `detail: "full"` returns the 0.3
-  shape. Pass full IDs to tools, never aliases.
-- Every tool error also carries a fixed `message` and a `fix_command`.
+  conversation alias to its display name, and the page carries
+  `content_trust: "untrusted_external"` because those names are external
+  text. `detail: "full"` returns the 0.3 shape. Pass full IDs to tools, never
+  aliases.
+- Every tool error also carries a fixed `message`, and a `fix_command` when a
+  terminal command fixes the state. An error reply is about 55 to 140 bytes
+  larger than in 0.3.2. `send_disabled` names both `wechat-bridge enable-send`
+  and `serve --enable-send`.
 - Every tool argument has a description in the input schema. The schemas no
-  longer carry the `title` that the SDK made from each argument name.
+  longer carry the `title` that the SDK made from each argument name. A rule
+  that links two arguments (for example `before` + `after` at most 100) is
+  stated at each of them. The `tools/list` reply is about 15.2 KB instead of
+  12.4 KB in 0.3.2; about 1.1 KB of the difference is the `detail` argument.
+- Message and attachment IDs are longer than in 0.3 (74 to 92 and 76 to 126
+  hex characters instead of 64), so a page of 50 attachments is about 6%
+  larger.
 - `list_moments` returns 20 posts per page by default instead of 50, and
   `status.limits` reports it as `moments_default_records`. A `list_moments`
   cursor from 0.3 that was made without `limit` returns `invalid_cursor`.
@@ -120,6 +132,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   account the first call took 0.42 s instead of 0.59 s, an oldest-first page
   of a large chat 51 ms instead of 72 ms, and the peak memory of the server
   was 10 to 17 MB lower.
+
+- A read returns each row from SQLite as one JSON value instead of one call
+  for each cell. Values, types, order and limits are the same; a row over the
+  size limit, invalid text or a statement error is read again cell by cell.
+  The `sql` tool keeps the cell path.
+- `send_message` and `wechat-bridge reveal` close their database connections
+  after the one read they need, before the Accessibility steps run.
+- The source distribution lists its content explicitly, so a local file in
+  the checkout cannot enter it. `scripts/check_sdist.py` builds it and fails
+  when it holds a file that git does not track.
 
 ### Fixed
 
