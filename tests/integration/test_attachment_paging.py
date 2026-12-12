@@ -95,10 +95,10 @@ def test_a_newer_message_between_pages_leaves_the_cursor_where_it_was(tmp_path, 
     assert repository.list_attachments(limit=1)["items"][0]["attachment_id"] not in {i["attachment_id"] for i in complete}
 
 
-def follow(repository, first):
+def follow(repository, first, limit=2):
     items, results, result = [], [], first
     while result["next_cursor"] is not None:
-        result = repository.list_attachments(limit=2, cursor=result["next_cursor"])
+        result = repository.list_attachments(limit=limit, cursor=result["next_cursor"])
         items += result["items"]
         results.append(result)
     return items, results
@@ -137,3 +137,52 @@ def test_a_cursor_of_another_shape_is_invalid_cursor(tmp_path, monkeypatch, last
     _, repository = tied_case(tmp_path, monkeypatch)
     token = encode_live_cursor(repository._key, binding("attachments", ATTACHMENTS, 50), last)
     assert code(lambda: repository.list_attachments(limit=50, cursor=token)).code == "invalid_cursor"
+
+
+def opened_tables(monkeypatch):
+    """Record (relative path, table) of every attachment-key read that list_attachments opens."""
+    from wechat_bridge.adapters.wechat_4_1 import Wechat41Adapter
+    real, opened = Wechat41Adapter.message_keys, []
+
+    def counted(self, schema, table, **arguments):
+        opened.append((schema.relative_path, table))
+        return real(self, schema, table, **arguments)
+    monkeypatch.setattr(Wechat41Adapter, "message_keys", counted)
+    return opened
+
+
+def test_a_deep_page_opens_only_the_tables_that_can_reach_it(tmp_path, monkeypatch):
+    _, repository = tied_case(tmp_path, monkeypatch)
+    complete = repository.list_attachments(limit=200)["items"]
+    opened = opened_tables(monkeypatch)
+    first = repository.list_attachments(limit=1)
+    assert ("message/message_1.db", TABLE) in opened  # the first page opens every table
+    opened.clear()
+    rest, _ = follow(repository, first, limit=1)
+    assert without_times(first["items"] + rest) == without_times(complete)
+    # The second shard's room table holds no attachment, so no later page opens it again.
+    assert set(opened) == {("message/message_0.db", TABLE), ("message/message_0.db", DIRECT_TABLE)}
+
+
+def test_a_write_to_a_shard_between_pages_drops_its_kept_heads(tmp_path, monkeypatch):
+    cfg, repository = tied_case(tmp_path, monkeypatch)
+    first = repository.list_attachments(limit=1)
+    # An older image arrives in a table whose head is kept, below the first page.
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES(6,2006,3,1,1700000450,'<msg><img /></msg>',0)")
+    complete = repository.list_attachments(limit=200)["items"]
+    rest, _ = follow(repository, first, limit=1)
+    assert without_times(first["items"] + rest) == without_times(complete)
+
+
+def test_a_kept_head_that_a_row_overtakes_unseen_is_source_changed_once(tmp_path, monkeypatch):
+    from wechat_bridge.search import live
+    cfg, repository = tied_case(tmp_path, monkeypatch)
+    monkeypatch.setattr(live, "file_signature", lambda adapter, relatives: "unchanged")
+    first = repository.list_attachments(limit=1)
+    assert message_time(repository, first["items"][0]["message_id"]) == "2023-11-14T22:21:40+00:00"
+    # Written under an unchanged signature, between the direct table's kept head (1700000400) and the page.
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES(6,2006,3,1,1700000450,'<msg><img /></msg>',0)")
+    assert code(lambda: repository.list_attachments(limit=1, cursor=first["next_cursor"])).code == "source_changed"
+    complete = repository.list_attachments(limit=200)["items"]
+    rest, _ = follow(repository, first, limit=1)
+    assert without_times(first["items"] + rest) == without_times(complete)

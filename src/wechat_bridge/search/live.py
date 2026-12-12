@@ -651,6 +651,87 @@ class LiveRepository:
             flush()
         return selected, None
 
+    def _heads(self, adapter, relatives):
+        """The kept attachment-key heads of the named shards, {relative: {table: head}}; a changed shard starts empty.
+
+        A head (next, upto, emitted) of one table says: at or below upto, its newest attachment-type key has the
+        sort of the largest value in emitted at or below the new start, else next (None: no key). The record is
+        only as good as the shard's stat signature, so a write to the shard drops it.
+        """
+        kept = self._caches.setdefault('attachment_heads', {})
+        for relative in relatives:
+            signature = file_signature(adapter, (relative,))
+            if relative not in kept or kept[relative][0] != signature:
+                kept[relative] = (signature, {})
+        return {relative: kept[relative][1] for relative in relatives}
+
+    def _head_groups(self, adapter, streams, start, after_id, heads, **filters):
+        """_groups newest first over attachment-type keys, opening only the tables whose kept head can reach the scan.
+
+        A table opens when its bound (the kept head, or unknown) is the largest left, so a deep page reads the few
+        tables near its place instead of the head of every table. The first page (start None) opens every table.
+        After the scan, each opened table keeps its next key and the keys it gave (_heads).
+        """
+        ids = adapter.identities.self_ids
+        unknown = math.inf
+
+        def bound(schema, table):
+            head = heads[schema.relative_path].get(table) if start is not None else None
+            if head is None or start > head[1]:
+                return unknown
+            return next((sort for sort in head[2] if sort <= start), head[0])
+        heap, opened, emitted = [], {}, {}
+        for index, (schema, table, _) in enumerate(streams):
+            limit = bound(schema, table)
+            if limit is not None:
+                heap.append((-limit, 0, index, None))
+        heapq.heapify(heap)
+
+        def keys():
+            # Each key is recorded and its table's next key pushed before it is yielded, so the heap and emitted
+            # are complete at every yield, where the scan can stop.
+            while heap:
+                negative, verified, index, key = heapq.heappop(heap)
+                schema, table, senders = streams[index]
+                if not verified:
+                    found = adapter.message_keys(schema, table, descending=True, start=start, senders=senders, **filters)
+                    opened[index] = iter(found)
+                    emitted[index] = []
+                else:
+                    emitted[index].append(key[0])
+                following = next(opened[index], None)
+                if following is not None:
+                    if not verified and -negative != unknown and following[0] > -negative:
+                        # A kept head below a key that exists: the shard changed under the same signature.
+                        self._caches.pop('attachment_heads', None)
+                        raise BridgeError('source_changed')
+                    heapq.heappush(heap, (-following[0], 1, index, (following[0], schema.database_id, table, following[1])))
+                if verified:
+                    yield key
+
+        def keep():
+            upto = unknown if start is None else start
+            following = {index: key[0] for _, verified, index, key in heap if verified}
+            for index in opened:
+                schema, table, _ = streams[index]
+                heads[schema.relative_path][table] = (following.get(index), upto, tuple(sorted(set(emitted[index]), reverse=True)))
+        try:
+            for sort, keyed in groupby(keys(), key=lambda k: k[0]):
+                group = []
+                for _, database_id, table, local_id in keyed:
+                    group.append((ids.message(database_id, table, local_id), database_id, table, local_id))
+                    if len(group) > MAX_TIE_GROUP:
+                        raise BridgeError('timeline_tie_limit')
+                group.sort(reverse=True)
+                if after_id is not None and sort == start:
+                    group = [k for k in group if k[0] < after_id]
+                if group:
+                    yield sort, group
+        except GeneratorExit:
+            keep()  # stopped at a yield: the record is complete
+            raise
+        keep()
+
     def _groups(self, adapter, streams, *, descending=False, start=None, after_id=None, **filters):
         """Yield (sort, [(message_id, database_id, table, local_id), ...]) over (schema, table, senders) streams.
 
@@ -1055,7 +1136,9 @@ class LiveRepository:
                 tables = [(s, t, None) for s, t in adapter.all_message_tables() if t in people['tables']]
                 start = last[0] if last else None
                 picked = []
-                for sort, group in self._groups(adapter, tables, descending=True, start=start, type_sql=ATTACHMENT_TYPE_SQL):
+                heads = self._heads(adapter, {s.relative_path for s, _, _ in tables})
+                groups = self._head_groups(adapter, tables, start, None, heads, type_sql=ATTACHMENT_TYPE_SQL)
+                for sort, group in groups:
                     decoded = self._decode(adapter, people, [k[1:] for k in group])
                     found = []
                     for key in group:
@@ -1072,6 +1155,7 @@ class LiveRepository:
                     if budget.soft_expired() and sort != start:
                         scan_point = [sort, AFTER_ATTACHMENTS]
                         break
+                groups.close()
                 refs = [ref for _, ref in picked[:limit + 1]]
                 if len(picked) > limit:
                     scan_point, cursor_key = None, [picked[limit - 1][0], picked[limit - 1][1].attachment_id]
@@ -1107,7 +1191,9 @@ class LiveRepository:
                 tables = [(s, t, None) for s, t in adapter.all_message_tables() if t in people['tables']]
             start = last[0] if last else None
             selected, scan_point = [], None
-            for sort, group in self._groups(adapter, tables, descending=True, start=start, type_sql=ATTACHMENT_TYPE_SQL):
+            heads = self._heads(adapter, {s.relative_path for s, _, _ in tables})
+            groups = self._head_groups(adapter, tables, start, None, heads, type_sql=ATTACHMENT_TYPE_SQL)
+            for sort, group in groups:
                 decoded = self._decode(adapter, people, [k[1:] for k in group])
                 refs = []
                 for key in group:
@@ -1127,6 +1213,7 @@ class LiveRepository:
                 if budget.soft_expired() and sort != start:
                     scan_point = [sort, AFTER_ATTACHMENTS]
                     break
+            groups.close()
             self._keep_hardlinks(adapter, hardlinks)
             items = []
             for _, ref, message in selected[:limit]:
