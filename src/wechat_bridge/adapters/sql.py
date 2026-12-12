@@ -270,9 +270,10 @@ def _run_jobs(config, jobs, deadline):
     return found
 
 
-# The child runs the package this module was loaded from, with no site or environment changes to its path.
+# The child runs the package this module was loaded from: -I drops the environment and the user site folder, and the
+# package folder goes before site-packages (after the standard library), so another installed copy cannot run instead.
 _PACKAGE_ROOT = str(Path(__file__).resolve().parents[2])
-_CHILD_CODE = "import sys; sys.path.append(sys.argv[1]); from wechat_bridge.adapters.sql import _child_main; _child_main()"
+_CHILD_CODE = "import sys; sys.path.insert(next((i for i, p in enumerate(sys.path) if p.endswith('-packages')), len(sys.path)), sys.argv[1]); from wechat_bridge.adapters.sql import _child_main; _child_main()"
 
 
 def _run_child(config, jobs, deadline):
