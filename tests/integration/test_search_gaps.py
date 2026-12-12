@@ -29,3 +29,16 @@ def test_ranked_search_sees_a_row_written_at_a_reused_index_rowid(tmp_path, monk
     assert [i["excerpt"] for i in again["items"]] == [i["excerpt"] for i in cold["items"]]
 
 
+def test_voice_and_video_filters_match_their_raw_types(tmp_path, monkeypatch):
+    cfg, repository = alpha_case(tmp_path, monkeypatch)
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES"
+          "(20,2020,34,1,1700002000,'v',0),(21,2021,43,1,1700002100,'m',0),(22,2022,{0},1,1700002200,'w',0)".format((7 << 32) | 43))
+    direct = conversation(repository, "direct")
+    voice = repository.get_messages(direct, type="voice")["items"]
+    video = repository.get_messages(direct, type="video", limit=10)["items"]
+    assert [i["source_type"] for i in voice] == ["34"]
+    assert sorted((i["source_type"] for i in video), key=int) == ["43", str((7 << 32) | 43)]
+    assert all(i["type"] == "unsupported" for i in voice + video)
+    assert repository.get_messages(direct, type="image")["items"] == []
+
+

@@ -179,7 +179,7 @@ Each message has a `type` and its raw WeChat type in `source_type`.
 | `image` | Image | `null` |
 | `file` | File | The file name |
 | `reply` | A reply that quotes another message | The reply text; the quote is in `reply` |
-| `voice`, `video` | Accepted as filter values. This version does not decode voice or video messages, so they arrive as `unsupported` | `null` |
+| `voice`, `video` | Filter values only. This version does not decode voice or video messages, so they arrive as `unsupported`. The filter `voice` returns the `unsupported` messages with raw type 34, and `video` those with raw type 43 (the low 32 bits of `source_type`). A text search never returns them, because they have no text | `null` |
 | `system` | A system notice from WeChat (raw type 10000) | One readable line, for example `"Alice" invited "Bob" to the group` |
 | `pat` | A pat from a member | The pat line that WeChat shows, for example `"Alice" patted "Bob"` |
 | `unsupported` | A type or variant the bridge cannot read | `null`, with a code in `diagnostic_codes` |

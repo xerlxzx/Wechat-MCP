@@ -43,6 +43,8 @@ from .tokenize import normalize, source_offset
 MESSAGE_TYPES = ('text', 'image', 'file', 'reply', 'unsupported', 'voice', 'video', 'system')
 # Types that a search reads from the message tables, not from WeChat's text index, newest first.
 SCAN_TYPES = ('system', 'pat')
+# Types the decoder returns as 'unsupported': the filter matches them on the low 32 bits of the raw type.
+UNDECODED_TYPES = {'voice': 34, 'video': 43}
 MESSAGE_TYPES += ('pat',)
 # Largest group of messages that share one sort value across a conversation's tables. Paging orders a group
 # by message ID, so the group is held in memory; a larger group fails with timeline_tie_limit.
@@ -732,9 +734,16 @@ class LiveRepository:
         return normalized, lower, upper
 
     @staticmethod
-    def _accept(type, sender_id, lower, upper):
+    def _is_type(message, type):
+        """Whether a decoded message has the filter type; voice and video are not decoded, so they match on the raw type."""
+        if type in UNDECODED_TYPES:
+            return message.type == 'unsupported' and message.source_type.isdigit() and int(message.source_type) & 0xFFFFFFFF == UNDECODED_TYPES[type]
+        return message.type == type
+
+    @classmethod
+    def _accept(cls, type, sender_id, lower, upper):
         def accept(message):
-            if (type is not None and message.type != type) or (sender_id is not None and message.sender_id != sender_id):
+            if (type is not None and not cls._is_type(message, type)) or (sender_id is not None and message.sender_id != sender_id):
                 return False
             if lower is None and upper is None:
                 return True
