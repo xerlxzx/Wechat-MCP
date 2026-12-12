@@ -1,0 +1,138 @@
+"""Kept attachment heads after a write below a table's newest row, read by index and by table checksum."""
+import pytest
+
+from tests.integration.test_attachment_paging import kept_tables
+from tests.integration.test_live_repository import COLUMNS, conversation, factory, live_case, without_times, write
+from tests.support.golden import DIRECT_TABLE
+from tests.support.schemas import TABLE
+from wechat_bridge.adapters.wechat_4_1 import ATTACHMENT_TYPE_SQL
+
+IMAGE = "'<msg><img /></msg>'"
+SHARDS = {"message/message_0.db": (TABLE, DIRECT_TABLE), "message/message_1.db": (TABLE,)}
+
+
+def heads_case(tmp_path, monkeypatch, path):
+    """The golden account plus, in the direct chat, an old image (3), a text with a late time (6) and a newer text
+    with an old time as its newest row (7). local_ids 4 and 5 stay free below the newest row.
+
+    path "index" gives each message table the indexes of WeChat 4.x message tables and sort_seq = create_time*1000,
+    so its heads are checked by index; path "table" keeps the golden tables, which have neither.
+    """
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES"
+          f"(3,2003,3,1,1600000000,{IMAGE},0),(6,2006,1,1,1700000950,'late text',0),(7,2007,1,1,1600000001,'old text',0)")
+    if path == "index":
+        for relative, tables in SHARDS.items():
+            write(cfg, relative, ";".join(
+                f'CREATE INDEX "{t}_SENDERID" ON "{t}"(real_sender_id);CREATE INDEX "{t}_SERVERID" ON "{t}"(server_id);'
+                f'CREATE INDEX "{t}_SORTSEQ" ON "{t}"(sort_seq);CREATE INDEX "{t}_TYPE_SEQ" ON "{t}"(local_type,sort_seq);'
+                f'UPDATE "{t}" SET sort_seq=create_time*1000' for t in tables))
+    return cfg, repository
+
+
+def kinds(repository):
+    """{(relative path, table): checksum kind} of every message table."""
+    with repository._source() as adapter:
+        found = {}
+        for schema in {s.relative_path: s for s, _ in adapter.all_message_tables()}.values():
+            tables = [t for s, t in adapter.all_message_tables() if s.relative_path == schema.relative_path]
+            sums = adapter.attachment_sums(schema, adapter.newest_rows(schema, tables), ATTACHMENT_TYPE_SQL)
+            found.update({(schema.relative_path, table): kind for table, (kind, _) in sums.items()})
+    return found
+
+
+def fresh(cfg, **arguments):
+    from wechat_bridge.search.live import LiveRepository
+    return LiveRepository(cfg, adapter_factory=factory).list_attachments(**arguments)
+
+
+@pytest.mark.parametrize("path", ["index", "table"])
+def test_the_fixture_reads_the_checksum_of_its_path(tmp_path, monkeypatch, path):
+    _, repository = heads_case(tmp_path, monkeypatch, path)
+    assert set(kinds(repository).values()) == {path}
+
+
+CHANGES = {
+    "a newest image below the newest row": f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES(4,2004,3,1,1700000900,{IMAGE},0)",
+    "a deleted image below the newest row": f"DELETE FROM {DIRECT_TABLE} WHERE local_id=3",
+    "a text below the newest row that becomes an image": f"UPDATE {DIRECT_TABLE} SET local_type=3,message_content={IMAGE} WHERE local_id=6",
+}
+
+
+@pytest.mark.parametrize("path", ["index", "table"])
+@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("limit", [1, 50])
+def test_a_write_below_the_newest_row_gives_the_page_of_a_fresh_read(tmp_path, monkeypatch, path, change, limit):
+    cfg, repository = heads_case(tmp_path, monkeypatch, path)
+    repository.list_attachments(limit=limit)
+    assert kept_tables(repository)["message/message_0.db"] == {TABLE, DIRECT_TABLE}
+    sql = CHANGES[change]
+    if path == "index":
+        sql += f";UPDATE {DIRECT_TABLE} SET sort_seq=create_time*1000 WHERE local_id=4"
+    write(cfg, "message/message_0.db", sql)
+    # Only the changed table loses its head; the room table of the same shard keeps it.
+    assert kept_tables(repository)["message/message_0.db"] == {TABLE}
+    expected = fresh(cfg, limit=limit)
+    assert without_times(repository.list_attachments(limit=limit)) == without_times(expected)
+
+
+def test_an_append_of_other_messages_keeps_every_head_on_both_paths(tmp_path, monkeypatch):
+    for path in ("index", "table"):
+        cfg, repository = heads_case(tmp_path / path, monkeypatch, path)
+        repository.list_attachments(limit=50)
+        write(cfg, "message/message_0.db",
+              f"INSERT INTO {DIRECT_TABLE}({COLUMNS}, sort_seq) VALUES(8,2008,1,1,1700001000,'new',0,1700001000000)")
+        assert kept_tables(repository)["message/message_0.db"] == {TABLE, DIRECT_TABLE}
+
+
+def test_a_head_outside_a_filtered_call_is_checked_by_the_next_call_that_scans_it(tmp_path, monkeypatch):
+    cfg, repository = heads_case(tmp_path, monkeypatch, "index")
+    repository.list_attachments(limit=1)
+    write(cfg, "message/message_0.db", CHANGES["a newest image below the newest row"]
+          + f";UPDATE {DIRECT_TABLE} SET sort_seq=create_time*1000 WHERE local_id=4")
+    # This call scans the room's tables only, so the direct chat's head waits for its check.
+    repository.list_missing_attachments(conversation_id=conversation(repository, "group"), limit=50)
+    assert without_times(repository.list_attachments(limit=1)) == without_times(fresh(cfg, limit=1))
+
+
+@pytest.mark.parametrize("path, seen", [("index", False), ("table", True)])
+def test_a_write_of_create_time_alone_is_seen_only_by_the_table_checksum(tmp_path, monkeypatch, path, seen):
+    # The known limit: an index holds sort_seq, not create_time. WeChat 4.x writes both; a write that changes only
+    # create_time leaves an index checksum the same, so the head stays and a page that stops before the table
+    # leaves the row out.
+    cfg, repository = heads_case(tmp_path, monkeypatch, path)
+    repository.list_attachments(limit=1)
+    write(cfg, "message/message_0.db", f"UPDATE {DIRECT_TABLE} SET create_time=1700000999 WHERE local_id=3")
+    assert (DIRECT_TABLE in kept_tables(repository)["message/message_0.db"]) is not seen
+    got, expected = repository.list_attachments(limit=1), fresh(cfg, limit=1)
+    assert (without_times(got) == without_times(expected)) is seen
+
+
+@pytest.mark.parametrize("index", [
+    'CREATE INDEX "{t}_TYPE_SEQ" ON "{t}"(local_type,sort_seq) WHERE local_type>0',
+    'CREATE INDEX "{t}_TYPE_SEQ" ON "{t}"(local_type+0,sort_seq)',
+    'CREATE INDEX "{t}_TYPE_SEQ" ON "{t}"(local_type)',
+])
+def test_a_partial_expression_or_narrower_index_gives_the_table_checksum(tmp_path, monkeypatch, index):
+    cfg, repository = heads_case(tmp_path, monkeypatch, "table")
+    write(cfg, "message/message_0.db", index.format(t=DIRECT_TABLE) + f";UPDATE {DIRECT_TABLE} SET sort_seq=create_time*1000")
+    assert kinds(repository)[("message/message_0.db", DIRECT_TABLE)] == "table"
+
+
+@pytest.mark.parametrize("path", ["index", "table"])
+def test_the_checksum_of_extreme_values_does_not_overflow_and_sees_a_change(tmp_path, monkeypatch, path):
+    cfg, repository = heads_case(tmp_path, monkeypatch, path)
+    top = (1 << 63) - 1
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}, sort_seq) VALUES"
+          f"(5,{top},{(1 << 62) | 3},1,{(1 << 62) // 1000},{IMAGE},0,{(1 << 62) // 1000 * 1000}),"
+          f"(4,-{top},-{top},1,-{top},{IMAGE},0,-{top})")
+
+    def checksum():
+        with repository._source() as adapter:
+            schema = next(s for s, t in adapter.all_message_tables() if t == DIRECT_TABLE)
+            newest = adapter.newest_rows(schema, [DIRECT_TABLE])
+            return adapter.attachment_sums(schema, newest, ATTACHMENT_TYPE_SQL)[DIRECT_TABLE]
+    before = checksum()
+    assert before[0] == path
+    write(cfg, "message/message_0.db", f"UPDATE {DIRECT_TABLE} SET sort_seq=sort_seq-1000 WHERE local_id=5")
+    assert checksum() != before
