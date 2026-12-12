@@ -655,48 +655,56 @@ class LiveRepository:
         return selected, None
 
     def _heads(self, adapter, streams, type_sql):
-        """The kept attachment-key heads and newest-row records of the shards of streams, {relative: ({table: head},
-        {table: newest})}.
+        """The kept attachment-key heads, newest-row records and checksums of the shards of streams,
+        {relative: ({table: head}, {table: newest}, {table: checksum})}.
 
         A head (next, upto, emitted) of one table says: at or below upto, its newest key of type_sql has the sort of
         the largest value in emitted at or below the new start, else next (None: no key). newest is the table's
-        newest row (adapter.newest_rows), read before the keys of its head. A shard keeps its heads while its
-        stat signature stays the same. When only its size or time changed (a write), each table is checked
-        instead: a head stays when the row that newest names is unchanged and no row above it is of type_sql,
-        which an append of other messages leaves true. Any other table loses its head and opens again. A
-        replaced file (another database ID or inode) loses every head. Not seen: an in-place change that
-        raises the time of an older row or makes it an attachment type, and a new row with a local_id below the
-        newest one. A scan that reaches such a table finds a key above its head (source_changed in
-        _head_groups); a page that stops before it can leave that row out until the head is dropped.
+        newest row (adapter.newest_rows) and checksum its adapter.attachment_sums value, both read before the keys
+        of its head. A shard keeps its heads while its stat signature stays the same. When only its size or time
+        changed (a write), each of its heads waits for a check, which runs when a call first scans its table: the
+        head stays when the row that newest names is unchanged, no row above it is of type_sql and the checksum
+        is the same, which an append of other messages leaves true. Any other table loses its head and opens
+        again. A replaced file (another database ID or inode) loses every head. Not seen: a write that changes
+        only the create_time of a row of a table checked by an index (attachment_sums). A scan that reaches such
+        a table finds a key above its head (source_changed in _head_groups); a page that stops before it can
+        leave that row out until the head is dropped.
         """
         kept = self._caches.setdefault('attachment_heads', {})
         shards = {}
-        for schema, _, _ in streams:
-            shards.setdefault(schema.relative_path, schema)
-        for relative, schema in shards.items():
+        for schema, table, _ in streams:
+            shards.setdefault(schema.relative_path, (schema, set()))[1].add(table)
+        for relative, (schema, scanned) in shards.items():
             signature = file_signature(adapter, (relative,))  # before the checks, so a later write checks again
             old = kept.get(relative)
-            if old is not None and old[0] == signature:
-                continue
+            changed = old is not None and old[0] != signature
             # (path, database ID) and the inode of the .db file name the same file; anything else is a new one.
-            if old is None or old[0][0][:2] != signature[0][:2] or None in (old[0][0][2], signature[0][2]) \
-                    or old[0][0][2][0] != signature[0][2][0]:
-                kept[relative] = (signature, {}, {})
-            else:
-                _, heads, newest = old
-                # Every head of the shard is checked, also of tables outside this call: the new signature covers them.
+            if old is None or changed and (old[0][0][:2] != signature[0][:2] or None in (old[0][0][2], signature[0][2])
+                                           or old[0][0][2][0] != signature[0][2][0]):
+                kept[relative] = (signature, {}, {}, {}, set())
+                continue
+            _, heads, newest, sums, waiting = old
+            if changed:
                 for table in [t for t in newest if t not in heads or schema.table(t) is None]:
-                    del newest[table]
+                    del newest[table], sums[table]
                 for table in [t for t in heads if t not in newest]:
                     del heads[table]
-                for table, now in adapter.newest_rows(schema, sorted(heads)).items():
-                    if now == newest[table] or (now is not None and (newest[table] is None or now[0] > newest[table][0])
-                                                and adapter.appended_only(schema, table, newest[table], type_sql)):
-                        newest[table] = now
+                waiting = set(heads)  # the new signature covers every head of the shard, also outside this call
+            check = sorted(t for t in waiting if t in scanned and t in heads)
+            if check:
+                rows = adapter.newest_rows(schema, check)
+                same = [t for t, now in rows.items()
+                        if now == newest[t] or (now is not None and (newest[t] is None or now[0] > newest[t][0])
+                                                and adapter.appended_only(schema, t, newest[t], type_sql))]
+                found = adapter.attachment_sums(schema, {t: rows[t] for t in same}, type_sql)
+                for table in check:
+                    if table in found and found[table] == sums[table]:
+                        newest[table] = rows[table]
                     else:
-                        del heads[table], newest[table]
-                kept[relative] = (signature, heads, newest)
-        return {relative: kept[relative][1:] for relative in shards}
+                        del heads[table], newest[table], sums[table]
+                waiting = waiting - set(check)
+            kept[relative] = (signature, heads, newest, sums, waiting)
+        return {relative: kept[relative][1:4] for relative in shards}
 
     def _head_groups(self, adapter, streams, start, after_id, heads, **filters):
         """_groups newest first over attachment-type keys, opening only the tables whose kept head can reach the scan.
@@ -750,7 +758,9 @@ class LiveRepository:
                         if table not in newest:
                             # Before the keys, so a row written in between makes the next check open it again.
                             unread = [t for t in unknown_tables[schema.relative_path] if t not in newest]
-                            newest.update(adapter.newest_rows(schema, unread))
+                            rows = adapter.newest_rows(schema, unread)
+                            newest.update(rows)
+                            heads[schema.relative_path][2].update(adapter.attachment_sums(schema, rows, filters.get('type_sql')))
                     found = iter(adapter.message_keys(schema, table, descending=True, start=start, senders=senders, **filters))
                     following = next(found, None)
                     opened[index], emitted[index] = found, []
