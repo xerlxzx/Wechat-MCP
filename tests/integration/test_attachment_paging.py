@@ -1,0 +1,111 @@
+"""list_attachments pages newest message first, then attachment ID, with cursors that hold across pages and deadlines."""
+import pytest
+
+from tests.integration.test_live_repository import COLUMNS, live_case, pages, without_times, write
+from tests.support.golden import DIRECT_TABLE
+from tests.support.schemas import TABLE
+from wechat_bridge.search.cursor import binding, decode_live_cursor
+
+RESOURCE = ("INSERT INTO MessageResourceInfo(message_id,chat_id,message_local_id,message_svr_id,message_local_type,"
+            "message_create_time,packed_info) VALUES")
+DETAIL = "INSERT INTO MessageResourceDetail(resource_id,message_id,type,size,status,packed_info) VALUES"
+
+
+def tied_case(tmp_path, monkeypatch):
+    """The golden account plus two images in the direct chat at the time of room message 6, one with two resources.
+
+    So one sort value spans two tables, and two messages at that time hold more than one attachment each.
+    """
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES"
+          "(3,2003,3,1,1700000400,'<msg><img /></msg>',0),(4,2004,3,1,1700000400,'<msg><img /></msg>',0)")
+    write(cfg, "message/message_resource.db",
+          "INSERT INTO ChatName2Id(rowid,user_name) VALUES(2,'fictional-alice');"
+          f"{RESOURCE}(203,2,3,2003,3,1700000400,NULL),(204,2,4,2004,3,1700000400,NULL);"
+          f"{DETAIL}(2031,203,131073,5,0,NULL),(2032,203,262145,3,0,NULL),(2041,204,131073,5,0,NULL)")
+    return cfg, repository
+
+
+def message_time(repository, message_id):
+    return repository.get_context(message_id, before=0, after=0)["message"]["utc_timestamp"]
+
+
+def ordered(repository, items):
+    """True when items are newest message first, then attachment ID ascending within one message time."""
+    keys = [(message_time(repository, i["message_id"]), i["attachment_id"]) for i in items]
+    return all(a[0] > b[0] or (a[0] == b[0] and a[1] < b[1]) for a, b in zip(keys, keys[1:]))
+
+
+def test_every_page_size_gives_the_one_page_order_without_repeats_or_gaps(tmp_path, monkeypatch):
+    _, repository = tied_case(tmp_path, monkeypatch)
+    complete = repository.list_attachments(limit=200)["items"]
+    tied = [i for i in complete if message_time(repository, i["message_id"]) == "2023-11-14T22:20:00+00:00"]
+    assert len({i["message_id"] for i in tied}) == 3 and len(tied) >= 4  # one time, two tables, several attachments
+    assert ordered(repository, complete) and len({i["attachment_id"] for i in complete}) == len(complete)
+    for limit in (1, 2, 3, 5):
+        items, results = pages(repository.list_attachments, limit=limit)
+        assert without_times(items) == without_times(complete), limit
+        assert not any(r["scan_incomplete"] for r in results)
+
+
+@pytest.mark.parametrize("filters", [{}, {"kind": "image"}, {"kind": "file"}, {"availability": "identity_mismatch"}])
+def test_a_scan_at_the_deadline_moves_forward_on_every_page_and_ends(tmp_path, monkeypatch, filters):
+    from wechat_bridge.search import live
+    _, repository = tied_case(tmp_path, monkeypatch)
+    complete = repository.list_attachments(limit=200, **filters)["items"]
+    times = len({message_time(repository, i["message_id"]) for i in repository.list_attachments(limit=200)["items"]})
+    monkeypatch.setattr(live.budget, "soft_expired", lambda: True)
+    for limit in (1, 2):
+        items, results = pages(repository.list_attachments, limit=limit, **filters)
+        assert without_times(items) == without_times(complete)
+        tokens = [r["next_cursor"] for r in results if r["next_cursor"]]
+        assert len(tokens) == len(set(tokens))  # no page repeats a cursor, so the paging cannot loop
+        assert any(r["scan_incomplete"] for r in results)
+        # Every page holds an item or passes at least one message time, so the pages end.
+        assert len(results) <= len(complete) + times + 1
+
+
+def test_a_scan_point_cursor_holds_a_time_and_the_after_all_attachments_mark(tmp_path, monkeypatch):
+    from wechat_bridge.search import live
+    _, repository = tied_case(tmp_path, monkeypatch)
+    monkeypatch.setattr(live.budget, "soft_expired", lambda: True)
+    first = repository.list_attachments(kind="file", limit=1)
+    assert first["scan_incomplete"] and first["next_cursor"]
+    bound = binding("attachments", {"message_id": None, "kind": "file", "representation": None, "availability": None,
+                                    "query": ""}, 1)
+    last = decode_live_cursor(first["next_cursor"], repository._key, bound)
+    assert type(last[0]) is int and last[1] == live.AFTER_ATTACHMENTS and len(last) == 2
+    second = repository.list_attachments(kind="file", limit=1, cursor=first["next_cursor"])
+    assert second["next_cursor"] != first["next_cursor"]
+
+
+def test_a_newer_message_between_pages_leaves_the_cursor_where_it_was(tmp_path, monkeypatch):
+    cfg, repository = tied_case(tmp_path, monkeypatch)
+    complete = repository.list_attachments(limit=200)["items"]
+    first = repository.list_attachments(limit=2)
+    write(cfg, "message/message_0.db", f"INSERT INTO {TABLE}({COLUMNS}) VALUES(8,1008,3,1,1700009000,'fictional-alice:\n<msg><img /></msg>',0)")
+    write(cfg, "message/message_resource.db", f"{RESOURCE}(80,1,8,1008,3,1700009000,NULL);{DETAIL}(801,80,131073,5,0,NULL)")
+    rest, _ = follow(repository, first)
+    assert without_times(first["items"] + rest) == without_times(complete)
+    assert repository.list_attachments(limit=1)["items"][0]["attachment_id"] not in {i["attachment_id"] for i in complete}
+
+
+def follow(repository, first):
+    items, results, result = [], [], first
+    while result["next_cursor"] is not None:
+        result = repository.list_attachments(limit=2, cursor=result["next_cursor"])
+        items += result["items"]
+        results.append(result)
+    return items, results
+
+
+def test_the_attachments_of_one_message_page_in_attachment_id_order(tmp_path, monkeypatch):
+    _, repository = tied_case(tmp_path, monkeypatch)
+    by_message = {}
+    for item in repository.list_attachments(limit=200)["items"]:
+        by_message.setdefault(item["message_id"], []).append(item["attachment_id"])
+    several = [m for m, ids in by_message.items() if len(ids) > 1]
+    assert len(several) >= 2
+    for message_id in several:
+        items, _ = pages(repository.list_attachments, message_id, limit=1)
+        assert [i["attachment_id"] for i in items] == sorted(by_message[message_id])
