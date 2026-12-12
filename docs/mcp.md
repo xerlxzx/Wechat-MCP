@@ -165,6 +165,11 @@ with the scan when the index comes back. A `text_index` cursor after the index
 became unreadable, or after the search passed the candidate bound, returns
 `cursor_expired`; start again without a cursor.
 
+A search over all conversations reads only the `Msg_` tables that belong to a
+known conversation. When a shard holds a message table that matches no contact
+or session, the page holds `unmapped_message_tables: true`: messages in that
+table are not searched. The flag is absent when every table is mapped.
+
 Timelines, context and attachments do not need the index. A search with
 `type` `system` or `pat` always reads system notices or pats from the message
 tables, newest first, because WeChat's index may not hold them.

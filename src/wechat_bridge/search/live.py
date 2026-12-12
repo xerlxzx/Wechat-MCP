@@ -875,7 +875,10 @@ class LiveRepository:
             if conversation is not None:
                 tables = list(adapter.message_tables(conversation.source_username))
             else:
-                tables = [(s, t) for s, t in adapter.all_message_tables() if t in people['tables']]
+                everything = adapter.all_message_tables()
+                tables = [(s, t) for s, t in everything if t in people['tables']]
+                if len(tables) < len(everything):
+                    page['unmapped_message_tables'] = True  # a Msg_ table with no known conversation is not searched
             if source == 'text_index':
                 key = binding('search_scan_state', filters, 0)  # a digest: the query text is not kept as a key
                 result = self._search(adapter, people, normalized, conversation, sender_id, lower, upper, type, limit, last, bound,
@@ -886,7 +889,7 @@ class LiveRepository:
                     raise BridgeError('cursor_expired')  # the search grew too broad between two pages
                 # Too many candidates to rank in memory: scan the message tables newest first.
                 bound = binding('search_scan', filters, limit)
-                page = {'search_source': 'message_scan', 'diagnostic_codes': ['search_candidate_limit']}
+                page |= {'search_source': 'message_scan', 'diagnostic_codes': ['search_candidate_limit']}
             # A message scan (SCAN_TYPES, or a search without a readable text index) is newest first.
             descending = normalized is not None
             if normalized is not None:

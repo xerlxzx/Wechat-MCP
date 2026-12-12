@@ -42,3 +42,16 @@ def test_voice_and_video_filters_match_their_raw_types(tmp_path, monkeypatch):
     assert repository.get_messages(direct, type="image")["items"] == []
 
 
+def test_a_page_flags_message_tables_without_a_known_conversation(tmp_path, monkeypatch):
+    cfg, repository = alpha_case(tmp_path, monkeypatch)
+    assert "unmapped_message_tables" not in repository.search_messages("alpha")
+    stranger = "Msg_" + hashlib.md5(b"fictional-stranger").hexdigest()
+    write(cfg, "message/message_0.db", TABLE_SQL.format(stranger) + f";INSERT INTO {stranger}({COLUMNS}) VALUES(1,1,1,1,1700003000,'alpha lost',0)")
+    sync_text_index(cfg)
+    for result in (repository.search_messages("alpha", limit=10), repository.search_messages("alpha", limit=10, type="system")):
+        assert result["unmapped_message_tables"] is True
+    scan = repository.search_messages("alpha", limit=10, type="system")
+    assert scan["search_source"] == "message_scan"
+    assert "alpha lost" not in [i["excerpt"] for i in repository.search_messages("alpha", limit=10)["items"]]
+
+
