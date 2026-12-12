@@ -338,10 +338,18 @@ Pass `offset` with `representation` `source` (or `auto` for a file) to read a
 source file in parts. The first call uses `offset: 0`. Each reply returns at
 most `max_bytes` bytes and the fields `offset`, `total_size` and
 `next_offset`; call again with `next_offset` until it is `null`. The bridge
-verifies the whole file (size, digest and file identity) on each call and
-reads only the requested range into memory. An offset below 0 or past the end,
+verifies the whole file on each call (size, digest and file identity for a
+file; size and file identity for an image, see below) and reads only the
+requested range into memory. An offset below 0 or past the end,
 or an offset on a decoded image, returns `invalid_offset`. Without `offset`, a
 file larger than `max_bytes` returns `content_too_large`.
+
+For a file, the digest is the one WeChat records for it, so a replacement
+with the same size and other bytes is refused. WeChat records no digest for an
+image. A paged read of an image checks its size and its file identity, and
+stops with `source_changed` if the file changed during the call. It cannot
+detect a replacement of the same size between two calls. To pin the bytes of
+an image, compare the `source_sha256` of each reply.
 
 ## Opening a missing file in WeChat
 
