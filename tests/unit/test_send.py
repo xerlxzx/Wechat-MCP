@@ -298,6 +298,16 @@ def test_a_send_is_confirmed_when_older_bubbles_scroll_out_at_the_top(tmp_path):
     assert driver.bubbles == ['hi', 'c', 'hi']
 
 
+def test_a_list_that_only_lost_its_top_bubble_is_unconfirmed(tmp_path):
+    class Shrink(NoSend):
+        def click_send(self, pid, name, kind, text):
+            super().click_send(pid, name, kind, text)
+            del self.bubbles[0]
+    driver = Shrink([]); driver.bubbles = ['older', 'hi']
+    sender, *_ = build(tmp_path, driver)
+    assert sender.send(CONV, 'Alice', 'hi')['state'] == 'unconfirmed'
+
+
 def test_without_a_direction_one_identical_bubble_at_the_end_still_counts_as_sent(tmp_path):
     """Known limit: the helper reports no sender for a bubble, so this case looks exactly like a real send."""
     sender, *_ = build(tmp_path, NoSend(['hi']))
@@ -307,7 +317,8 @@ def test_without_a_direction_one_identical_bubble_at_the_end_still_counts_as_sen
 @pytest.mark.parametrize('before, after, expected', [
     ((), ('hi',), True), (('a',), ('a', 'hi'), True), (('a', 'b'), ('b', 'hi'), True), (('a', 'b'), ('hi',), True),
     (('hi',), ('hi',), False), (('hi', 'hi'), ('hi', 'hi'), False), (('a',), ('a', 'x', 'hi'), False),
-    (('a',), ('a', 'hi', 'x'), False), (('a', 'b'), ('a', 'hi'), False), ((), (), False), (('a',), ('hi', 'a', 'hi'), False)])
+    (('a',), ('a', 'hi', 'x'), False), (('a', 'b'), ('a', 'hi'), False), ((), (), False), (('a',), ('hi', 'a', 'hi'), False),
+    (('a', 'hi'), ('hi',), False), (('a', 'hi', 'hi'), ('hi', 'hi'), False)])
 def test_one_new_bubble(before, after, expected):
     from wechat_bridge.send.sender import one_new_bubble
     assert one_new_bubble(before, after, 'hi') is expected

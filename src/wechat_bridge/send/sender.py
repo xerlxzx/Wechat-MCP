@@ -256,9 +256,10 @@ def one_new_bubble(before, after, text) -> bool:
     """True when after is before plus one bubble equal to text at the end.
 
     Older bubbles may have scrolled out at the top, so everything before the last bubble must be the end of
-    before. A list that did not change, or that gained any other bubble, gives False."""
+    before. A list that did not change, that only lost bubbles at the top, or that gained any other bubble,
+    gives False."""
     before, after = tuple(before), tuple(after)
-    if not after or after[-1] != text or after == before:
+    if not after or after[-1] != text or (len(after) <= len(before) and before[len(before) - len(after):] == after):
         return False
     rest = after[:-1]
     return len(rest) <= len(before) and before[len(before) - len(rest):] == rest
