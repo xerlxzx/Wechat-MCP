@@ -131,6 +131,11 @@ def attachment_refs(adapter, message):
         aid = adapter.identities.attachment_id(source, resource_id)
         return AttachmentRef(aid, message.message_id, message.type, **kwargs)
 
+    try:
+        created = int(message.source_timestamp)
+    except (TypeError, ValueError):
+        # A message row without a valid time matches no resource row, whose message_create_time is an integer.
+        return (make("missing", relative_path=None, mapping_provenance="unsupported", diagnostic_code="attachment_resource_missing"),)
     with adapter._open(schema.relative_path) as reader, reader.transaction() as tx:
         predicate = "i.message_svr_id=?" if source.server_id else "i.message_local_id=?"
         identity = int(source.server_id or source.local_id)
@@ -138,7 +143,7 @@ def attachment_refs(adapter, message):
                         "FROM MessageResourceInfo i JOIN ChatName2Id c ON c.rowid=i.chat_id "
                         "LEFT JOIN MessageResourceDetail d ON d.message_id=i.message_id "
                         "WHERE c.user_name=? AND " + predicate + " AND i.message_local_id=? AND i.message_local_type=? AND i.message_create_time=? LIMIT 200",
-                        (username, identity, int(source.local_id), int(message.source_type), int(message.source_timestamp)))
+                        (username, identity, int(source.local_id), int(message.source_type), created))
         adapter.observations[reader.db.database_id] = now_utc()
     if not rows:
         return (make("missing", relative_path=None, mapping_provenance="unsupported", diagnostic_code="attachment_resource_missing"),)

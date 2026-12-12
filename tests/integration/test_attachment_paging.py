@@ -12,13 +12,16 @@ DETAIL = "INSERT INTO MessageResourceDetail(resource_id,message_id,type,size,sta
 
 
 def tied_case(tmp_path, monkeypatch):
-    """The golden account plus two images in the direct chat at the time of room message 6, one with two resources.
+    """The golden account plus two images in the direct chat at the time of room message 6, one with two resources,
+    and one image without a valid time.
 
-    So one sort value spans two tables, and two messages at that time hold more than one attachment each.
+    So one sort value spans two tables, two messages at that time hold more than one attachment, and one
+    attachment sorts after every dated one.
     """
     cfg, repository = live_case(tmp_path, monkeypatch)
     write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES"
-          "(3,2003,3,1,1700000400,'<msg><img /></msg>',0),(4,2004,3,1,1700000400,'<msg><img /></msg>',0)")
+          "(3,2003,3,1,1700000400,'<msg><img /></msg>',0),(4,2004,3,1,1700000400,'<msg><img /></msg>',0),"
+          "(5,2005,3,1,NULL,'<msg><img /></msg>',0)")
     write(cfg, "message/message_resource.db",
           "INSERT INTO ChatName2Id(rowid,user_name) VALUES(2,'fictional-alice');"
           f"{RESOURCE}(203,2,3,2003,3,1700000400,NULL),(204,2,4,2004,3,1700000400,NULL);"
@@ -32,7 +35,8 @@ def message_time(repository, message_id):
 
 def ordered(repository, items):
     """True when items are newest message first, then attachment ID ascending within one message time."""
-    keys = [(message_time(repository, i["message_id"]), i["attachment_id"]) for i in items]
+    # A message without a valid time sorts after every dated one.
+    keys = [(message_time(repository, i["message_id"]) or "", i["attachment_id"]) for i in items]
     return all(a[0] > b[0] or (a[0] == b[0] and a[1] < b[1]) for a, b in zip(keys, keys[1:]))
 
 
@@ -42,6 +46,7 @@ def test_every_page_size_gives_the_one_page_order_without_repeats_or_gaps(tmp_pa
     tied = [i for i in complete if message_time(repository, i["message_id"]) == "2023-11-14T22:20:00+00:00"]
     assert len({i["message_id"] for i in tied}) == 3 and len(tied) >= 4  # one time, two tables, several attachments
     assert ordered(repository, complete) and len({i["attachment_id"] for i in complete}) == len(complete)
+    assert message_time(repository, complete[-1]["message_id"]) is None
     for limit in (1, 2, 3, 5):
         items, results = pages(repository.list_attachments, limit=limit)
         assert without_times(items) == without_times(complete), limit
@@ -109,3 +114,4 @@ def test_the_attachments_of_one_message_page_in_attachment_id_order(tmp_path, mo
     for message_id in several:
         items, _ = pages(repository.list_attachments, message_id, limit=1)
         assert [i["attachment_id"] for i in items] == sorted(by_message[message_id])
+
