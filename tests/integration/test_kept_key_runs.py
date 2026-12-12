@@ -173,3 +173,80 @@ def test_only_the_key_statement_reads_more_than_200_rows(tmp_path):
             with pytest.raises(BridgeError) as error:
                 tx.keys(f"SELECT local_id FROM {quoted}", max_rows=KEY_ROWS)
             assert error.value.code == "invalid_query"
+
+
+def timed_keys(monkeypatch, seconds):
+    """Record the LIMIT of every key statement, and make each one appear to take `seconds` on the budget clock."""
+    from wechat_bridge.core import budget
+    from wechat_bridge.source.reader import ReadTransaction
+    real_keys, real_now, offset, limits = ReadTransaction.keys, budget.now, [0.0], []
+
+    def keys(self, sql, params=(), **arguments):
+        rows = real_keys(self, sql, params, **arguments)
+        limits.append(arguments["max_rows"])
+        offset[0] += seconds
+        return rows
+    monkeypatch.setattr(ReadTransaction, "keys", keys)
+    monkeypatch.setattr(budget, "now", lambda: real_now() + offset[0])
+    return limits
+
+
+@pytest.mark.parametrize("seconds, limits", [(0.0, [200, 2000]), (2.4, [200, 2000]), (2.6, [200, 200, 200])])
+def test_a_run_extends_by_200_keys_once_its_last_statement_took_half_the_statement_limit(tmp_path, monkeypatch, seconds, limits):
+    # So a table whose 200-key statement passes the 5 s limit never meets a statement ten times larger.
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = account_case(tmp_path, changes={"message/message_0.db": insert_sql(message_rows())})
+    with open_adapter(cfg, build="270102") as adapter:
+        schema, table = adapter.message_tables(CHAT)[0]
+        expected = fresh_keys(cfg, schema, table, {})
+        assert next(iter(adapter._readers.values())).query_timeout == 5.0
+        recorded = timed_keys(monkeypatch, seconds)
+        assert list(adapter.message_keys(schema, table)) == expected
+    assert recorded == limits
+
+
+@pytest.mark.parametrize("failure", ["query_timeout", "call_timeout"])
+@pytest.mark.parametrize("failing", [1, 2, 4])  # the first statement of the run, its first and a later extension
+def test_a_key_statement_that_fails_mid_scan_leaves_nothing_that_a_fresh_read_would_not_give(tmp_path, monkeypatch, failure, failing):
+    from wechat_bridge.adapters import wechat_4_1
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    from wechat_bridge.core.errors import BridgeError
+    from wechat_bridge.source.reader import ReadTransaction
+    monkeypatch.setattr(wechat_4_1, "KEY_RUN_LIMITS", (3, 30))
+    cfg = account_case(tmp_path, changes={"message/message_0.db": insert_sql(message_rows())})
+    with open_adapter(cfg, build="270102") as adapter:
+        schema, table = adapter.message_tables(CHAT)[0]
+        for arguments in ({}, {"descending": True}, {"start": 1700000100}):
+            expected = fresh_keys(cfg, schema, table, arguments)
+            real, count = ReadTransaction.keys, [0]
+
+            def cut(self, sql, params=(), **keywords):
+                count[0] += 1
+                if count[0] == failing:
+                    raise BridgeError(failure)
+                return real(self, sql, params, **keywords)
+            with monkeypatch.context() as patch:
+                patch.setattr(ReadTransaction, "keys", cut)
+                got = []
+                with pytest.raises(BridgeError) as error:
+                    for key in adapter.message_keys(schema, table, batch_size=2, **arguments):
+                        got.append(key)
+                assert error.value.code == failure
+            assert got == expected[:len(got)]
+            assert list(adapter.message_keys(schema, table, batch_size=2, **arguments)) == expected
+            write_rows = insert_sql([(5000 + failing, 1700000100)]).replace("INSERT", "INSERT OR REPLACE", 1)
+            with Engine(cfg.account_root / "db_storage/message/message_0.db") as writer:
+                writer.run(write_rows)
+            assert list(adapter.message_keys(schema, table, batch_size=2, **arguments)) == fresh_keys(cfg, schema, table, arguments)
+
+
+def test_a_reopened_connection_never_serves_a_run_of_the_closed_one(tmp_path, monkeypatch):
+    # data_version counts commits per connection, so a new connection can show the number an old run was read at.
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = account_case(tmp_path, changes={"message/message_0.db": insert_sql(message_rows())})
+    with open_adapter(cfg, build="270102") as adapter:
+        schema, table = adapter.message_tables(CHAT)[0]
+        assert list(adapter.message_keys(schema, table)) == fresh_keys(cfg, schema, table, {})
+        adapter._readers[schema.relative_path].close()
+        write(cfg, "message/message_0.db", insert_sql([(7000, 1700000100), (7001, None)]))
+        assert list(adapter.message_keys(schema, table)) == fresh_keys(cfg, schema, table, {})
