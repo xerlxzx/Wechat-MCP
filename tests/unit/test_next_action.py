@@ -160,7 +160,7 @@ def test_cli_errors_carry_next_action_and_discover_never_loops(tmp_path, capsys,
 def test_cli_setup_required_on_an_unvalidated_build_says_wait(tmp_path, capsys, monkeypatch):
     from wechat_bridge.cli import main
     from wechat_bridge.core.config import write_private_json
-    monkeypatch.setattr("wechat_bridge.cli.doctor",
+    monkeypatch.setattr("wechat_bridge.environment.doctor",
                         lambda state_dir: ENVIRONMENT | {"wechat_version": "4.2.0", "wechat_build": "270348"})
     state = tmp_path / "state"
     account = tmp_path / "account"; (account / "db_storage").mkdir(parents=True)

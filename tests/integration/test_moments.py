@@ -344,7 +344,7 @@ def test_a_call_timeout_while_binding_sns_db_is_not_hidden(case, monkeypatch):
 def test_status_reports_the_moments_block_without_changing_next_action(tmp_path, monkeypatch):
     from tests.integration.test_shard_key_gap import drop_key
     from wechat_bridge.mcp.service import ToolService
-    monkeypatch.setattr("wechat_bridge.cli.doctor", lambda state_dir: {
+    monkeypatch.setattr("wechat_bridge.environment.doctor", lambda state_dir: {
         "sqlcipher_available": True, "wechat_version": "4.1.15", "wechat_build": "270102", "configured": True})
     cfg, _ = live_case(tmp_path, monkeypatch)
     service = ToolService(cfg)
@@ -365,7 +365,7 @@ def test_verify_keys_reports_moments_in_its_own_block_and_never_escalates_for_it
     from tests.integration.test_text_index_actions import run
     from tests.unit.test_next_action import ENVIRONMENT
     environment = dict(ENVIRONMENT)
-    monkeypatch.setattr("wechat_bridge.cli.doctor", lambda state_dir: environment)
+    monkeypatch.setattr("wechat_bridge.environment.doctor", lambda state_dir: environment)
     cfg, _ = live_case(tmp_path, monkeypatch)
     _, result = run(cfg, capsys, "verify-keys")
     assert result["next_action"] == "none"
@@ -387,7 +387,7 @@ def test_verify_keys_reports_moments_in_its_own_block_and_never_escalates_for_it
 def test_moments_results_never_carry_the_shard_flag(tmp_path, monkeypatch):
     from tests.integration.test_shard_key_gap import drop_key
     from wechat_bridge.mcp.service import ToolService
-    monkeypatch.setattr("wechat_bridge.cli.doctor", lambda state_dir: {
+    monkeypatch.setattr("wechat_bridge.environment.doctor", lambda state_dir: {
         "sqlcipher_available": True, "wechat_version": "4.1.15", "wechat_build": "270102", "configured": True})
     cfg, _ = live_case(tmp_path, monkeypatch)
     add_moments(cfg)

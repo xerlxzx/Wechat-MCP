@@ -24,7 +24,7 @@ from ..search.query import CONTENT_TRUST
 from ..core.validate import require_int_range
 from ..source.keys import load_manifest
 from ..attachments.wxgf import available_decoders
-from ..ui_automation import ui_automation_status
+from ..core.ui_switch import ui_automation_status
 from ..attachments import cdn
 
 LEGACY_ARCHIVE_HINT = 'optional: wechat-bridge archive-remove deletes the v0.2.0 copy'
@@ -77,7 +77,7 @@ def _flag(result, unreadable):
 
 def blocked_status(state_dir, code: str) -> dict:
     """Status while setup is incomplete: the blocking code, its next_action and the environment."""
-    from ..cli import doctor, error_action
+    from ..environment import doctor, error_action
     return {'error': code, 'next_action': error_action(code, state_dir), 'ready_for_local_queries': False,
             'source': 'local_mac_history', 'read_only': True, 'environment': doctor(state_dir)}
 
@@ -88,7 +88,7 @@ def error_fields(code: str, reason: str | None = None, state_dir=None) -> dict:
     With state_dir, an action that would ask for setup becomes run_setup_recover while a plan is active.
     """
     if state_dir is not None and for_error(code, reason=reason) in ('ask_user_consent_for_setup', 'run_setup_recover'):
-        from ..cli import setup_plan_pending
+        from ..environment import setup_plan_pending
         pending, plan_id = setup_plan_pending(state_dir)
         if pending:
             return {'error': code, 'next_action': 'run_setup_recover', 'setup_plan_id': plan_id}
@@ -99,7 +99,7 @@ def error_action(code: str, reason: str | None = None) -> str:
     """next_action of one tool error and its reason; setup is never suggested on a build that setup refuses."""
     action = for_error(code, reason=reason)
     if action == 'ask_user_consent_for_setup':
-        from ..cli import setup_allowed
+        from ..environment import setup_allowed
         from ..source import release
         try:
             build, version = release.read_installed_release(release.INFO_PLIST)
@@ -215,7 +215,7 @@ class ToolService:
 
         A source that cannot be opened is reported as source_error (with its redacted reason), never raised.
         """
-        from ..cli import doctor, live_status_action, saved_key_error
+        from ..environment import doctor, live_status_action, saved_key_error
         try:
             count = len(load_manifest(self.config.state_dir / 'keys.json').entries)
             key_error = None

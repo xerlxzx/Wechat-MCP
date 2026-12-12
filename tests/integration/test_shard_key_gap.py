@@ -15,7 +15,7 @@ def drop_key(cfg, relative):
 @pytest.fixture
 def service(tmp_path, monkeypatch):
     from wechat_bridge.mcp.service import ToolService
-    monkeypatch.setattr("wechat_bridge.cli.doctor", lambda state_dir: {
+    monkeypatch.setattr("wechat_bridge.environment.doctor", lambda state_dir: {
         "sqlcipher_available": True, "wechat_version": "4.1.15", "wechat_build": "270102", "configured": True})
     cfg, _ = live_case(tmp_path, monkeypatch)
     return cfg, ToolService(cfg)

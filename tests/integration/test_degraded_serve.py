@@ -30,7 +30,7 @@ def schemas(tools):
 @pytest.mark.parametrize('enable_sql', [False, True])
 def test_degraded_server_keeps_every_tool_and_reports_the_blocking_code(tmp_path, monkeypatch, enable_sql):
     from wechat_bridge.mcp.server import create_server
-    monkeypatch.setattr('wechat_bridge.cli.doctor', lambda state_dir: dict(ENVIRONMENT, configured=False))
+    monkeypatch.setattr('wechat_bridge.environment.doctor', lambda state_dir: dict(ENVIRONMENT, configured=False))
     case, _ = service_case(tmp_path)
     state = case.config.state_dir
     (state / 'config.json').rename(state / 'config.moved')

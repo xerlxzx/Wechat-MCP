@@ -23,13 +23,12 @@ import re
 import subprocess
 from collections import Counter
 
-from .core.config import Config, read_private_json, write_private_json
+from .core.config import Config, write_private_json
 from .core.errors import BridgeError
+from .core.ui_switch import MODES, STATE_FILE, ui_automation_enabled, ui_automation_mode, ui_automation_status  # noqa: F401  (public names of this module)
 
-STATE_FILE = "ui-automation.json"
 WECHAT_BUNDLE = "com.tencent.xinWeChat"
 OSASCRIPT_TIMEOUT = 20
-MODES = ("background", "focus", "offspace")
 # The conversation name arrives as argv, never as script text, so it cannot inject AppleScript.
 # One script checks and fills in a single run, so focus cannot move between the check and the input.
 # AppleScript "contains" ignores case, so "Search" also matches "search".
@@ -272,30 +271,6 @@ OUTCOMES = {
 UNVERIFIED = frozenset({"search_field_not_found", "search_field_not_verified", "search_value_not_set", "not_frontmost",
                         "search_field_ambiguous", "search_field_not_empty", "result_ambiguous", "no_ax_action"})
 SUCCESS = {"ok": "return", "ok_confirm": "confirm", "ok_press": "press"}
-
-
-def _state(config: Config) -> dict:
-    try:
-        state = read_private_json(config.state_dir / STATE_FILE)
-    except (BridgeError, OSError, ValueError):
-        return {}
-    return state if state.get("version") == 1 else {}
-
-
-def ui_automation_enabled(config: Config) -> bool:
-    """True only when the owner turned the helper on; a missing or unreadable state file means off."""
-    return _state(config).get("enabled") is True
-
-
-def ui_automation_mode(config: Config) -> str:
-    """The chosen path; a state file without a valid mode means background, the path that never takes focus."""
-    mode = _state(config).get("mode")
-    return mode if mode in MODES else "background"
-
-
-def ui_automation_status(config: Config) -> dict:
-    """Public helper state: on or off, and which path reveal uses."""
-    return {"enabled": ui_automation_enabled(config), "mode": ui_automation_mode(config)}
 
 
 ENABLE_PHRASE = "I allow the bridge to control the WeChat app"

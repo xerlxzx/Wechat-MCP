@@ -13,7 +13,7 @@ INDEX = "message/message_fts.db"
 
 @pytest.fixture
 def ready_environment(monkeypatch):
-    monkeypatch.setattr("wechat_bridge.cli.doctor", lambda state_dir: ENVIRONMENT)
+    monkeypatch.setattr("wechat_bridge.environment.doctor", lambda state_dir: ENVIRONMENT)
 
 
 def run(cfg, capsys, *arguments):
@@ -33,7 +33,7 @@ def test_search_without_the_index_scans_and_names_the_reason(tmp_path, monkeypat
 
 
 def test_verify_keys_on_a_build_that_setup_refuses_says_wait(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr("wechat_bridge.cli.doctor",
+    monkeypatch.setattr("wechat_bridge.environment.doctor",
                         lambda state_dir: ENVIRONMENT | {"wechat_version": "4.2.0", "wechat_build": "270348"})
     cfg, _ = live_case(tmp_path, monkeypatch)
     drop_key(cfg, INDEX)

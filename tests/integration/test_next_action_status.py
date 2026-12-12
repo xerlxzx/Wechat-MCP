@@ -21,7 +21,7 @@ def legacy_archive(cfg):
 
 def test_live_status_needs_no_archive(tmp_path, monkeypatch):
     from wechat_bridge.mcp.server import create_server
-    monkeypatch.setattr('wechat_bridge.cli.doctor', lambda state_dir: ENVIRONMENT)
+    monkeypatch.setattr('wechat_bridge.environment.doctor', lambda state_dir: ENVIRONMENT)
     case, _ = service_case(tmp_path)
     result = asyncio.run(_status(create_server(case.config)))
     assert result['next_action'] == 'none' and result['ready_for_local_queries'] is True
@@ -32,7 +32,7 @@ def test_live_status_needs_no_archive(tmp_path, monkeypatch):
 
 def test_an_old_archive_gets_a_hint_but_no_next_action_and_is_left_alone(tmp_path, monkeypatch):
     from wechat_bridge.mcp.server import create_server
-    monkeypatch.setattr('wechat_bridge.cli.doctor', lambda state_dir: ENVIRONMENT)
+    monkeypatch.setattr('wechat_bridge.environment.doctor', lambda state_dir: ENVIRONMENT)
     case, _ = service_case(tmp_path)
     archive = legacy_archive(case.config)
     before = archive.stat()
@@ -56,7 +56,7 @@ def test_the_archive_code_is_gone():
 
 def test_a_blocking_step_wins_over_the_optional_archive_cleanup(tmp_path, monkeypatch):
     from wechat_bridge.mcp.server import create_server
-    monkeypatch.setattr('wechat_bridge.cli.doctor', lambda state_dir: ENVIRONMENT)
+    monkeypatch.setattr('wechat_bridge.environment.doctor', lambda state_dir: ENVIRONMENT)
     case, _ = service_case(tmp_path)
     legacy_archive(case.config)
     (case.config.state_dir / 'keys.json').unlink()
@@ -64,6 +64,6 @@ def test_a_blocking_step_wins_over_the_optional_archive_cleanup(tmp_path, monkey
     assert result['next_action'] == 'ask_user_consent_for_setup'
     assert result['saved_key_error'] == 'invalid_private_state'  # The reported field is unchanged.
     assert result['legacy_archive_present'] is True
-    monkeypatch.setattr('wechat_bridge.cli.doctor',
+    monkeypatch.setattr('wechat_bridge.environment.doctor',
                         lambda state_dir: ENVIRONMENT | {'wechat_version': '4.2.0', 'wechat_build': '270348'})
     assert asyncio.run(_status(create_server(case.config)))['next_action'] == 'wait_for_project_update'

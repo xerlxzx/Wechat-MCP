@@ -274,7 +274,7 @@ def fetch(config, attachment_id: str, *, ax=None, service=None, clock=time.monot
     after the press, download_timeout. ax replaces the Accessibility layer (tests pass a fake).
     """
     from .search.query import CONTENT_TRUST
-    from .ui_automation import ui_automation_enabled, ui_automation_mode
+    from .core.ui_switch import ui_automation_enabled, ui_automation_mode
     if not ui_automation_enabled(config):
         raise BridgeError("ui_automation_disabled")
     if ui_automation_mode(config) != "offspace":

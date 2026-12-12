@@ -18,14 +18,14 @@ def installed(tmp_path, monkeypatch, build, version):
 def requirements_met(monkeypatch, tmp_path):
     library = tmp_path / "libsqlcipher.dylib"
     library.write_bytes(b"stand-in")
-    monkeypatch.setattr("wechat_bridge.cli.DEFAULT_LIBRARY", library)
+    monkeypatch.setattr("wechat_bridge.environment.DEFAULT_LIBRARY", library)
 
 
 @pytest.mark.parametrize("build,version,supported", [
     ("270102", "4.1.15", True), ("270135", "4.1.15", True),
     ("270348", "4.2.0", False), ("270604", "4.2.1", False), ("270102", "4.2.0", False)])
 def test_doctor_reports_setup_support_for_the_installed_build(tmp_path, monkeypatch, build, version, supported):
-    from wechat_bridge.cli import SETUP_UNSUPPORTED_NOTE, doctor
+    from wechat_bridge.environment import SETUP_UNSUPPORTED_NOTE, doctor
     installed(tmp_path, monkeypatch, build, version)
     result = doctor(tmp_path / "state")
     assert (result["wechat_build"], result["wechat_version"], result["setup_supported"]) == (build, version, supported)
@@ -33,7 +33,7 @@ def test_doctor_reports_setup_support_for_the_installed_build(tmp_path, monkeypa
 
 
 def test_the_note_names_no_command():
-    from wechat_bridge.cli import SETUP_UNSUPPORTED_NOTE
+    from wechat_bridge.environment import SETUP_UNSUPPORTED_NOTE
     assert "--" not in SETUP_UNSUPPORTED_NOTE and "wechat-bridge" not in SETUP_UNSUPPORTED_NOTE
 
 
