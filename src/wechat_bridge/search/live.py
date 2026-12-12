@@ -938,10 +938,11 @@ class LiveRepository:
         try:
             return self._scan_index(adapter, scan, scans, signature, sessions, senders, lower, upper, type, normalized, names)
         except _IndexRewritten:
-            pass
+            # A fresh scan has no stored row to lose; a retry could repeat without end.
+            if not resumed:
+                raise BridgeError("source_changed") from None
         # A content table no longer holds the row the scan ended on: WeChat deleted it and may have reused
         # its rowid, so rows below the stored high row can be new. Start the scan again.
-        assert resumed
         scan.update(candidates=[], tags=set(), high={}, edge={}, current=None)
         return self._scan_index(adapter, scan, scans, signature, sessions, senders, lower, upper, type, normalized, names)
 
