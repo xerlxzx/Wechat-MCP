@@ -20,6 +20,15 @@ import time
 import subprocess
 
 
+# ps prints lstart in the caller's locale: a zh_CN locale gives a date with four
+# fields, not five. The C locale gives one fixed English form on every Mac.
+PS_ENVIRONMENT = {'LC_ALL': 'C', 'LANG': 'C', 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'}
+# After launch the new process can take a moment to show its own executable in
+# ps. The identity read is repeated for at most this long before it fails.
+IDENTITY_RETRY_SECONDS = 3.0
+IDENTITY_RETRY_PAUSE = 0.1
+
+
 # Fixed exit status per failure cause. The parent maps exit statuses back to
 # these codes from this table only, so no child text reaches the public error.
 # 0 = keys found, 2 = unknown failure, 3 = timeout, 4 = process ended.
@@ -34,6 +43,45 @@ EXIT_CODES = {
     'capture_arch_unsupported': 17,
     'capture_resume_failed': 18,
 }
+
+
+def parse_identity(output):
+    """(started, executable) from one `ps -o lstart= -o comm=` line in the C locale; None if malformed.
+
+    lstart is exactly five whitespace-delimited date fields; comm may include spaces.
+    """
+    values = output.strip().split(None, 5)
+    if len(values) != 6:
+        return None
+    return ' '.join(values[:5]), values[5]
+
+
+def ps_identity(pid, run=subprocess.run):
+    """(returncode, stdout) of ps for one pid, always in the C locale."""
+    result = run(['/bin/ps', '-p', str(int(pid)), '-o', 'lstart=', '-o', 'comm='],
+                 capture_output=True, text=True, timeout=5, env=PS_ENVIRONMENT)
+    return result.returncode, result.stdout
+
+
+def launched_identity(pid, exe, run=subprocess.run, clock=time.monotonic, sleep=time.sleep,
+                      wait=IDENTITY_RETRY_SECONDS):
+    """Start time and executable of the process just launched; it must be exactly exe.
+
+    Retries for at most `wait` seconds while ps does not yet show the process or
+    shows another executable. Raises capture_owned_identity_unavailable.
+    """
+    deadline = clock() + wait
+    while True:
+        try:
+            code, out = ps_identity(pid, run)
+            identity = None if code else parse_identity(out)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            identity = None
+        if identity is not None and identity[1] == str(exe):
+            return identity
+        if clock() >= deadline:
+            raise CaptureFailure('capture_owned_identity_unavailable')
+        sleep(IDENTITY_RETRY_PAUSE)
 
 
 class CaptureFailure(Exception):
@@ -185,10 +233,9 @@ def main():
             emit('launch_failed', error='debug_launch_failed')
             return EXIT_CODES['debug_launch_failed']
         pid = process.GetProcessID()
-        identity = subprocess.run(['/bin/ps', '-p', str(pid), '-o', 'lstart=', '-o', 'comm='], capture_output=True, text=True, timeout=5).stdout.strip().split(None, 5)
-        if len(identity) != 6 or identity[5] != str(exe):
-            raise CaptureFailure('capture_owned_identity_unavailable')
-        private_json(args.owned, {'pid': pid, 'started': ' '.join(identity[:5]), 'executable': identity[5]})
+        # Not `started`: that name holds the monotonic start of this run.
+        start_time, executable = launched_identity(pid, exe)
+        private_json(args.owned, {'pid': pid, 'started': start_time, 'executable': executable})
         emit('launched', pid=process.GetProcessID(), database_count=len(rows), breakpoint_locations=bp.GetNumLocations())
         deadline = time.monotonic()+min(max(args.timeout,10),300)
         last_update = time.monotonic()

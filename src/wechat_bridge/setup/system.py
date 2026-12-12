@@ -16,7 +16,7 @@ from xml.parsers.expat import ExpatError
 
 from ..core.config import read_private_json, reject_symlinks
 from ..core.errors import BridgeError
-from .lldb_capture import EXIT_CODES
+from .lldb_capture import EXIT_CODES, PS_ENVIRONMENT, parse_identity
 
 # Only these fixed codes leave the helper; any other exit status is capture_failed.
 CAPTURE_EXIT_STATUS = {3: "capture_timeout", 4: "capture_process_ended",
@@ -45,8 +45,9 @@ def process_identity(pid):
     The start time guards against PID reuse. Raises process_inspection_unknown.
     """
     try:
+        # The C locale gives the same lstart form the helper recorded in owned.json.
         result = subprocess.run(["/bin/ps", "-p", str(int(pid)), "-o", "lstart=", "-o", "comm="],
-                                capture_output=True, text=True, timeout=5)
+                                capture_output=True, text=True, timeout=5, env=PS_ENVIRONMENT)
         if result.returncode or not result.stdout.strip():
             try:
                 os.kill(int(pid), 0)
@@ -55,10 +56,9 @@ def process_identity(pid):
             except (PermissionError, OSError):
                 pass
             raise BridgeError("process_inspection_unknown")
-        # lstart is exactly five whitespace-delimited date fields; comm may include spaces.
-        values = result.stdout.strip().split(None, 5)
-        if len(values) != 6: raise BridgeError("process_inspection_unknown")
-        return {"pid": int(pid), "started": " ".join(values[:5]), "executable": values[5]}
+        identity = parse_identity(result.stdout)
+        if identity is None: raise BridgeError("process_inspection_unknown")
+        return {"pid": int(pid), "started": identity[0], "executable": identity[1]}
     except (OSError, ValueError, subprocess.TimeoutExpired):
         raise BridgeError("process_inspection_unknown") from None
 
