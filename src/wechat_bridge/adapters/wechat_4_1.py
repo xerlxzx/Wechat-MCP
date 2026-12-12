@@ -91,6 +91,9 @@ NEWEST_COLUMNS = ("local_id", "create_time", "local_type", "sort_seq")  # of a n
 ATTACHMENT_TYPE_RANGES = "(local_type IN (3,49) OR local_type>=4294967296 OR local_type<0)"
 SUM_MODULUS = 2147483629  # a prime below 2**31: each row adds less than twice it, so no sum overflows
 SUM_SQL_CHARS = 60000  # characters of one attachment_sums statement; the reader takes up to 65536
+# A table whose newest local_id is below this is read whole for its checksum, create_time included: about 0.3 us a
+# row, so at most some ms a table, against about 0.05 us a row by index for a larger one (attachment_sums).
+SUM_TABLE_ROWS = 20000
 # The CREATE INDEX text of an index on plain columns, and one of its columns (group 1 quoted, group 2 bare);
 # a partial index or one on an expression does not match.
 _IDENTIFIER = r'(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_]*)'
@@ -970,13 +973,14 @@ class Wechat41Adapter:
         sort_seq, so a kept attachment head can tell an in-place write from an append.
 
         kind "index" mixes those three columns, which an index on local_type and sort_seq holds, so SQLite reads
-        that index without the table. It is used when the table has such an index and its newest row has
-        create_time*1000 <= sort_seq < create_time*1000 + 1000, as WeChat 4.x message tables keep it; a write that
-        changes only create_time is then not seen. Any other table is read whole with create_time too (kind
-        "table"). The value does not depend on the plan, so a dropped index only makes the read slower. Each row
-        adds SUM_MODULUS plus a square of its mixed columns modulo SUM_MODULUS, so a row counts even when its value
-        is 0, two changes rarely cancel and no sum overflows. One read transaction holds NEWEST_ROWS_TABLES tables,
-        and one statement as many as fit in SUM_SQL_CHARS; its two integer columns are read as keys (one prepare).
+        that index without the table. It is used when the table has such an index and its newest row has a local_id
+        of at least SUM_TABLE_ROWS and create_time*1000 <= sort_seq < create_time*1000 + 1000, as WeChat 4.x message
+        tables keep it; a write that changes only create_time is then not seen. Any other table is read whole with
+        create_time too (kind "table"). The value does not depend on the plan, so a dropped index only makes the read
+        slower. Each row adds SUM_MODULUS plus a square of its mixed columns modulo SUM_MODULUS, so a row counts even
+        when its value is 0, two changes rarely cancel and no sum overflows. One read transaction holds
+        NEWEST_ROWS_TABLES tables, and one statement as many as fit in SUM_SQL_CHARS; its two integer columns are
+        read as keys (one prepare).
         """
         m = SUM_MODULUS
         ranges = ATTACHMENT_TYPE_RANGES + " AND " if type_sql == ATTACHMENT_TYPE_SQL else ""
@@ -991,8 +995,8 @@ class Wechat41Adapter:
                         if name is not None:
                             row = newest[name]
                             kinds[number] = kind = "index" if (
-                                name in indexed and row is not None and type(row[1]) is int and type(row[3]) is int
-                                and row[1] * 1000 <= row[3] < row[1] * 1000 + 1000) else "table"
+                                name in indexed and row is not None and row[0] >= SUM_TABLE_ROWS and type(row[1]) is int
+                                and type(row[3]) is int and row[1] * 1000 <= row[3] < row[1] * 1000 + 1000) else "table"
                             # Each column is cut to below 2**31 first, so the sum of the four stays below 2**53.
                             mixed = (f"(local_id % {m}) * 1000003 + (coalesce(local_type,0) % {m}) * 999983"
                                      f" + coalesce({self._sort_seq(schema, name)},0) % {m}")
