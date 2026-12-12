@@ -739,11 +739,21 @@ def test_an_original_already_on_this_mac_stops_before_the_network(config):
     fetcher = Fetcher(encrypt(JPEG))
     assert code_of(lambda: cdn.download(config, ATTACHMENT, source=source_for(image_xml()), fetcher=fetcher)) \
         == "attachment_already_local"
-    # A local file that does not match the mapping is not the original, so the download goes ahead.
-    xml = image_xml(md5=hashlib.md5(JPEG).hexdigest(), length=len(JPEG))
-    result = cdn.download(config, ATTACHMENT, source=source_for(xml, expected_size=len(JPEG) + 1), fetcher=fetcher)
-    assert result["status"] == "downloaded" and len(fetcher.calls) == 1
-    assert original.read_bytes() == JPEG
+    # A file at the mapped path that does not match (for example one WeChat is still writing) also stops it.
+    source = source_for(image_xml(), expected_size=len(JPEG) + 1)
+    assert code_of(lambda: cdn.download(config, ATTACHMENT, source=source, fetcher=fetcher)) == "attachment_already_local"
+    assert fetcher.calls == [] and original.read_bytes() == JPEG
+
+
+def test_a_mapped_path_that_cannot_be_read_stops_before_the_network(config):
+    enable(config)
+    original = config.account_root / IMAGE_PATH
+    original.parent.mkdir(parents=True)
+    original.mkdir()  # not a regular file
+    fetcher = Fetcher(encrypt(JPEG))
+    assert code_of(lambda: cdn.download(config, ATTACHMENT, source=source_for(image_xml()), fetcher=fetcher)) \
+        == "attachment_already_local"
+    assert fetcher.calls == []
 
 
 def test_an_original_too_large_to_hash_counts_as_local(config, monkeypatch):
@@ -768,8 +778,9 @@ def test_a_thumbnail_reference_is_refused(config):
 
 
 @pytest.mark.parametrize("changes", [{"relative_path": None, "mapping_provenance": "unsupported"},
-                                     {"mapping_provenance": "conflicting"}, {"declared_local": False}])
-def test_an_unmapped_or_undeclared_original_may_be_downloaded(config, changes):
+                                     {"relative_path": None, "mapping_provenance": "conflicting"},
+                                     {"declared_local": False}, {}])
+def test_an_absent_or_unmapped_original_may_be_downloaded(config, changes):
     enable(config)
     fetcher = Fetcher(encrypt(JPEG))
     result = cdn.download(config, ATTACHMENT, source=source_for(image_xml(), **changes), fetcher=fetcher)
@@ -789,7 +800,7 @@ def test_every_cdn_code_has_a_next_action_and_none_is_retry():
     from wechat_bridge.core.next_action import ERROR_ACTIONS
     codes = {"cdn_download_disabled", "cdn_fields_missing", "cdn_url_refused", "cdn_request_failed", "cdn_too_large",
              "cdn_decrypt_failed", "cdn_enable_requires_terminal", "cdn_enable_cancelled", "cdn_output_exists",
-             "cdn_output_refused", "cdn_write_failed"}
+             "cdn_output_refused", "cdn_write_failed", "attachment_already_local", "unsupported_representation"}
     assert codes <= set(ERROR_ACTIONS)
     assert all(ERROR_ACTIONS[c] in ("ask_user", "stop_and_report", "fix_request") for c in codes)
     assert ERROR_ACTIONS["cdn_download_disabled"] == "ask_user"

@@ -751,9 +751,10 @@ after `enable-cdn-download`. The CLI needs no restart.
 
 1. The bridge reads the message XML of the attachment from the local source.
    It refuses a thumbnail ID (`unsupported_representation`). It reads the
-   mapped original, as `fetch` does, and stops when the original is already on
-   this Mac and matches its size and digest (`attachment_already_local`). This
-   check runs after steps 2 and 3 and before any request.
+   mapped original, as `fetch` does, and stops when any file is at the
+   original's path, complete or not (`attachment_already_local`). A file that
+   does not match may be one that WeChat still writes. This check runs after
+   steps 2 and 3 and before any request.
 2. It takes the download URL and the AES key from the XML. For an image it uses
    `cdnbigimgurl`, then `cdnmidimgurl`, never the thumbnail. For a file it uses
    `appattach/cdnattachurl`. It uses a field only when the field holds an

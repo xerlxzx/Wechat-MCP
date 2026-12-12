@@ -198,4 +198,13 @@ def test_a_file_that_is_already_on_this_mac_stops_before_the_network(tmp_path, m
     with pytest.raises(BridgeError) as caught:
         service.cdn_download(ids["file"])
     assert caught.value.code == "attachment_already_local" and requests == []
+
+    async def scenario():
+        from wechat_bridge.mcp.server import create_server
+        async with Client(create_server(case.config)) as client:
+            result = await client.call_tool("download_from_cdn", {"attachment_id": ids["file"]})
+            assert result.is_error and result.structured_content == {
+                "error": "attachment_already_local", "next_action": "fix_request", "warning": cdn.WARNING}
+    asyncio.run(scenario())
+    assert requests == []
     assert not (case.config.state_dir / cdn.DOWNLOAD_DIR).exists() or not any((case.config.state_dir / cdn.DOWNLOAD_DIR).iterdir())

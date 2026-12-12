@@ -622,10 +622,11 @@ def write_new_file(directory: Path, name: str, data: bytes) -> str:
 def require_missing_original(config: Config, ref) -> None:
     """Refuse a request for an original that is already on this Mac; the check reads no network.
 
-    The same live check as `fetch`: resolve_attachment reads the mapped file and verifies its size and
-    digest. Only a verified original (original_available, or one too large to hash) stops the call with
-    attachment_already_local. A thumbnail reference says nothing about its original, so it is refused with
-    unsupported_representation.
+    resolve_attachment reads the mapped file, as `fetch` does. When the mapping names a path, the call goes
+    on only when no file is there (not_local): a verified original, one too large to hash, and a file that
+    does not match its mapping (for example one that WeChat is still writing) all stop the call with
+    attachment_already_local. A reference without a path cannot be checked on disk and goes on. A
+    thumbnail reference says nothing about its original, so it is refused with unsupported_representation.
     """
     from .resolver import resolve_attachment
     if ref.representation != "original":
@@ -637,7 +638,7 @@ def require_missing_original(config: Config, ref) -> None:
         if error.code != "content_too_large":
             raise
         availability = "original_available"
-    if availability == "original_available":
+    if ref.relative_path is not None and availability != "not_local":
         raise BridgeError("attachment_already_local")
 
 
