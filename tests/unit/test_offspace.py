@@ -353,9 +353,12 @@ def test_errors_carry_no_row_text(tmp_path, capsys, monkeypatch):
         assert "Synthetic" not in out.out + out.err
 
 
-def test_cli_turns_on_the_offspace_mode(tmp_path, capsys):
+def test_cli_turns_on_the_offspace_mode(tmp_path, capsys, monkeypatch):
+    from wechat_bridge import ui_automation
     from wechat_bridge.cli import main
     from wechat_bridge.ui_automation import ui_automation_status
+    confirmed = []  # The typed confirmation: tests/unit/test_ui_automation.py.
+    monkeypatch.setattr(ui_automation, "confirm_ui_automation", confirmed.append)
     case, _ = service_case(tmp_path)
     state = ["--state-dir", str(case.config.state_dir)]
     assert main(state + ["ui-automation", "on", "--mode", "offspace"]) == 0
@@ -363,6 +366,7 @@ def test_cli_turns_on_the_offspace_mode(tmp_path, capsys):
     assert ui_automation_status(case.config) == {"enabled": True, "mode": "offspace"}
     assert main(state + ["ui-automation", "off"]) == 0
     assert json.loads(capsys.readouterr().out) == {"ui_automation": {"enabled": False, "mode": "background"}}
+    assert confirmed == ["offspace"]
 
 
 def test_reveal_is_off_by_default_and_never_reaches_the_layer(tmp_path):

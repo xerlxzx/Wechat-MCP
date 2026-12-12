@@ -430,13 +430,15 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(with_setup_plan(result, args.state_dir, plan.plan_id)))
                 return 0 if result["status"] in ("verified", "recovered") and result.get("recovery_status", "recovered") == "recovered" else 2
         elif args.command == "ui-automation":
-            from .ui_automation import probe, set_ui_automation, ui_automation_status
+            from .ui_automation import confirm_ui_automation, probe, set_ui_automation, ui_automation_status
             cfg = load_config(args.state_dir)
             if args.state == "probe":
                 result = {"probe": probe(cfg, offspace=args.offspace, chat=args.chat)}
             elif args.state == "status":
                 result = {"ui_automation": ui_automation_status(cfg)}
             else:
+                if args.state == "on":
+                    confirm_ui_automation(args.mode)
                 result = set_ui_automation(cfg, args.state == "on", args.mode)
         elif args.command in ("enable-send", "disable-send"):
             from .core.switches import disable_send, enable_send

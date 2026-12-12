@@ -238,8 +238,11 @@ def test_unknown_message_is_message_not_found(tmp_path):
     assert code_of(lambda: reveal(case.config, "message_" + "0" * 64, runner=Runner())) == "message_not_found"
 
 
-def test_cli_toggle_and_disabled_reveal(tmp_path, capsys):
+def test_cli_toggle_and_disabled_reveal(tmp_path, capsys, monkeypatch):
+    from wechat_bridge import ui_automation
     from wechat_bridge.cli import main
+    confirmed = []  # The typed confirmation itself: test_on_needs_the_typed_phrase_on_a_terminal.
+    monkeypatch.setattr(ui_automation, "confirm_ui_automation", confirmed.append)
     case, service = service_case(tmp_path)
     message_id = service.queries.search_messages("Known message")["items"][0]["message_id"]
     state = ["--state-dir", str(case.config.state_dir)]
@@ -253,6 +256,67 @@ def test_cli_toggle_and_disabled_reveal(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out) == {"ui_automation": {"enabled": True, "mode": "focus"}}
     assert main(state + ["ui-automation", "off"]) == 0
     capsys.readouterr()
+    assert confirmed == ["background", "focus"]  # Every on asks; off never does.
+
+
+class Terminal:
+    def __init__(self, text="", tty=True):
+        self.text, self.tty, self.written = text, tty, ""
+
+    def isatty(self):
+        return self.tty
+
+    def readline(self, size=-1):
+        return self.text
+
+    def write(self, text):
+        self.written += text
+
+    def flush(self):
+        pass
+
+
+@pytest.mark.parametrize("stdin_tty, stderr_tty", [(False, True), (True, False), (False, False)])
+def test_on_needs_a_terminal(tmp_path, capsys, monkeypatch, stdin_tty, stderr_tty):
+    from wechat_bridge.cli import main
+    from wechat_bridge.ui_automation import ENABLE_PHRASE, ui_automation_status
+    case, _ = service_case(tmp_path)
+    stdin, stderr = Terminal(ENABLE_PHRASE + "\n", stdin_tty), Terminal(tty=stderr_tty)
+    monkeypatch.setattr("sys.stdin", stdin)
+    monkeypatch.setattr("sys.stderr", stderr)
+    assert main(["--state-dir", str(case.config.state_dir), "ui-automation", "on"]) == 2
+    assert json.loads(capsys.readouterr().out) == {"error": "ui_automation_enable_requires_terminal",
+                                                   "next_action": "ask_user"}
+    assert stderr.written == "" and ui_automation_status(case.config)["enabled"] is False
+
+
+@pytest.mark.parametrize("answer", ["", "yes\n", "on\n", "i allow the bridge to control the wechat app\n"])
+def test_on_needs_the_exact_phrase(tmp_path, capsys, monkeypatch, answer):
+    from wechat_bridge.cli import main
+    from wechat_bridge.ui_automation import ui_automation_status
+    case, _ = service_case(tmp_path)
+    monkeypatch.setattr("sys.stdin", Terminal(answer))
+    monkeypatch.setattr("sys.stderr", Terminal())
+    assert main(["--state-dir", str(case.config.state_dir), "ui-automation", "on", "--mode", "offspace"]) == 2
+    assert json.loads(capsys.readouterr().out) == {"error": "ui_automation_enable_cancelled", "next_action": "ask_user"}
+    assert ui_automation_status(case.config)["enabled"] is False
+
+
+def test_on_needs_the_typed_phrase_on_a_terminal(tmp_path, capsys, monkeypatch):
+    from wechat_bridge.cli import main
+    from wechat_bridge.ui_automation import ENABLE_PHRASE, RISKS, ui_automation_status
+    case, _ = service_case(tmp_path)
+    stderr = Terminal()
+    monkeypatch.setattr("sys.stdin", Terminal(ENABLE_PHRASE + "\n"))
+    monkeypatch.setattr("sys.stderr", stderr)
+    assert main(["--state-dir", str(case.config.state_dir), "ui-automation", "on", "--mode", "focus"]) == 0
+    # The risks and the phrase go to stderr; stdout stays one JSON result.
+    assert json.loads(capsys.readouterr().out) == {"ui_automation": {"enabled": True, "mode": "focus"}}
+    assert all(risk in stderr.written for risk in RISKS) and ENABLE_PHRASE in stderr.written
+    assert ui_automation_status(case.config) == {"enabled": True, "mode": "focus"}
+    monkeypatch.setattr("sys.stdin", Terminal(tty=False))
+    assert main(["--state-dir", str(case.config.state_dir), "ui-automation", "off"]) == 0  # No terminal needed.
+    assert json.loads(capsys.readouterr().out) == {"ui_automation": {"enabled": False, "mode": "background"}}
 
 
 def strings_in(value):

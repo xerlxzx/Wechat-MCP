@@ -67,7 +67,9 @@ _GROUPS = {
         # archive-remove: only a person at a terminal confirms, and only after a v0.2.0 server stopped.
         "confirmation_required", "archive_in_use",
         # The experimental CDN download: only the person turns it on, in a terminal.
-        "cdn_download_disabled", "cdn_enable_requires_terminal", "cdn_enable_cancelled", "cdn_output_exists"),
+        "cdn_download_disabled", "cdn_enable_requires_terminal", "cdn_enable_cancelled", "cdn_output_exists",
+        # ui-automation on: only the person turns the helper on, in a terminal.
+        "ui_automation_enable_requires_terminal", "ui_automation_enable_cancelled"),
     "wait_for_project_update": (
         "unsupported_build", "setup_build_unvalidated", "unsupported_schema", "unsupported_cipher_version"),
     "stop_and_report": (

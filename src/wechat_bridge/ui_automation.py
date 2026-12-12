@@ -298,6 +298,29 @@ def ui_automation_status(config: Config) -> dict:
     return {"enabled": ui_automation_enabled(config), "mode": ui_automation_mode(config)}
 
 
+ENABLE_PHRASE = "I allow the bridge to control the WeChat app"
+RISKS = (
+    "While the helper is on, `wechat-bridge reveal` and `wechat-bridge fetch` control the WeChat app through "
+    "Accessibility. They type a chat name into WeChat search or press controls in WeChat windows.",
+    "Any program or agent that can run commands as you can then run them, without asking you each time.",
+    "fetch presses a download control in WeChat. It was never tested on a real WeChat account.",
+    "The focus mode brings WeChat to the front and takes the keyboard focus.",
+    "Turn the helper off at any time with `wechat-bridge ui-automation off`.",
+)
+
+
+def confirm_ui_automation(mode: str, *, stdin=None, stderr=None) -> None:
+    """The person types ENABLE_PHRASE on a terminal before the helper turns on, for every mode.
+
+    Raises ui_automation_enable_requires_terminal without a terminal and ui_automation_enable_cancelled for any
+    other line. Turning the helper off needs no confirmation.
+    """
+    from .core.switches import typed_confirmation
+    typed_confirmation(f"Turn on the WeChat-opening helper (mode {mode}).", RISKS, ENABLE_PHRASE,
+                       terminal_code="ui_automation_enable_requires_terminal",
+                       cancelled_code="ui_automation_enable_cancelled", stdin=stdin, stderr=stderr)
+
+
 def set_ui_automation(config: Config, enabled: bool, mode: str = "background") -> dict:
     """Turn the helper on or off in the private state folder; raises invalid_arguments for an unknown mode."""
     if mode not in MODES:
