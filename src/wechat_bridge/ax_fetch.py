@@ -15,7 +15,7 @@ non-network path next to the CDN option, and it is UNTESTED on a real WeChat. St
    confirms its chat window.
 4. Exactly one chat window shows the chat name, and it holds exactly one message list.
 5. Exactly one row of that list has a label that matches the file name by the offspace row rule
-   (offspace._row_matches): the exact name, or the name followed by a line break or tab
+   (offspace.row_matches): the exact name, or the name followed by a line break or tab
    (offspace.ROW_SEPARATORS). Case counts; both sides are NFC. Any other label that starts with the
    file name and goes on makes the match ambiguous. Every row is read whole: a row with more than
    ROW_ELEMENTS elements or deeper than ROW_DEPTH levels is refused (row_too_large), so no check below
@@ -109,7 +109,7 @@ def _row_match(session, row, file_name: str) -> tuple:
         if role in offspace.EDITABLE_ROLES:
             continue
         for label in _labels(session, element):
-            if offspace._row_matches(label, file_name):
+            if offspace.row_matches(label, file_name):
                 matches = True
             elif label.startswith(file_name):
                 near = True

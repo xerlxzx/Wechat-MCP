@@ -95,10 +95,10 @@ def recover_setup(plan: SetupPlan, *, backend=None) -> RecoveryResult:
     """
     with setup_lock(plan.config):
         check_active_plan(plan, allow_same=True)
-        return _recover_setup(plan, backend=backend)
+        return recover_setup(plan, backend=backend)
 
 
-def _recover_setup(plan: SetupPlan, *, backend=None) -> RecoveryResult:
+def recover_setup(plan: SetupPlan, *, backend=None) -> RecoveryResult:
     # First, before anything that can raise: a killed setup run can leave a secret behind.
     scrub_master_secrets(plan)
     try:
@@ -113,7 +113,7 @@ def _recover_setup(plan: SetupPlan, *, backend=None) -> RecoveryResult:
 def _recovery_steps(plan: SetupPlan, *, backend=None) -> RecoveryResult:
     from .system import SystemBackend
     backend = backend or SystemBackend()
-    # The key copies are left to _recover_setup, which deletes them after every result.
+    # The key copies are left to recover_setup, which deletes them after every result.
     journal = read_private_json(plan.directory / "journal.json")
     if journal.get("recovered"):
         clear_active_plan(plan)

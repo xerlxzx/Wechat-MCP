@@ -68,7 +68,7 @@ def _nfc(text: str) -> str:
     return unicodedata.normalize("NFC", text)
 
 
-def _row_matches(text: str, name: str) -> bool:
+def row_matches(text: str, name: str) -> bool:
     return text == name or any(text.startswith(name + separator) for separator in ROW_SEPARATORS)
 
 
@@ -221,7 +221,7 @@ def reveal_offspace(name: str, ax=None, *, clock=time.monotonic, sleep=time.slee
     matches, near = [], 0
     for row in rows:
         text = session.leading_text(row)
-        if text is not None and _row_matches(text, wanted):
+        if text is not None and row_matches(text, wanted):
             matches.append(row)
         elif text is not None and text.startswith(wanted):
             near += 1  # Starts with the name but goes on, as "Alice Smith" does for "Alice".
@@ -231,7 +231,7 @@ def reveal_offspace(name: str, ax=None, *, clock=time.monotonic, sleep=time.slee
         raise BridgeError("ui_automation_unverified", reason="chat_not_in_recent_list")
     # The row may have changed while the windows were scanned: read it again before the press.
     again = session.leading_text(matches[0])
-    if again is None or not _row_matches(again, wanted):
+    if again is None or not row_matches(again, wanted):
         raise BridgeError("ui_automation_unverified", reason="chat_not_in_recent_list")
     front_before = session.ax.frontmost_pid()
     error = session.ax.press(matches[0])
