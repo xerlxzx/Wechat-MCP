@@ -575,7 +575,7 @@ the source databases at call time.
 
 The MCP tool is off by default. Start the server with `serve --enable-sql` to
 list it. Before v0.3.1 it was on by default. The `sql` CLI command needs no
-flag, because only a person at a terminal runs it.
+flag.
 
 Give exactly one target:
 
