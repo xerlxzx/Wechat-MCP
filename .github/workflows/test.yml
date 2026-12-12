@@ -1,0 +1,97 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # macos-26 is an Apple silicon (arm64) runner label for the standard
+    # GitHub-hosted runners.
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Read the SQLCipher version
+        id: sqlcipher
+        run: |
+          version="$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' scripts/build_sqlcipher.py | head -n 1)"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # The build script installs under ~/.local/share/wechat-bridge by
+      # default. The cache covers that folder.
+      - name: Cache SQLCipher
+        id: cache-sqlcipher
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/wechat-bridge
+          key: sqlcipher-${{ runner.os }}-${{ runner.arch }}-${{ steps.sqlcipher.outputs.version }}-${{ hashFiles('scripts/build_sqlcipher.py') }}
+
+      - name: Build SQLCipher
+        if: steps.cache-sqlcipher.outputs.cache-hit != 'true'
+        run: |
+          if [ ! -f /opt/homebrew/opt/openssl@3/include/openssl/ssl.h ]; then
+            brew install openssl@3
+          fi
+          uv run --no-project python scripts/build_sqlcipher.py
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Run tests
+        run: uv run pytest -q -rs 2>&1 | tee pytest.log
+
+      # Only the opt-in LLDB tests may skip. Any other skip fails the job.
+      - name: Check for skipped tests
+        run: |
+          if grep '^SKIPPED' pytest.log | grep -v 'opt-in LLDB test'; then
+            echo "A test was skipped for a reason other than the opt-in LLDB marker." >&2
+            exit 1
+          fi
+
+  release-check:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          case "$TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "Tag $TAG is not a version tag like v1.2.3." >&2; exit 1 ;;
+          esac
+          version="${TAG#v}"
+
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "The tagged commit is not on main." >&2
+            exit 1
+          fi
+
+          if ! grep -qF "## [$version]" .github/CHANGELOG.md; then
+            echo ".github/CHANGELOG.md has no section for $version." >&2
+            exit 1
+          fi
+
+          project="$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -n 1)"
+          if [ "$project" != "$version" ]; then
+            echo "pyproject.toml version ($project) does not match the tag ($version)." >&2
+            exit 1
+          fi
