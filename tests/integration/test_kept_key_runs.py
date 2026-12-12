@@ -250,3 +250,28 @@ def test_a_reopened_connection_never_serves_a_run_of_the_closed_one(tmp_path, mo
         adapter._readers[schema.relative_path].close()
         write(cfg, "message/message_0.db", insert_sql([(7000, 1700000100), (7001, None)]))
         assert list(adapter.message_keys(schema, table)) == fresh_keys(cfg, schema, table, {})
+
+
+def test_a_run_read_again_is_kept_over_a_run_made_after_it(tmp_path, monkeypatch):
+    from wechat_bridge.adapters import wechat_4_1
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    monkeypatch.setattr(wechat_4_1, "MAX_RUN_KEYS", 50)
+    monkeypatch.setattr(wechat_4_1, "MAX_KEPT_KEYS", 120)
+    cfg = account_case(tmp_path, changes={"message/message_0.db": insert_sql(message_rows())})
+    with open_adapter(cfg, build="270102") as adapter:
+        schema, table = adapter.message_tables(CHAT)[0]
+        streams = []
+        for lower in (1700000140, 1700000141):
+            list(adapter.message_keys(schema, table, lower=lower, descending=True))
+            streams.append(next(reversed(adapter._runs)))
+        statements = key_statements(monkeypatch)
+        list(adapter.message_keys(schema, table, lower=1700000140, descending=True))  # served by its kept run
+        assert statements == []
+        for lower in (1700000142, 1700000143, 1700000144, 1700000145):
+            list(adapter.message_keys(schema, table, lower=lower, descending=True))
+            if not set(streams) <= set(adapter._runs):
+                break
+        else:
+            raise AssertionError("no run was dropped")
+        # The run made second and not read since goes first; the run read again stays.
+        assert streams[0] in adapter._runs and streams[1] not in adapter._runs

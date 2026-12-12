@@ -1133,6 +1133,8 @@ class Wechat41Adapter:
                     run = self._runs.get(stream)
                     if run is not None and (run.reader is not reader or run.version != version):
                         run = None
+                    elif run is not None:
+                        self._runs.move_to_end(stream)  # a read keeps the run as the newest used one
                     keys = run.after(position, batch_size, sign) if run is not None else None
                     complete = run is not None and run.complete
                     if keys is None:
