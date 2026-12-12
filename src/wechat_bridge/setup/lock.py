@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import fcntl
 import os
+import uuid
 from ..core.config import ensure_private_dir, read_private_json
 from ..core.errors import BridgeError
 
@@ -36,3 +37,24 @@ def clear_active_plan(plan):
     path = plan.config.state_dir / "setup/active.json"
     if path.exists() and read_private_json(path).get("plan_id") == plan.plan_id:
         path.unlink()
+
+
+def active_plan(state_dir):
+    """(True, plan ID) while a setup plan waits for recovery; (False, None) when none does.
+
+    The ID is None when setup/active.json exists but cannot be read or names no valid
+    plan; the plan still needs recovery. Never raises.
+    """
+    path = state_dir / "setup/active.json"
+    try:
+        if not os.path.lexists(path):
+            return False, None
+    except (OSError, ValueError):
+        return True, None
+    try:
+        plan_id = read_private_json(path).get("plan_id")
+        if isinstance(plan_id, str) and str(uuid.UUID(plan_id)) == plan_id:
+            return True, plan_id
+    except (BridgeError, OSError, ValueError, AttributeError):
+        pass
+    return True, None

@@ -73,7 +73,7 @@ each word.
 | `client_exit_required` | A WeChat process is running. | Quit WeChat yourself (Cmd+Q), confirm with `pgrep -x WeChat`, then rerun `setup run`. Do not kill the process. |
 | `setup_plan_stale`, `invalid_setup_plan` | The plan expired after one hour, WeChat or its databases changed, or the plan id is wrong. | Run `setup prepare` again and use the new `plan_id`. |
 | `setup_busy` | Another `setup run` or `setup recover` holds `.setup.lock`. | Wait for it to finish, then retry. The kernel frees the lock when the holder exits. |
-| `setup_recovery_required` | An earlier plan never finished recovery. | Run `setup recover --plan-id <that plan>`. The plan id is in `<state-dir>/setup/active.json`. |
+| `setup_recovery_required`, or `next_action` `run_setup_recover` from `doctor`, `verify-keys` or `status` | An earlier plan never finished recovery, for example because the computer lost power during `setup run`. The app copy or raw-key copies can still be in the plan directory. | Run `setup recover --plan-id <setup_plan_id>`. The output shows `setup_plan_id`; it is also in `<state-dir>/setup/active.json`. |
 | `setup_copy_exists`, `invalid_setup_copy` | The plan directory already holds a copy of the app. | Run `setup recover` for that plan, then `setup prepare`. |
 | `process_inspection_unknown` | The process check failed. | Retry once. If it repeats, stop and report. |
 | `status: capture_timeout`, `capture_process_ended`, `debug_launch_failed`, any other `capture_*` code, `source_changed`, `partial_coverage` | `setup run` ended without full coverage. | See the status table in [setup.md](setup.md#failure-codes-and-actions). Retry no more than once, and never in a loop. |

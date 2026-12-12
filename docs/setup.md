@@ -339,7 +339,7 @@ automatically. Both forms exit 2.
 | `client_exit_required` | `setup run` (error or status) | WeChat is running. Ask the person to quit it, repeat step 6, rerun `setup run`. |
 | `process_inspection_unknown` | `setup run` | The process check failed. Retry. If it repeats, stop and report. |
 | `setup_busy` | `setup run`, `setup recover` | Another setup or recovery process holds the lock. Wait for it to finish. |
-| `setup_recovery_required` | `setup run` | An earlier plan is unrecovered. Run `setup recover --plan-id <that plan>` first. |
+| `setup_recovery_required` | `setup run` | An earlier plan is unrecovered. Run `setup recover --plan-id <setup_plan_id>` first; the output names the plan in `setup_plan_id`. |
 | `setup_copy_exists`, `invalid_setup_copy` | `setup run` (status) | The plan directory already holds a copy. Run `setup recover` for that plan, then `setup prepare` again. |
 | `status: setup_copy_failed` | `setup run` | `ditto` could not copy the app, most often because the disk is full. Recovery deleted any partial copy. Free disk space, then prepare and run again. |
 | `status: setup_sign_failed` | `setup run` | `codesign` could not sign or verify the copy. Recovery deleted the copy, and the installed app is unchanged. Stop and report. Do not retry. |
@@ -378,6 +378,19 @@ process-inspection error or timeout does not count as proof of exit.
 
 An unrecovered plan blocks new plans (`setup_recovery_required`). The
 `setup/active.json` file in the state directory names the plan that owns setup.
+While that file exists, `doctor`, `verify-keys` and the MCP `status` tool give
+`next_action` `run_setup_recover`. `doctor` (and `environment` in `status`)
+shows `"setup_recovery_required": true` and the plan in `setup_plan_id`. An
+error or `verify-keys` result with `run_setup_recover` also carries
+`setup_plan_id`. It is `null` when `active.json` cannot be read; the plan
+directory under `setup/` then has the id.
+
+`setup run` also recovers when it is stopped by a signal: a closed terminal
+(SIGHUP), a stopped agent or tool call (SIGTERM), or Ctrl-C (SIGINT). The first
+such signal ends the capture with `status` `cancelled`, and recovery then runs
+to its end. Later signals do not stop recovery. Only a forced kill (SIGKILL)
+or a power loss skips recovery; the next `doctor` then shows the plan to
+recover.
 
 Versions before 0.3.0 kept the disabled copy (`WeChat.disabled`) after
 recovery. Run `setup recover --plan-id <plan-id>` for such a plan to delete it.

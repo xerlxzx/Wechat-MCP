@@ -18,10 +18,14 @@ from .source.discovery import discover
 
 
 def doctor(state_dir: Path) -> dict:
-    """Redacted environment summary: versions, library availability and whether config exists."""
+    """Redacted environment summary: versions, library availability, whether config exists and any
+    setup plan that still needs recovery (its plan ID only)."""
+    from .setup.lock import active_plan
+    pending, plan_id = active_plan(state_dir)
     result = {"python_version": platform.python_version(), "architecture": platform.machine(),
               "sqlcipher_available": DEFAULT_LIBRARY.is_file(),
-              "configured": (state_dir / "config.json").is_file()}
+              "configured": (state_dir / "config.json").is_file(),
+              "setup_recovery_required": pending, "setup_plan_id": plan_id}
     try:
         # Read at call time so the module attribute stays the one place that names the path.
         build, version = release.read_installed_release(release.INFO_PLIST)
@@ -56,24 +60,38 @@ def saved_key_error(state_dir: Path) -> str | None:
 def doctor_action(environment: dict, state_dir: Path) -> str:
     """Next step from the environment alone; with nothing missing it is run_verify_keys."""
     action = for_state(requirements_met=_requirements_met(environment), configured=environment["configured"],
-                       key_error=saved_key_error(state_dir), setup_allowed=setup_allowed(environment))
+                       key_error=saved_key_error(state_dir), setup_allowed=setup_allowed(environment),
+                       setup_active=bool(environment.get("setup_recovery_required")))
     return "run_verify_keys" if action == "none" else action
 
 
 def live_status_action(environment: dict, *, key_error: str | None, source_error: str | None) -> str:
     """Next step for the status tool: requirements, keys, then the source open."""
     return for_state(requirements_met=_requirements_met(environment), configured=True, key_error=key_error,
-                     setup_allowed=setup_allowed(environment), source_error=source_error)
+                     setup_allowed=setup_allowed(environment), source_error=source_error,
+                     setup_active=bool(environment.get("setup_recovery_required")))
 
 
 def error_action(code: str, state_dir: Path, command: str | None = None, reason: str | None = None) -> str:
-    """Action for an error code and its reason; setup is never suggested on a build that setup refuses."""
+    """Action for an error code and its reason; setup is never suggested on a build that setup refuses,
+    nor while an earlier plan waits for recovery."""
     action = for_error(code, reason=reason)
     if action == "ask_user_consent_for_setup":
-        action = for_error(code, reason=reason, setup_allowed=setup_allowed(doctor(state_dir)))
+        environment = doctor(state_dir)
+        if environment.get("setup_recovery_required"):
+            return "run_setup_recover"
+        action = for_error(code, reason=reason, setup_allowed=setup_allowed(environment))
     if command == "discover" and action == "run_discover":
         return "stop_and_report"  # discover itself could not create or read config.json.
     return action
+
+
+def with_setup_plan(result: dict, state_dir: Path) -> dict:
+    """Add setup_plan_id when next_action is run_setup_recover, so the person can run `setup recover`."""
+    if result.get("next_action") == "run_setup_recover":
+        from .setup.lock import active_plan
+        result["setup_plan_id"] = active_plan(state_dir)[1]
+    return result
 
 
 def keys_verified_action(cfg) -> str:
@@ -366,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
                     result["next_action"] = (doctor_action(doctor(args.state_dir), args.state_dir)
                                              if outcome.status == "recovered"
                                              else setup_outcome_action(outcome.status, "recovered", args.state_dir))
-                print(json.dumps(result))
+                print(json.dumps(with_setup_plan(result, args.state_dir)))
                 return 0 if result["status"] in ("verified", "recovered") and result.get("recovery_status", "recovered") == "recovered" else 2
         elif args.command == "ui-automation":
             from .ui_automation import probe, set_ui_automation, ui_automation_status
@@ -430,7 +448,7 @@ def main(argv: list[str] | None = None) -> int:
                 result["next_action"] = error_action("partial_coverage", args.state_dir)
             # Moments are optional: sns.db never changes the top-level next_action, only its own block.
             result["moments"] = moments_key_block(inventory, coverage, args.state_dir)
-            print(json.dumps(result))
+            print(json.dumps(with_setup_plan(result, args.state_dir)))
             return 0 if coverage.ready else 2
         else:
             result = discover(create_config(args.state_dir)).public_dict()
@@ -441,8 +459,11 @@ def main(argv: list[str] | None = None) -> int:
             action = error_action(error.code, args.state_dir, args.command, reason=error.reason)
         except Exception:
             action = for_error(error.code)
-        print(json.dumps(error.public_dict() | {"next_action": action}),
-              file=sys.stderr if args.command == 'serve' else sys.stdout)
+        try:
+            output = with_setup_plan(error.public_dict() | {"next_action": action}, args.state_dir)
+        except Exception:
+            output = error.public_dict() | {"next_action": action}
+        print(json.dumps(output), file=sys.stderr if args.command == 'serve' else sys.stdout)
         return 2
     except KeyboardInterrupt:
         print(json.dumps({"error": "operation_cancelled", "next_action": for_error("operation_cancelled")}),

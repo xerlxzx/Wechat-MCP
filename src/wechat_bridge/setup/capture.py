@@ -4,6 +4,8 @@ The master-secret handling: Adapted from github.com/ethanyzhang/Wechat-MCP (MIT)
 """
 from dataclasses import dataclass, field
 from pathlib import Path
+import signal
+import threading
 import time
 
 from ..core.config import read_private_json, write_private_json
@@ -24,24 +26,83 @@ class CaptureResult:
     key_copies_removed: bool = False
 
 
+class SetupInterrupted(KeyboardInterrupt):
+    """SIGTERM, SIGHUP or SIGINT during setup run; it takes the same path as Ctrl-C, to recovery."""
+
+
+class SignalGuard:
+    """Turns the first SIGTERM, SIGHUP or SIGINT of a setup run into SetupInterrupted.
+
+    A closed terminal (SIGHUP) or a stopped agent (SIGTERM) would otherwise end the
+    process before recovery, and leave the raw-key copy, the re-signed app copy and the
+    active marker. Later signals are ignored, so they cannot stop recovery halfway. In
+    defer mode a signal is kept and raised by arm(); in hold mode it is only kept.
+    A signal the caller ignores (nohup) stays ignored. The previous handlers come back
+    on exit. Only the main thread can install handlers; elsewhere this does nothing.
+    """
+    SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+
+    def __init__(self):
+        self.mode, self.received, self._previous = "raise", False, {}
+
+    def __enter__(self):
+        if threading.current_thread() is threading.main_thread():
+            for number in self.SIGNALS:
+                previous = signal.getsignal(number)
+                if previous is signal.SIG_IGN:
+                    continue
+                self._previous[number] = previous
+                signal.signal(number, self._handle)
+        return self
+
+    def __exit__(self, *exc):
+        for number, previous in self._previous.items():
+            signal.signal(number, signal.SIG_DFL if previous is None else previous)
+        self._previous.clear()
+        return False
+
+    def _handle(self, number, frame):
+        if self.received:
+            return
+        self.received = True
+        if self.mode == "raise":
+            raise SetupInterrupted()
+
+    def defer(self):
+        """Keep a signal without raising, for a step that must not be cut in two."""
+        self.mode = "defer"
+
+    def arm(self):
+        """Raise from now on; a signal kept since defer() raises at once."""
+        self.mode = "raise"
+        if self.received:
+            raise SetupInterrupted()
+
+    def hold(self):
+        """Never raise again: recovery runs to its end."""
+        self.mode = "hold"
+
+
 def run_capture(plan: SetupPlan, *, backend=None, unvalidated_build: str | None = None) -> CaptureResult:
     """Capture and verify keys from a signed copy, then always run recovery, under the setup lock.
 
     unvalidated_build must repeat the override the plan was prepared with (None
     for none). Raises setup_busy, setup_recovery_required, setup_plan_stale,
     client_exit_required, source_version_unavailable, setup_build_unvalidated or
-    unvalidated_build_mismatch. Other failures return as a status code.
+    unvalidated_build_mismatch. Other failures return as a status code. SIGTERM,
+    SIGHUP and SIGINT after the active marker give status cancelled after recovery.
     """
     if unvalidated_build != plan.unvalidated_build:
         raise BridgeError("unvalidated_build_mismatch")
-    with setup_lock(plan.config):
+    with SignalGuard() as guard, setup_lock(plan.config):
         check_active_plan(plan)
-        return _run_capture(plan, backend=backend)
+        return _run_capture(plan, backend=backend, guard=guard)
 
 
-def _run_capture(plan: SetupPlan, *, backend=None) -> CaptureResult:
+def _run_capture(plan: SetupPlan, *, backend=None, guard: SignalGuard | None = None) -> CaptureResult:
     from .system import SystemBackend
     backend = backend or SystemBackend()
+    guard = guard or SignalGuard()  # Not entered: no handlers, the mode calls only set flags.
     inventory = discover(plan.config)
     journal = read_private_json(plan.directory / "journal.json")
     if (time.time() > plan.expires_at or backend.signature(plan.app_path) != plan.original_signature
@@ -51,10 +112,13 @@ def _run_capture(plan: SetupPlan, *, backend=None) -> CaptureResult:
         raise BridgeError("client_exit_required")
     # Checked before the active marker, so a refusal leaves nothing to recover.
     require_validated_build(plan.app_path, plan.unvalidated_build)
-    # The active marker blocks other plans until recovery clears it.
-    write_private_json(plan.config.state_dir / "setup/active.json", {"plan_id": plan.plan_id})
+    # The active marker blocks other plans until recovery clears it. A signal while it is
+    # written is kept, then raised inside the try, so recovery always follows the marker.
     status, candidate_path = "capture_failed", None
+    guard.defer()
+    write_private_json(plan.config.state_dir / "setup/active.json", {"plan_id": plan.plan_id})
     try:
+        guard.arm()
         update_journal(plan, stage="copy_started")
         backend.copy_bundle(plan.app_path, plan.copy_path)
         update_journal(plan, stage="sign_started")
@@ -102,6 +166,8 @@ def _run_capture(plan: SetupPlan, *, backend=None) -> CaptureResult:
     finally:
         # Recovery runs on every exit path so the copy never outlives the capture. It
         # scrubs the master secret and deletes the key copies whatever the status.
+        # No signal may cut it short.
+        guard.hold()
         try:
             update_journal(plan, capture_status=status)
         except (BridgeError, OSError):

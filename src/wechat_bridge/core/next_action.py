@@ -180,11 +180,16 @@ def for_error(code: str, *, setup_allowed: bool | None = None, reason: str | Non
 
 
 def for_state(*, requirements_met: bool = True, configured: bool = True, key_error: str | None = None,
-              setup_allowed: bool | None = None, source_error: str | None = None) -> str:
-    """The first blocking step, in pipeline order: requirements, config, keys, then the source open.
+              setup_allowed: bool | None = None, source_error: str | None = None,
+              setup_active: bool = False) -> str:
+    """The first blocking step, in pipeline order: an unrecovered setup plan, requirements, config, keys,
+    then the source open.
 
     None means unknown and never blocks. Shared by doctor, verify-keys and the status tool.
     """
+    if setup_active:
+        # A setup run that ended before its recovery left the trial copy or raw-key copies.
+        return "run_setup_recover"
     if not requirements_met:
         return "install_requirements"
     if not configured:
