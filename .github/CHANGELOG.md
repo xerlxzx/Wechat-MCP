@@ -6,6 +6,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## [Unreleased]
 
+### Changed
+
+- `scripts/build_sqlcipher.py` keeps its download and build files in `.build/`
+  in the repository.
+
+### Removed
+
+- The point-in-time architecture and test coverage reviews of v0.1.1.
+
 ## [0.3.0] - 2026-12-11
 
 This release is experimental. It changes how the bridge reads WeChat: the

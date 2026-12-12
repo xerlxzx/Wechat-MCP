@@ -31,14 +31,12 @@ Want to contribute? Read [.github/CONTRIBUTING.md](../.github/CONTRIBUTING.md).
 
 ## Reviews
 
-Point-in-time assessments of the codebase. Each describes the code as of its
+A point-in-time assessment of the codebase. It describes the code as of its
 writing.
 
 | Document | Subject |
 | --- | --- |
 | [security-review.md](security-review.md) | Point-in-time security review of v0.1.1 (before live reading, sending and the CDN download) |
-| [architecture-review.md](architecture-review.md) | Point-in-time architecture review of v0.1.1 |
-| [test-coverage-review.md](test-coverage-review.md) | Test coverage and hardening review |
 
 
 ## Maintenance rules
