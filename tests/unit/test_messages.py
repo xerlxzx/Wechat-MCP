@@ -333,10 +333,11 @@ def test_a_value_that_may_be_an_element_is_refused():
 
 
 def _elapsed(call):
+    # CPU time of this thread, not wall time: a loaded machine can pause the test for longer than the limit.
     import time
-    started = time.perf_counter()
+    started = time.thread_time()
     call()
-    return time.perf_counter() - started
+    return time.thread_time() - started
 
 
 @pytest.mark.parametrize("value", [
