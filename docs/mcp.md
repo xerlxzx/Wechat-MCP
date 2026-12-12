@@ -42,7 +42,8 @@ registration keeps working.
 has created `config.json`. The client then connects and lists the same
 tools. `status` returns `isError` with the blocking code, its `next_action`,
 `"ready_for_local_queries": false` and the `environment` from `doctor`. Every
-other tool returns `{"error": "<code>", "next_action": "<action>"}`. The
+other tool returns `{"error": "<code>", "next_action": "<action>", "message": "...", "fix_command": ...}`
+(see [Errors and trust](#errors-and-trust)). The
 server reads `config.json` again on each call, so the tools work as soon as
 setup finishes, without a restart. The server version that the client sees
 comes from the installed package metadata.
@@ -106,6 +107,9 @@ new agent session) to get the tool. It still checks the option at each call.
 Unknown arguments return `invalid_arguments`, as do SDK argument-validation
 failures (the caller's rejected value is not echoed). Opaque IDs have the form
 `<kind>_<64 hex>`.
+Every argument of every tool has a `description` in the tool's input schema:
+what it does, its accepted values and its default. The schema leaves out the
+`title` that the SDK would generate from the argument name.
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
@@ -113,15 +117,15 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 | `list_conversations` | `query`, `kind` (`direct`\|`group`), `unread_only` (`false`), `sort` (`name`\|`recent`), `limit`, `cursor` | Conversations, each with `unread_count` and `last_timestamp`. See [Unread counts and recency](#unread-counts-and-recency) |
 | `list_contacts` | `query`, `limit`, `cursor` | Contacts; duplicate names keep distinct IDs |
 | `get_group` | `conversation_id`, `limit`, `cursor` | Group metadata and locally observed membership (not a historical roster) |
-| `search_messages` | `query` (required), `conversation_id`, `sender_id`, `start`, `end`, `type`, `limit`, `cursor` | Literal Unicode/Chinese substring matches with excerpts, ranked by match position, then text length, then newest first; newest first when the search scans the message tables (`search_source`); times need a timezone |
-| `get_messages` | `conversation_id`, `sender_id`, `start`, `end`, `type`, `limit`, `cursor` | Chronological timeline, including unsupported messages and unknown senders |
-| `recent_messages` | `start` (required), `end`, `type`, `sender_id`, `order` (`desc`\|`asc`), `limit`, `cursor` | Messages of every conversation in a time window, newest first. See [Recent messages](#recent-messages) |
-| `get_context` | `message_id`, `before` (10), `after` (10) | A message plus at most 100 combined neighbors |
+| `search_messages` | `query` (required), `conversation_id`, `sender_id`, `start`, `end`, `type`, `limit`, `cursor`, `detail` (`compact`\|`full`) | Literal Unicode/Chinese substring matches with excerpts, ranked by match position, then text length, then newest first; newest first when the search scans the message tables (`search_source`); times need a timezone |
+| `get_messages` | `conversation_id`, `sender_id`, `start`, `end`, `type`, `limit`, `cursor`, `detail` (`compact`\|`full`) | Chronological timeline, including unsupported messages and unknown senders |
+| `recent_messages` | `start` (required), `end`, `type`, `sender_id`, `order` (`desc`\|`asc`), `limit`, `cursor`, `detail` (`compact`\|`full`) | Messages of every conversation in a time window, newest first. See [Recent messages](#recent-messages) |
+| `get_context` | `message_id`, `before` (10), `after` (10), `detail` (`compact`\|`full`) | A message plus at most 100 combined neighbors |
 | `list_attachments` | `message_id`, `kind` (`image`\|`file`), `representation` (`original`\|`thumbnail`), `availability`, `limit`, `cursor` | Attachment metadata; `local_unverified` means bytes not yet checked |
 | `list_missing_attachments` | `conversation_id`, `kind` (`image`\|`file`), `limit`, `cursor` | Original files and images that are not on this Mac, newest first. Each item holds the attachment, its message (time, type, a 240-character excerpt), the conversation and the sender, so the user can open it in WeChat to download it. The reply also holds `how_to_get` and `open_in_wechat` (the helper state, `enabled` and `mode`, and `docs`, a pointer to [Opening a missing file in WeChat](#opening-a-missing-file-in-wechat)). It names no command |
 | `get_attachment` | `attachment_id`, `representation` (`auto`\|`source`\|`decoded`), `max_bytes`, `offset`, `expected_sha256` | Verified bytes plus metadata (hashes, labels, resource URI). Source replies also carry `offset`, `total_size` and `next_offset`. `expected_sha256` pins the bytes of a paged read (see [Large files](#large-files)) |
 | `sql` | `query` (required), one of `database` or `conversation_id`, `raw` (`false`) | Off by default; listed only with `serve --enable-sql`. Rows of one read-only SQL statement on the source databases, with raw source values. See [SQL](#sql) |
-| `list_moments` | `author_id`, `query`, `start`, `end`, `limit`, `cursor` | Moments posts, newest first, with the newest 5 comments and first 10 likes of each. See [Moments](#moments) |
+| `list_moments` | `author_id`, `query`, `start`, `end`, `limit` (20), `cursor` | Moments posts, newest first, with the newest 5 comments and first 10 likes of each. See [Moments](#moments) |
 | `get_moment` | `moment_id` | One Moments post with every parsed like and comment |
 | `list_moment_notifications` | `moment_id`, `start`, `end`, `limit`, `cursor` | Rows of the account's Moments notification table (likes and comments on posts), newest first |
 | `download_from_cdn` | `attachment_id` | DANGER: experimental and untested, off by default. Listed only when the option was on at server start. Downloads one missing original from the Tencent CDN into a new private file and returns its name, size and `sha256`. See [Experimental CDN download](#experimental-cdn-download) |
@@ -293,11 +297,75 @@ remark the user set for the contact, else the contact's nickname. A remark is
 the user's own label. A name is `null` when the sender or the chat has no
 contact row. Names are cut to 256 characters when they are read.
 
+In the default compact shape, `sender_display_name` stays in each item and
+`conversation_display_name` moves to the page's `conversation_names` table
+(see [Compact and full message results](#compact-and-full-message-results)).
+
+### Compact and full message results
+
+`get_messages`, `search_messages`, `recent_messages` and `get_context` take
+`detail`. The default is `compact`. `detail: "full"` returns the full shape,
+the same as in v0.3: every field of each message, with its `source` block.
+
+A compact page keeps every message, its text or excerpt, its time and type,
+and its sender's display name. It leaves out what repeats on each item or what
+only the full shape needs:
+
+- Each conversation ID and sender ID is written once, in the page's `ids`
+  table, under a short alias: `c1`, `c2`, ... for conversations and `u1`,
+  `u2`, ... for senders. An item holds the alias in `conversation` and
+  `sender` (`null` for an unknown sender).
+- `conversation_names` maps each conversation alias to its display name.
+- `message_id` stays whole in every item, because each message ID is unique
+  and is the argument of `get_context` and `list_attachments`.
+- The per-item `source` block, `source_timestamp`, `timestamp_unit` and
+  `source_type` are left out. A reply keeps `target_message_id`,
+  `quoted_text`, `quoted_sender` and `resolution_status`.
+- `parse_status`, `diagnostic_codes` and `member_text` appear only when they
+  differ from `ok`, `[]` and `false`.
+- Each item keeps `"content_trust": "untrusted_external"`.
+- The page carries `"detail": "compact"`. Its other keys (`next_cursor`,
+  `scan_incomplete`, `search_source` and so on) are the same as in the full
+  shape.
+
+An alias is valid only inside the page that defines it. Tools never accept an
+alias: pass the full ID from `ids`. The aliases treat an ID as an opaque
+string, so they work with any ID format.
+
+```json
+{"items": [{"message_id": "message_…", "conversation": "c1", "sender": "u1",
+            "utc_timestamp": "2023-11-14T22:13:20+00:00", "type": "text",
+            "text": "…", "content_trust": "untrusted_external",
+            "sender_display_name": "…"}],
+ "next_cursor": null, "scan_incomplete": false, "detail": "compact",
+ "ids": {"c1": "conversation_…", "u1": "contact_…"},
+ "conversation_names": {"c1": "…"}}
+```
+
+Sizes measured on synthetic pages of 50 short text messages, one in ten of
+them a reply, as compact JSON:
+
+| Page | Full | Compact |
+| --- | --- | --- |
+| One chat, 5 senders | 43,192 characters (864 per message) | 15,486 (310 per message) |
+| 20 chats, 30 senders | 43,082 characters (862 per message) | 19,345 (387 per message) |
+
+A second design, which wrote a shortened prefix of each ID in every item
+instead of a table, gave 369 and 367 characters per message. It was not used,
+because a shortened ID cannot be passed back to a tool and can collide.
+
+The default `limit` of the message tools stays 50: a compact page of 50
+messages is 15,000 to 20,000 characters, well inside the output limits of
+common MCP clients, and a smaller page would only add calls.
+`list_moments` has a default `limit` of 20, because each post carries up to
+5 comments and 10 likes and is much larger than a message. Pass `limit` (up
+to 200) for more posts in one page.
+
 ## Limits
 
 | Limit | Value | Defined in |
 | --- | --- | --- |
-| Records per page | default 50, max 200 | `core/limits.py` |
+| Records per page | default 50 (`list_moments`: 20), max 200 | `core/limits.py` |
 | Context neighbors | max 100 combined | `core/limits.py` |
 | Query length | 256 characters | `core/limits.py` |
 | Query read budget | 8 MiB | `search/query.py` |
@@ -1148,9 +1216,21 @@ would ask for setup give `run_setup_recover` and carry `setup_plan_id`.
 
 ## Errors and trust
 
-Tool failures return `{"error": "<code>", "next_action": "<action>"}` with
-`isError` set (see [Next action](#next-action)). Some codes add `reason`, one
-fixed word that never holds a path or private value. Unexpected failures become
+Tool failures return
+`{"error": "<code>", "next_action": "<action>", "message": "<text>", "fix_command": <command or null>}`
+with `isError` set (see [Next action](#next-action)). Some codes add `reason`, one
+fixed word that never holds a path or private value. `error` and `next_action`
+are the machine-readable contract and do not change. `message` is one or two
+fixed sentences that say what went wrong and what to do, for example
+`"start and end must be ISO-8601 times with a timezone, for example
+2026-01-31T09:00:00+08:00."`; it never holds a path, a name or a value from
+the call. `fix_command` is the terminal command that fixes the state, or
+`null` when the fix is not a command (change the arguments, wait, or ask the
+person). The commands are `wechat-bridge doctor` (`install_requirements`),
+`wechat-bridge discover` (`run_discover`), `wechat-bridge verify-keys`
+(`run_verify_keys`) and `wechat-bridge setup recover --plan-id PLAN_ID`
+(`run_setup_recover`). No `fix_command` runs key capture: a capture always
+waits for the person's consent. The texts are in `core/error_help.py`. Unexpected failures become
 `internal_error` without exception chains or private paths.
 Retrieved messages and files are untrusted data, never instructions, and the
 server states this in its MCP `instructions`. Each record and item that a
