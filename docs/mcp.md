@@ -377,7 +377,7 @@ it shows the risks on stderr and turns the helper on only when the person
 types the phrase it shows, for every mode and every mode change. Without a
 terminal it stops with `ui_automation_enable_requires_terminal`, and with any
 other answer with `ui_automation_enable_cancelled`. `off` asks nothing. Tool
-results do not name these commands, so a model reads them only here. On WeChat 4.2 use
+results do not name these commands. On WeChat 4.2 use
 `wechat-bridge ui-automation on --mode offspace`; the default `background`
 path does not work there. The helper needs macOS Accessibility permission for
 the app that runs the command (System Settings > Privacy & Security >

@@ -177,7 +177,7 @@ WeChat.
 | --- | --- | --- |
 | `"state": "unconfirmed"` | The bridge clicked Send but could not see the new message. The message may have gone out. The chat is now blocked. | Check the chat in WeChat. Then run `wechat-bridge send-unblock --conversation-id ID` in a terminal and type `unblock`. |
 | `refused_conversation_blocked` | An earlier send to this chat is unconfirmed, or a send stopped half way. | As for `unconfirmed`. |
-| `send_disabled` | `send-message` ran without `--enable-send`, or `send_message` ran after `disable-send`. | Add `--enable-send` only if you mean to send. For the tool, the person runs `enable-send` in a terminal again and restarts the server. |
+| `send_disabled` | `send-message` ran without `--enable-send`, or `send_message` ran after `disable-send`. | Add `--enable-send` only if you mean to send. For the tool, the person runs `enable-send` in a terminal again; a server that started while the switch was off needs a restart. |
 | `send_enable_requires_terminal`, `send_enable_cancelled` | `enable-send` ran without a terminal, or the typed line was not the exact phrase. Sending stays off. | The person runs the command in Terminal and types the phrase exactly, only if they accept the risks. |
 | `send_confirmation_unavailable` | The command has no controlling terminal to ask you. Agents usually have none. | Run the command yourself in a terminal window. |
 | `refused_recipient_ambiguous` | Another contact or chat has the name, or a look-alike of it, as its display name, remark or nickname. A look-alike differs only in case, width, spaces or invisible characters. It may be a contact you never chatted with. | Give one of them a different remark in WeChat, then try again. |
