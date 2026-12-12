@@ -149,7 +149,7 @@ def test_every_tool_argument_has_a_description_and_no_generated_title(tmp_path):
 
 def test_error_replies_carry_a_fixed_message_and_fix_command(tmp_path):
     async def scenario(client):
-        return [await client.call_tool('get_context', {'message_id': 'message_' + '0' * 64}),
+        return [await client.call_tool('get_context', {'message_id': 'message_' + '0' * 80}),
                 await client.call_tool('search_messages', {'query': 'x', 'start': '2023-01-01'})]
     missing, bad_time = run(tmp_path, scenario)
     assert missing.structured_content == tool_error('message_not_found', 'fix_request')

@@ -10,11 +10,29 @@ from .tokenize import normalize
 MAX_QUERY_BYTES = 8 * 1024 * 1024
 
 
+SELF_LOCATING = ('message', 'attachment')
+# A self-locating ID body is 74 to 160 hex characters (adapters/identity.py SelfIds); 64 is the length of the
+# opaque IDs of v0.3 and earlier, which the bridge no longer resolves.
+SELF_LOCATING_HEX = (74, 160)
+
+
 def valid_id(value, kind):
-    """Return value if it is an opaque `<kind>_<64 hex>` ID; raises invalid_id."""
-    if not isinstance(value, str) or not re.fullmatch(kind + r'_[0-9a-f]{64}', value):
-        raise BridgeError('invalid_id')
-    return value
+    """Return value if it is an opaque ID of the given kind; raises invalid_id.
+
+    A message or attachment ID from before v0.4.0 (kind_ and 64 hex characters) raises invalid_id with the reason
+    id_from_older_version, so a client knows to read the ID again. Other kinds are `<kind>_<64 hex>`.
+    """
+    if isinstance(value, str):
+        if kind not in SELF_LOCATING:
+            if re.fullmatch(kind + r'_[0-9a-f]{64}', value):
+                return value
+        elif found := re.fullmatch(kind + r'_([0-9a-f]+)', value):
+            size = len(found.group(1))
+            if size == 64:
+                raise BridgeError('invalid_id', reason='id_from_older_version')
+            if SELF_LOCATING_HEX[0] <= size <= SELF_LOCATING_HEX[1] and size % 2 == 0:
+                return value
+    raise BridgeError('invalid_id')
 
 
 def query_text(value, *, required=False):

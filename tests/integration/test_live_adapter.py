@@ -56,20 +56,9 @@ def test_decode_by_local_id_returns_every_existing_row(tmp_path, monkeypatch):
         assert any(r['reply'] and r['reply']['resolution_status'] == 'resolved' for r in live)
 
 
-def test_local_ids_resume_above_a_high_water_mark(tmp_path, monkeypatch):
+def test_shard_names_map_name_rows_to_usernames(tmp_path, monkeypatch):
     with adapter_of(tmp_path, monkeypatch) as adapter:
-        schema = shard(adapter, 0)
-        assert list(adapter.local_ids(schema, TABLE)) == [1, 2, 3, 4, 5, 6, 7]
-        assert list(adapter.local_ids(schema, TABLE, above=5)) == [6, 7]
-        assert list(adapter.local_ids(schema, TABLE, where=ATTACHMENT_TYPE_SQL, above=4)) == [5, 6, 7]
-        assert adapter.max_local_id(schema, TABLE) == 7
-        assert adapter.shard_names(schema) == {1: 'fictional-alice', 2: 'fictional-bob', 3: CHAT}
-
-
-def test_resource_ids_list_details_and_bare_info_rows(tmp_path, monkeypatch):
-    with adapter_of(tmp_path, monkeypatch) as adapter:
-        rows = sorted(adapter.resource_ids(), key=repr)
-    assert rows == sorted([(CHAT, 3, 301), (CHAT, 3, 302), (CHAT, 4, 401), (CHAT, 6, 601), (CHAT, 6, 611), (CHAT, 7, None)], key=repr)
+        assert adapter.shard_names(shard(adapter, 0)) == {1: 'fictional-alice', 2: 'fictional-bob', 3: CHAT}
 
 
 def test_text_index_is_not_present_without_its_database(tmp_path, monkeypatch):

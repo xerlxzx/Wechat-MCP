@@ -121,7 +121,7 @@ def test_warm_indexes_survive_a_shard_gap_and_its_repair(service):
     assert ids() == every
 
 
-MISSING = {"message": "message_" + "0" * 64, "attachment": "attachment_" + "0" * 64}
+MISSING = {"message": "message_" + "0" * 80, "attachment": "attachment_" + "0" * 80}
 
 
 def test_a_miss_while_a_shard_is_skipped_is_not_a_definite_not_found(service):

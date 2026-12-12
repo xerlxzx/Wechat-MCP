@@ -3,6 +3,7 @@ import pytest
 
 from tests.support.accounts import factory, import_case
 from tests.support.live import add_text_index
+from tests.support.samples import UNKNOWN
 from wechat_bridge.core.errors import BridgeError
 
 ZERO = "0" * 64
@@ -53,14 +54,16 @@ def test_equal_start_and_end_with_offsets_is_accepted_and_normalized_to_utc(repo
     (lambda r: r.list_attachments(kind="video"), "invalid_filter"),
     (lambda r: r.list_attachments(representation="preview"), "invalid_filter"),
     (lambda r: r.list_attachments(availability="original_available"), "invalid_filter"),
-    (lambda r: r.get_context("message_" + ZERO, before=101), "invalid_context_limit"),
-    (lambda r: r.get_context("message_" + ZERO, before=60, after=41), "invalid_context_limit"),
-    (lambda r: r.get_context("message_" + ZERO, before=-1), "invalid_context_limit"),
-    (lambda r: r.get_context("message_" + ZERO, before=True), "invalid_context_limit"),
-    (lambda r: r.get_context("message_" + ZERO), "message_not_found"),
+    (lambda r: r.get_context("message_" + UNKNOWN, before=101), "invalid_context_limit"),
+    (lambda r: r.get_context("message_" + UNKNOWN, before=60, after=41), "invalid_context_limit"),
+    (lambda r: r.get_context("message_" + UNKNOWN, before=-1), "invalid_context_limit"),
+    (lambda r: r.get_context("message_" + UNKNOWN, before=True), "invalid_context_limit"),
+    (lambda r: r.get_context("message_" + UNKNOWN), "message_not_found"),
+    (lambda r: r.get_context("message_" + ZERO), "invalid_id"),
     (lambda r: r.get_group("conversation_" + ZERO), "conversation_not_found"),
     (lambda r: r.get_context("contact_" + ZERO), "invalid_id"),
-    (lambda r: r.attachment_ref("attachment_" + ZERO), "attachment_not_found"),
+    (lambda r: r.attachment_ref("attachment_" + UNKNOWN), "attachment_not_found"),
+    (lambda r: r.attachment_ref("attachment_" + ZERO), "invalid_id"),
 ])
 def test_context_attachment_and_filter_arguments_fail_with_stable_codes(repo, call, code):
     with pytest.raises(BridgeError) as info:

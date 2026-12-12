@@ -4,12 +4,15 @@ from wechat_bridge.adapters.models import SourceRef
 # HMAC identity-lookup key for fixtures; distinct in role from the SQLCipher
 # database key in tests.support.encrypted.KEY (do not conflate the two).
 IDENTITY_KEY = bytes(range(32))
+SYNTHETIC_TABLE = "Msg_" + "5" * 32  # a real table name is Msg_ and 32 hex digits; self-locating IDs encode it
+# A message or attachment ID body of a valid length that fails its tag, so it names no row on any account.
+UNKNOWN = "0" * 80
 
 QUOTE = b'''<msg><appmsg><title>A reply</title><type>57</type><refermsg><type>1</type><svrid>9007199254740993</svrid><displayname>Duplicate name</displayname><content>Quoted text</content></refermsg><cdnurl>private-download-token</cdnurl></appmsg></msg>'''
 
 
 def source(db="db1", local_id="1", server_id="9007199254740994"):
-    return SourceRef("account", db, "Msg_synthetic", local_id, server_id, "2026-01-01T00:00:00+00:00")
+    return SourceRef("account", db, SYNTHETIC_TABLE, local_id, server_id, "2026-01-01T00:00:00+00:00")
 
 
 def row(content="发票 🐈".encode(), **values):
@@ -23,7 +26,7 @@ def identities(group=True):
     from wechat_bridge.adapters.identity import IdentityLookup
     ids = IdentityLookup("account", IDENTITY_KEY)
     ids.add_sender("db1", 1, "alice")
-    ids.add_conversation("db1", "Msg_synthetic", "room@chatroom" if group else "alice")
+    ids.add_conversation("db1", SYNTHETIC_TABLE, "room@chatroom" if group else "alice")
     return ids
 
 

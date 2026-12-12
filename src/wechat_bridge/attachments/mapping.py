@@ -128,7 +128,7 @@ def attachment_refs(adapter, message):
 
     # The attachment ID derives from the message row and resource ID, not from the path.
     def make(resource_id, **kwargs):
-        aid = stable_id("attachment", (source.account_id, source.database_id, source.table, source.local_id, str(resource_id)), key)
+        aid = adapter.identities.attachment_id(source, resource_id)
         return AttachmentRef(aid, message.message_id, message.type, **kwargs)
 
     with adapter._open(schema.relative_path) as reader, reader.transaction() as tx:

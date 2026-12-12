@@ -35,8 +35,8 @@ SearchQuery = Annotated[str, Field(strict=True, min_length=1, max_length=MAX_QUE
 NameQuery = Annotated[str, Field(strict=True, max_length=MAX_QUERY_CHARACTERS)]
 ConversationId = Annotated[str, Field(strict=True, pattern=r'^conversation_[0-9a-f]{64}$')]
 ContactId = Annotated[str, Field(strict=True, pattern=r'^contact_[0-9a-f]{64}$')]
-MessageId = Annotated[str, Field(strict=True, pattern=r'^message_[0-9a-f]{64}$')]
-AttachmentId = Annotated[str, Field(strict=True, pattern=r'^attachment_[0-9a-f]{64}$')]
+MessageId = Annotated[str, Field(strict=True, pattern=r'^message_[0-9a-f]{64,160}$')]
+AttachmentId = Annotated[str, Field(strict=True, pattern=r'^attachment_[0-9a-f]{64,160}$')]
 MomentId = Annotated[str, Field(strict=True, pattern=r'^moment_[0-9a-f]{64}$')]
 SqlQuery = Annotated[str, Field(strict=True, min_length=1, max_length=MAX_SQL_CHARACTERS)]
 DatabasePath = Annotated[str, Field(strict=True, min_length=1, max_length=256)]
@@ -125,7 +125,7 @@ def _error(code, tool=None, *, reason=None):
         data = error_fields(code, reason, _STATE_DIR[0])
     except Exception:
         data = error_fields(code, reason)
-    data |= error_help(code, data['next_action']) | ({'reason': reason} if reason else {})
+    data |= error_help(code, data['next_action'], reason) | ({'reason': reason} if reason else {})
     if tool == 'download_from_cdn':
         from ..attachments.cdn import WARNING
         data['warning'] = WARNING

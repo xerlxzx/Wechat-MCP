@@ -210,7 +210,7 @@ def test_resource_failures_keep_safe_codes_without_traceback_or_private_path(tmp
                 await client.read_resource(old_form)
             assert 'Traceback' not in str(gone.value)
             with pytest.raises(MCPError, match='attachment_not_found'):
-                await client.read_resource(file_uri.replace(file['attachment_id'], 'attachment_' + '0' * 64))
+                await client.read_resource(file_uri.replace(file['attachment_id'], 'attachment_' + '0' * 80))
         assert private_path not in caplog.text
         assert 'Traceback' not in caplog.text
     asyncio.run(scenario())

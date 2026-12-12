@@ -1,4 +1,4 @@
-"""Live reads: search over WeChat's text index, partial pages, retries, one rebuild before *_not_found, cursor content."""
+"""Live reads: search over WeChat's text index, partial pages, retries, lookups by self-locating ID, cursor content."""
 import base64
 import json
 import re
@@ -8,12 +8,14 @@ import pytest
 from tests.support.encrypted import Engine
 from tests.support.golden import DIRECT_TABLE, golden_case
 from tests.support.live import TEXT_INDEX, add_text_index, sync_text_index
+from tests.support.samples import UNKNOWN
 from tests.support.schemas import TABLE
 from wechat_bridge.adapters.wechat_4_1 import open_adapter
 from wechat_bridge.core.errors import BridgeError
 
 COLUMNS = "local_id,server_id,local_type,real_sender_id,create_time,message_content,WCDB_CT_message_content"
-OPAQUE = re.compile(r"(contact|conversation|message|attachment)_[0-9a-f]{64}")
+# Contact and conversation IDs are 64 hex; message and attachment IDs are self-locating, 74 to 160 hex.
+OPAQUE = re.compile(r"(contact|conversation)_[0-9a-f]{64}|(message|attachment)_[0-9a-f]{74,160}")
 
 
 def factory(cfg):
@@ -192,7 +194,6 @@ def test_each_scanner_returns_partial_pages_near_the_deadline_without_loss_or_re
     }[scanner]
     complete, _ = call()
     assert complete
-    monkeypatch.setattr(live, "DECODE_BATCH", 1)
     monkeypatch.setattr(live.budget, "soft_expired", lambda: True)
     items, results = call()
     assert any(r["scan_incomplete"] for r in results)
@@ -230,14 +231,14 @@ def test_cursors_hold_only_sort_values_and_opaque_ids(tmp_path, monkeypatch):
         assert "Msg_" not in data.decode() and not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-", data.decode())
 
 
-def test_unknown_ids_rebuild_once_then_fail(tmp_path, monkeypatch):
+def test_rows_written_unseen_are_found_and_unknown_ids_fail(tmp_path, monkeypatch):
     from wechat_bridge.search import live
     cfg, repository = live_case(tmp_path, monkeypatch)
     room = conversation(repository, "group")
     first = repository.get_messages(room, limit=1)["items"][0]["message_id"]
     repository.get_context(first)
     repository.list_attachments()
-    # Rows written within the same stat signature are found through the one forced rebuild.
+    # Rows written within the same stat signature are found: the ID names the row, so no cache must notice them.
     monkeypatch.setattr(live, "file_signature", lambda adapter, relatives: "unchanged")
     write(cfg, "message/message_0.db", f"INSERT INTO {TABLE}({COLUMNS}) VALUES(8,1008,3,1,1700000600,'fictional-alice:\n<msg><img /></msg>',0)")
     write(cfg, "message/message_resource.db",
@@ -248,8 +249,15 @@ def test_unknown_ids_rebuild_once_then_fail(tmp_path, monkeypatch):
     assert repository.get_context(newest["message_id"], before=0, after=0)["message"]["message_id"] == newest["message_id"]
     attachment = repository.list_attachments(newest["message_id"])["items"][0]["attachment_id"]
     assert repository.attachment_ref(attachment).message_id == newest["message_id"]
-    assert code(lambda: repository.get_context("message_" + "0" * 64)).code == "message_not_found"
-    assert code(lambda: repository.attachment_ref("attachment_" + "0" * 64)).code == "attachment_not_found"
+    assert code(lambda: repository.get_context("message_" + UNKNOWN)).code == "message_not_found"
+    assert code(lambda: repository.attachment_ref("attachment_" + UNKNOWN)).code == "attachment_not_found"
+    # An ID sealed correctly for a row that does not exist, or for an existing row with another marker, finds nothing.
+    with repository._source() as adapter:
+        ids = adapter.identities.self_ids
+        schema = next(s for s in adapter.message_shards() if s.relative_path == "message/message_0.db")
+        absent = ids.message(schema.database_id, TABLE, 999), ids.attachment(schema.database_id, TABLE, 8, "802")
+    assert code(lambda: repository.get_context(absent[0])).code == "message_not_found"
+    assert code(lambda: repository.attachment_ref(absent[1])).code == "attachment_not_found"
 
 
 def test_oversized_same_time_group_is_timeline_tie_limit(tmp_path, monkeypatch):
@@ -270,30 +278,6 @@ def test_old_archive_cursor_is_cursor_expired_and_foreign_token_is_invalid(tmp_p
     assert code(lambda: repository.list_contacts(limit=2, cursor=token)).code == "invalid_cursor"
 
 
-def test_index_progress_survives_a_call_timeout(tmp_path, monkeypatch):
-    from wechat_bridge.search import live
-    _, repository = live_case(tmp_path, monkeypatch)
-    room = conversation(repository, "group")
-    newest = repository.get_messages(room)["items"][-1]["message_id"]
-    real, calls = live.budget.check, []
-
-    def check():
-        calls.append(1)
-        if len(calls) == 2:
-            raise BridgeError("call_timeout")
-        real()
-    monkeypatch.setattr(live.budget, "check", check)
-    assert code(lambda: repository.get_context(newest)).code == "index_building"
-    pending = repository._caches["rebuild:ids:message/message_0.db"]  # the newest room message is in shard 0, with 9 rows
-    assert 0 < len(pending.local_of) < 9
-    assert repository.get_context(newest, before=0, after=0)["message"]["message_id"] == newest
-    # A miss completes the interrupted build; the forced rebuild that follows in the same call is skipped.
-    assert code(lambda: repository.get_context("message_" + "0" * 64)).code == "message_not_found"
-    rows = repository._caches["ids:message/message_0.db"]
-    assert rows is pending and "rebuild:ids:message/message_0.db" not in repository._caches
-    assert len(rows.ids) == len(rows.local_of) == len(set(zip(rows.table_of, rows.local_of))) == 9
-
-
 def test_message_payload_returns_the_decoded_xml_without_the_sender_prefix(tmp_path, monkeypatch):
     _, repository = live_case(tmp_path, monkeypatch)
     golden = __import__("tests.support.golden", fromlist=["frozen"]).frozen()
@@ -304,7 +288,7 @@ def test_message_payload_returns_the_decoded_xml_without_the_sender_prefix(tmp_p
         payloads[ref.kind] = payload
     assert payloads["image"] == b"<msg><img /></msg>"
     assert payloads["file"].startswith(b"<msg><appmsg><type>6</type>")
-    assert code(lambda: repository.message_payload("attachment_" + "0" * 64)).code == "attachment_not_found"
+    assert code(lambda: repository.message_payload("attachment_" + UNKNOWN)).code == "attachment_not_found"
 
 
 def budget_per_call(monkeypatch, checks):
@@ -336,32 +320,7 @@ def until_done(call, fn, attempts=12):
     raise AssertionError("the call never finished")
 
 
-def test_a_miss_resumes_the_forced_rebuild_while_the_warm_index_keeps_serving(tmp_path, monkeypatch):
-    from wechat_bridge.search import live
-    cfg, repository = live_case(tmp_path, monkeypatch)
-    monkeypatch.setattr(live, "file_signature", lambda adapter, relatives: "unchanged")
-    room = conversation(repository, "group")
-    known = repository.get_messages(room, limit=1)["items"][0]["message_id"]
-    repository.get_context(known)  # warm ID index for every shard
-    call = budget_per_call(monkeypatch, 2)  # two tables per call: no single call can rebuild all three
-    seen_pending = False
-    for _ in range(12):
-        try:
-            call(lambda: repository.get_context("message_" + "0" * 64))
-        except BridgeError as error:
-            if error.code == "message_not_found":
-                break
-            assert error.code == "index_building"
-        if any(k.startswith("rebuild:ids:") for k in repository._caches):
-            seen_pending = True
-            # The warm index still answers a known ID while the rebuild is unfinished.
-            assert call(lambda: repository.get_context(known, before=0, after=0))["message"]["message_id"] == known
-    else:
-        raise AssertionError("message_not_found never came")
-    assert seen_pending and "ids" not in repository._rounds
-
-
-def test_attachment_index_progress_survives_call_timeouts_across_shards(tmp_path, monkeypatch):
+def test_attachments_across_shards_resolve_on_a_cold_process_within_a_small_budget(tmp_path, monkeypatch):
     from wechat_bridge.search.live import LiveRepository
     from tests.support.golden import TABLE_SQL
     cfg, repository = live_case(tmp_path, monkeypatch)
@@ -376,72 +335,13 @@ def test_attachment_index_progress_survives_call_timeouts_across_shards(tmp_path
           " VALUES(901,90,131073,5,0,NULL)")
     expected, _ = pages(repository.list_attachments, limit=50)
     assert len(expected) > 2
-    from wechat_bridge.search import live
-    real = live.stable_id
-
-    def timeout_in_second_shard(kind, components, key):
-        # Shard 0 holds only text in its direct table, so this is the image in shard 1.
-        if kind == "attachment" and components[2:4] == (DIRECT_TABLE, "1"):
-            raise BridgeError("call_timeout")
-        return real(kind, components, key)
-    real_ids = live.StableIds
-
-    class TimeoutIds(real_ids):  # the index build derives the same IDs through StableIds
-        def __init__(self, kind, leading, trailing, key):
-            super().__init__(kind, leading, trailing, key)
-            self.named = kind, leading
-
-        def __call__(self, *rest):
-            if self.named[0] == "attachment" and (*self.named[1], *rest)[2:4] == (DIRECT_TABLE, "1"):
-                raise BridgeError("call_timeout")
-            return super().__call__(*rest)
     cold = LiveRepository(cfg, adapter_factory=factory)
-    monkeypatch.setattr(live, "stable_id", timeout_in_second_shard)
-    monkeypatch.setattr(live, "StableIds", TimeoutIds)
-    assert code(lambda: cold.list_attachments(limit=50)).code == "index_building"
-    first = cold._caches["attachments:message/message_0.db"]
-    pending = cold._caches["rebuild:attachments:message/message_1.db"]
-    read = len(pending.local_of)
-    assert read == 1 and len(pending.ids) == 3  # row 9: two markers and one resource ID
-    monkeypatch.setattr(live, "stable_id", real)
-    monkeypatch.setattr(live, "StableIds", real_ids)
-    result = cold.list_attachments(limit=50)
-    assert without_times(result["items"]) == without_times(expected) and result["next_cursor"] is None
-    # The second call went on with the same rows: shard 0 was not built again, shard 1 read only what was left.
-    assert cold._caches["attachments:message/message_0.db"] is first
-    assert cold._caches["attachments:message/message_1.db"] is pending and len(pending.local_of) == read + 1
+    assert without_times(cold.list_attachments(limit=50)["items"]) == without_times(expected)
+    # Each attachment ID names its row, so a cold process resolves it in one call within a small budget.
     call = budget_per_call(monkeypatch, 3)
     other = LiveRepository(cfg, adapter_factory=factory)
     for item in expected:
-        ref, error = until_done(call, lambda: other.attachment_ref(item["attachment_id"]))
-        assert error is None and ref.attachment_id == item["attachment_id"]
-
-
-def test_a_call_that_built_the_attachment_index_past_the_soft_deadline_leaves_the_page_to_the_next(tmp_path, monkeypatch):
-    from wechat_bridge.search import live
-    _, repository = live_case(tmp_path, monkeypatch)
-    expected, _ = pages(repository.list_attachments, limit=50)
-    _, cold = live_case(tmp_path / "cold", monkeypatch)
-    late = []
-    real = cold._attachment_index
-
-    def slow_index(*args, **kwargs):
-        found = real(*args, **kwargs)
-        late.append(True)  # the build used up the soft budget of this call
-        return found
-    cold._attachment_index = slow_index
-    monkeypatch.setattr(live.budget, "soft_expired", lambda: bool(late))
-    decoded = []
-    real_refs = cold._refs_at
-    cold._refs_at = lambda *args: decoded.append(True) or real_refs(*args)
-    assert code(lambda: cold.list_attachments(limit=50)).code == "index_building"
-    assert not decoded and "attachments:message/message_0.db" in cold._caches
-    # The next call has the index, so it decodes a page even past the soft deadline.
-    result = cold.list_attachments(limit=50)
-    assert decoded and result["items"]
-    late.clear()
-    items, _ = pages(cold.list_attachments, limit=50)
-    assert without_times(items) == without_times(expected)
+        assert call(lambda: other.attachment_ref(item["attachment_id"])).attachment_id == item["attachment_id"]
 
 
 def test_attachments_of_a_table_mapped_later_are_listed_without_a_rebuild(tmp_path, monkeypatch):
@@ -456,15 +356,12 @@ def test_attachments_of_a_table_mapped_later_are_listed_without_a_rebuild(tmp_pa
         return contacts, people | {"tables": {t: u for t, u in people["tables"].items() if t != ROOM_TABLE}}
     cold._people = without_room
     assert cold.list_attachments(limit=50)["items"] == []
-    rows = cold._caches["attachments:message/message_0.db"]
-    assert rows.unmapped == {ROOM_TABLE}
     cold._people = real
     items, _ = pages(cold.list_attachments, limit=50)
     assert without_times(items) == without_times(expected)
-    assert cold._caches["attachments:message/message_0.db"] is rows and not rows.unmapped
 
 
-def test_attachment_miss_resumes_the_forced_rebuild_and_finds_rows_written_unseen(tmp_path, monkeypatch):
+def test_an_attachment_written_unseen_is_found_in_one_call_and_a_miss_is_not_found(tmp_path, monkeypatch):
     from wechat_bridge.search import live
     cfg, repository = live_case(tmp_path, monkeypatch)
     monkeypatch.setattr(live, "file_signature", lambda adapter, relatives: "unchanged")
@@ -478,54 +375,23 @@ def test_attachment_miss_resumes_the_forced_rebuild_and_finds_rows_written_unsee
     newest = repository.get_messages(room)["items"][-1]["message_id"]
     fresh = repository.list_attachments(newest)["items"][0]["attachment_id"]
     call = budget_per_call(monkeypatch, 2)
-    seen_pending = False
-    for _ in range(12):
-        try:
-            ref = call(lambda: repository.attachment_ref(fresh))
-            break
-        except BridgeError as error:
-            assert error.code == "index_building"
-        if any(k.startswith("rebuild:attachments:") for k in repository._caches):
-            seen_pending = True
-            assert call(lambda: repository.attachment_ref(known)).attachment_id == known
-    else:
-        raise AssertionError("the attachment was never found")
-    assert ref.message_id == newest and seen_pending
-    # The round goes on where it stopped, so a miss still ends with attachment_not_found.
-    _, error = until_done(call, lambda: repository.attachment_ref("attachment_" + "0" * 64))
-    assert error.code == "attachment_not_found" and "attachments" not in repository._rounds
+    assert call(lambda: repository.attachment_ref(fresh)).message_id == newest
+    assert call(lambda: repository.attachment_ref(known)).attachment_id == known
+    assert code(lambda: call(lambda: repository.attachment_ref("attachment_" + UNKNOWN))).code == "attachment_not_found"
 
 
-def test_a_new_resource_row_adds_its_attachment_without_rebuilding_the_shard(tmp_path, monkeypatch):
+def test_a_new_resource_row_adds_its_attachment(tmp_path, monkeypatch):
     cfg, repository = live_case(tmp_path, monkeypatch)
     before, _ = pages(repository.list_attachments, limit=50)
-    rows = repository._caches["attachments:message/message_0.db"]
     # Message 5 is an image with no resource row yet.
     write(cfg, "message/message_resource.db",
           "INSERT INTO MessageResourceInfo(message_id,chat_id,message_local_id,message_svr_id,message_local_type,message_create_time,packed_info)"
           " VALUES(50,1,5,1005,3,1700000300,NULL); INSERT INTO MessageResourceDetail(resource_id,message_id,type,size,status,packed_info)"
           " VALUES(501,50,131073,5,0,NULL)")
     after, _ = pages(repository.list_attachments, limit=50)
-    assert repository._caches["attachments:message/message_0.db"] is rows and rows.extra
     added = {i["attachment_id"] for i in after} - {i["attachment_id"] for i in before}
     assert len(added) == 1
     assert repository.attachment_ref(added.pop()).message_id in {i["message_id"] for i in after}
-
-
-def test_id_index_lookups_match_a_plain_dict_through_bulk_and_small_additions():
-    import random
-    from wechat_bridge.search.live import IdIndex
-    rng, index, expected = random.Random(7), IdIndex(), {}
-    for value in range(20000):  # one bulk build, sorted once on the first read
-        key = rng.getrandbits(8) if value % 3 == 0 else rng.getrandbits(64)
-        index.add(key, value); expected.setdefault(key, []).append(value)
-    for value in range(20000, 20100):  # a small update stays in the unsorted tail
-        key = rng.choice(list(expected)[:50])
-        index.add(key, value); expected[key].append(value)
-    for key in list(expected)[:500] + [rng.getrandbits(64)]:
-        assert sorted(index.get(key)) == sorted(expected.get(key, []))
-    assert len(index) == 20100
-    assert [k for k, _ in index.items_from(0)] == sorted(k for k, values in expected.items() for _ in values)
 
 
 def test_a_call_waits_for_the_lock_only_within_its_budget(tmp_path, monkeypatch):

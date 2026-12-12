@@ -1,4 +1,7 @@
-"""Frozen synthetic account for the golden-ID test: every opaque ID it yields is pinned in golden_ids.json.
+"""Frozen synthetic account for the golden-ID test: every opaque ID it yields is pinned in golden_self_ids.json.
+
+golden_ids.json keeps the IDs of v0.3 and earlier. Its contact, conversation and member IDs still hold; its
+message and attachment IDs are the old format that the bridge now refuses with id_from_older_version.
 
 The registry UUIDs and the identity key are fixed, so contact, conversation, message and attachment IDs are
 the same on every run. The data is fictional. The account covers two shards that share a local_id, a row
@@ -13,7 +16,8 @@ import uuid
 from tests.support.samples import IDENTITY_KEY, QUOTE
 from tests.support.schemas import CHAT, TABLE, account_case
 
-GOLDEN_PATH = Path(__file__).with_name("golden_ids.json")
+GOLDEN_PATH = Path(__file__).with_name("golden_ids.json")  # v0.2.0 to v0.3: HMAC message and attachment IDs
+SELF_GOLDEN_PATH = Path(__file__).with_name("golden_self_ids.json")  # v0.4.0 on: self-locating message and attachment IDs
 DIRECT = "fictional-alice"
 DIRECT_TABLE = "Msg_" + hashlib.md5(DIRECT.encode()).hexdigest()
 COLUMNS = "local_id,server_id,local_type,real_sender_id,create_time,message_content,WCDB_CT_message_content"
@@ -102,5 +106,6 @@ def shape(contacts, conversations, messages, attachments, members):
     }
 
 
-def frozen():
-    return json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
+def frozen(path=SELF_GOLDEN_PATH):
+    """The pinned IDs; by default those the bridge makes now, with path=GOLDEN_PATH those of v0.3 and earlier."""
+    return json.loads(path.read_text(encoding="utf-8"))

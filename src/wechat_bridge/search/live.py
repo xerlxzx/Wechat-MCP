@@ -9,18 +9,15 @@ it opened. A difference or an error in the check makes the call open a fresh ada
 idle connections of unchanged files; a failure that points at the source closes the adapter and every
 connection, so a retry opens every file again. So new shards, tables and replaced databases are seen at
 once. Message data needs no check: each read transaction of a WAL reader sees the latest commit. In-memory
-caches (never on disk) map opaque IDs back to source rows and hold contacts, conversations and other
-per-database reads. Each cache is keyed by the stat signature of exactly the databases it was built from;
-the conversation list keys on the SessionTable rows that name the chats instead of session.db's stat (_people).
-A cache hit is only a candidate: the row is decoded and its ID recomputed before it is returned, and a miss
-rebuilds the affected index once before any *_not_found. A rebuild goes into a separate object, so the old
-index keeps answering until it completes. A build cut by the call budget keeps its progress, the call ends
-with index_building, and the next identical call continues it. Every page has a byte bound; scans in a fixed
-order stop early near the call deadline and return a partial page with scan_incomplete and a cursor at the
-scan point.
+caches (never on disk) hold contacts, conversations and other per-database reads. Each cache is keyed by the
+stat signature of exactly the databases it was built from; the conversation list keys on the SessionTable rows
+that name the chats instead of session.db's stat (_people). A message or attachment ID names its row (see
+adapters/identity.py SelfIds), so a lookup reads that one row and checks that its recomputed ID is the same ID;
+nothing is indexed. A search scan cut by the call budget keeps its progress, the call ends with index_building,
+and the next identical call continues it. Every page has a byte bound; scans in a fixed order stop early near
+the call deadline and return a partial page with scan_incomplete and a cursor at the scan point.
 """
-from array import array
-from bisect import bisect_left, bisect_right
+from bisect import bisect_right
 from contextlib import contextmanager
 from dataclasses import asdict, fields
 import hashlib
@@ -33,7 +30,7 @@ import math
 import os
 import threading
 
-from ..adapters.identity import StableIds, load_identity_key, stable_id
+from ..adapters.identity import database_prefix, load_identity_key
 from ..adapters.wechat_4_1 import ATTACHMENT_TYPE_SQL, MAX_TIME, MIN_TIME, NO_TIME, RAW_TYPE_SQL, TEXT_INDEX_DB, open_adapter
 from ..adapters.wechat_4_1 import MAX_NAME_CHARACTERS
 from ..attachments.models import AttachmentRef
@@ -57,11 +54,8 @@ MESSAGE_TYPES += ('pat',)
 # Largest group of messages that share one sort value across a conversation's tables. Paging orders a group
 # by message ID, so the group is held in memory; a larger group fails with timeline_tie_limit.
 MAX_TIE_GROUP = 20000
-# A forced rebuild round of an index that no call continued for this long starts again.
+# A search scan that no call continued for this long starts again.
 ROUND_SECONDS = 600.0
-DECODE_BATCH = 50
-# Upper bound of every ID with a given prefix, for a cursor that sits at a scan point and not at a record.
-SCAN_POINT_FILL = 'f' * 48
 CONTACT_DB, SESSION_DB = 'contact/contact.db', 'session/session.db'
 # Ranked search keeps the candidates of its text-index scans in memory, so a scan cut by the call budget goes
 # on in the next identical call and later pages rank without a new scan. At most SEARCH_SCANS scans are kept,
@@ -170,11 +164,6 @@ def table_of(username):
     return 'Msg_' + hashlib.md5(username.encode()).hexdigest()
 
 
-def prefix(opaque_id):
-    """The first 64 bits of an opaque ID's digest; equal IDs have equal prefixes, ordered like the IDs."""
-    return int(opaque_id[-64:-48], 16)
-
-
 def valid_time(value):
     return type(value) is int and MIN_TIME <= value <= MAX_TIME
 
@@ -197,6 +186,8 @@ def _budget(items):
 
 # Message keys that one recent_messages call walks at most; then the page is partial (scan_incomplete).
 MAX_RECENT_KEYS = 20000
+# Sorts after every attachment ID ('g' is not a hex digit): a scan point past all attachments of one message time.
+AFTER_ATTACHMENTS = 'attachment_g'
 # Session activity of a conversation without a SessionTable row: no unread count, no time, sorts last.
 NO_ACTIVITY = (None, None, NO_TIME, ())
 
@@ -219,90 +210,6 @@ def _activity_item(record, activity):
     return item
 
 
-class IdIndex:
-    """64-bit ID prefixes to int values: a sorted base in two arrays plus an unsorted tail of recent additions.
-
-    About 16 bytes per entry. A prefix can match several values; callers recompute the full ID. An index
-    build adds to the tail and sorts once when it is read; a small tail is searched in place.
-    """
-    def __init__(self):
-        self._keys, self._values = array('Q'), array('q')
-        self._tail_keys, self._tail_values = array('Q'), array('q')
-
-    def __len__(self):
-        return len(self._keys) + len(self._tail_keys)
-
-    def add(self, key, value):
-        self._tail_keys.append(key)
-        self._tail_values.append(value)
-
-    def settle(self):
-        """Sort a large tail into the base."""
-        if len(self._tail_keys) > max(4096, len(self._keys) >> 4):
-            self._merge()
-
-    def _merge(self):
-        if not self._tail_keys:
-            return
-        keys, values = self._keys + self._tail_keys, self._values + self._tail_values
-        order = sorted(range(len(keys)), key=keys.__getitem__)
-        self._keys, self._values = array('Q', [keys[i] for i in order]), array('q', [values[i] for i in order])
-        self._tail_keys, self._tail_values = array('Q'), array('q')
-
-    def get(self, key):
-        self.settle()
-        found, index = [], bisect_left(self._keys, key)
-        while index < len(self._keys) and self._keys[index] == key:
-            found.append(self._values[index]); index += 1
-        at = -1
-        try:
-            while True:
-                at = self._tail_keys.index(key, at + 1)
-                found.append(self._tail_values[at])
-        except ValueError:
-            return found
-
-    def items_from(self, key):
-        """(prefix, value) pairs in prefix order from key on; the index must not change while iterating."""
-        self._merge()
-        for index in range(bisect_left(self._keys, key), len(self._keys)):
-            yield self._keys[index], self._values[index]
-
-
-class _Rows:
-    """Locations of indexed message rows of one shard: (table position, local_id) per entry, appended only.
-
-    ids maps an ID prefix to positions: message IDs, or for attachment rows the attachment IDs derived with
-    the resource map in resources. A negative value -n is the location extra[n - 1], added for a resource
-    row that appeared after its message was indexed. rebuilt_in and rebuilt_for name the call and the
-    rebuild round in which a full build of these rows completed.
-    """
-    def __init__(self, database_id, resources=None):
-        self.database_id = database_id
-        self.signature = None
-        self.tables, self.positions, self.high = [], {}, {}
-        self.table_of, self.local_of = array('I'), array('q')
-        self.ids, self.extra, self.resources = IdIndex(), [], resources
-        self.unmapped = set()  # attachment rows kept without IDs: their table had no conversation when read
-        self.rebuilt_in = self.rebuilt_for = None
-
-    def table_position(self, table):
-        if table not in self.positions:
-            self.positions[table] = len(self.tables)
-            self.tables.append(table)
-        return self.positions[table]
-
-    def append(self, table, local_id):
-        self.table_of.append(self.table_position(table))
-        self.local_of.append(local_id)
-        return len(self.local_of) - 1
-
-    def location(self, position):
-        if position < 0:
-            return self.extra[-position - 1]
-        return self.tables[self.table_of[position]], self.local_of[position]
-
-
 class LiveRepository:
     """Bounded read-only queries over WeChat's databases at call time; see the module docstring."""
     def __init__(self, config: Config, *, adapter_factory=None, on_call=None):
@@ -317,11 +224,11 @@ class LiveRepository:
         self._key = load_identity_key(config)
         self._lock = threading.Lock()
         self._caches = {}
-        # One token per call, and the forced rebuild round of each index kind (see _round).
-        self._call, self._rounds = None, {}
-        # The token of the last call that kept index or search scan progress for the next call (see _source).
+        # One token per call.
+        self._call = None
+        # The token of the last call that kept search scan progress for the next call (see _source).
         self._progress = None
-        self._building = None  # the call whose index build or search scan is unfinished right now
+        self._building = None  # the call whose search scan is unfinished right now
         # Key verification results per database file, reused across calls (source/keys.py).
         self._verified = VerificationCache()
         self._hmac = {'account': None, 'contact': {}, 'conversation': {}}
@@ -404,10 +311,10 @@ class LiveRepository:
                     self._verified.clear()
                 if reopen_after(error):
                     keep = False
-                # The budget ran out inside an unfinished index build or search scan, after this call kept
-                # progress: the next identical call continues it, so the caller repeats the call instead of
-                # narrowing it. A timeout after every build completed stays call_timeout, so a busy chat that
-                # adds a row before each call cannot turn a slow call into an endless repeat.
+                # The budget ran out inside an unfinished search scan, after this call kept progress: the next
+                # identical call continues it, so the caller repeats the call instead of narrowing it. A timeout
+                # after the scan completed stays call_timeout, so a busy chat that adds a row before each call
+                # cannot turn a slow call into an endless repeat.
                 if (isinstance(error, BridgeError) and error.code == 'call_timeout' and self._progress is self._call
                         and self._building is self._call):
                     raise BridgeError('index_building') from None
@@ -500,201 +407,6 @@ class LiveRepository:
     @staticmethod
     def _shards(adapter):
         return list(adapter.message_shards())
-
-    def _round(self, kind):
-        """The token of the forced rebuild of every shard that a miss of one ID kind starts.
-
-        Later calls resume the same round, so shards rebuilt in it are not rebuilt again; the caller ends
-        the round when every shard is done. A round that no call continued for ROUND_SECONDS starts again.
-        """
-        token, used = self._rounds.get(kind, (None, 0.0))
-        if token is None or budget.now() - used > ROUND_SECONDS:
-            token = object()
-        self._rounds[kind] = (token, budget.now())
-        return token
-
-    def _existing_rows(self, adapter, kind):
-        """(schema, rows) of every index of kind held now, complete or not, the serving one before a rebuild."""
-        for schema in self._shards(adapter):
-            for name in (kind + ':', 'rebuild:' + kind + ':'):
-                rows = self._caches.get(name + schema.relative_path)
-                if rows is not None:
-                    yield schema, rows
-
-    def _shard_rows(self, adapter, schema, kind, *, force=None, people=None, resources=None):
-        """Indexed rows of one shard, updated above each table's high-water local_id when the shard changed.
-
-        kind 'ids' indexes every message ID; kind 'attachments' keeps the rows that can carry an attachment and
-        indexes their attachment IDs, which need people and the resource map (_attachment_index). force is a rebuild round token (_round): the shard is built again in full unless that was done in this
-        call or in this round. A full build, also for a changed database ID, a vanished table or a table whose
-        largest local_id dropped, goes into a separate object. The old rows keep serving until it completes,
-        and a call_timeout keeps its progress for the next call.
-        """
-        name = kind + ':' + schema.relative_path
-        signature = file_signature(adapter, (schema.relative_path,))
-        rows = self._caches.get(name)
-        if force is not None and rows is not None and (rows.rebuilt_in is self._call or rows.rebuilt_for is force):
-            force = None
-        if force is None and rows is not None and rows.signature == signature and rows.database_id == schema.database_id:
-            return rows
-        tables = [t for s, t in adapter.all_message_tables() if s.relative_path == schema.relative_path]
-
-        def scan(target):
-            return self._scan_rows(adapter, schema, kind, target, tables, signature, people, resources)
-        if (force is None and rows is not None and rows.database_id == schema.database_id and not set(rows.high) - set(tables)
-                and scan(rows)):
-            return rows
-        pending = self._caches.get('rebuild:' + name)
-        if pending is None or pending.database_id != schema.database_id or set(pending.high) - set(tables):
-            pending = self._caches['rebuild:' + name] = _Rows(schema.database_id, resources)
-        if not scan(pending):
-            # A table shrank under the build: start once more. A new build has no high-water mark to fall below.
-            pending = self._caches['rebuild:' + name] = _Rows(schema.database_id, resources)
-            scan(pending)
-        pending.rebuilt_in, pending.rebuilt_for = self._call, force
-        self._caches[name] = pending
-        del self._caches['rebuild:' + name]
-        return pending
-
-    def _scan_rows(self, adapter, schema, kind, rows, tables, signature, people, resources):
-        """Read each table's rows above its high-water local_id into rows; False when a table's largest local_id dropped."""
-        # No signature until the scan completes: a call_timeout keeps the rows read so far, and the next call
-        # resumes above each table's high-water local_id.
-        rows.signature = None
-        self._building = self._call
-        account = adapter.inventory.account_id
-        where = None
-        if kind == 'attachments':
-            where = ATTACHMENT_TYPE_SQL
-            self._refresh_resources(account, people, rows, resources)
-        for table in tables:
-            budget.check()
-            known = rows.high.get(table, 'new')
-            if known == 'new' and kind == 'ids':
-                high = None  # every row is read, so the last one is the high-water mark: no max_local_id query
-            else:
-                high = adapter.max_local_id(schema, table)
-                if known not in ('new', None) and (high is None or high < known):
-                    return False
-                if known != 'new' and high == known:
-                    continue
-            above = None if known in ('new', None) else known
-            username = people['tables'].get(table) if kind == 'attachments' else None
-            derive = None  # the table's StableIds, made at its first row: the same IDs as message_id and _attachment_id
-            for count, local_id in enumerate(adapter.local_ids(schema, table, above=above, where=where)):
-                if count % 2000 == 1999:
-                    budget.check()
-                # IDs first, so a failure while deriving them leaves no half-indexed row behind.
-                if kind == 'ids':
-                    if derive is None:
-                        derive = adapter.identities.message_ids(schema.database_id, table)
-                    keys = [prefix(derive(str(local_id)))]
-                elif username is not None:
-                    if derive is None:
-                        derive = StableIds('attachment', (account, rows.database_id, table), 2, self._key)
-                    keys = [prefix(derive(str(local_id), marker))
-                            for marker in ('missing', 'conflict', *resources.get((username, local_id), ()))]
-                else:
-                    keys = []
-                    rows.unmapped.add(table)
-                position = rows.append(table, local_id)
-                for key in keys:
-                    rows.ids.add(key, position)
-                rows.high[table] = local_id  # ascending, so this is the high-water mark so far
-                self._progress = self._call
-            seen = rows.high.get(table)
-            rows.high[table] = high if seen is None else max(high or seen, seen)
-            self._progress = self._call
-        rows.signature = signature
-        self._building = None  # complete: a later timeout in this call is outside any build
-        return True
-
-    def _resources(self, adapter, *, force=None):
-        """{(conversation username, local_id): [resource ID strings]} from message_resource.db; 'None' for a bare info row.
-
-        Built again when the database changed, or for a rebuild round (force) unless done in this call or round.
-        The old map stays cached until a new one is complete. resource_ids() cannot resume, so a build cut by
-        call_timeout starts again on the next call.
-        """
-        signature = file_signature(adapter, (RESOURCE_DB,))
-        hit = self._caches.get('resources')
-        if hit is not None and hit['signature'] == signature and (
-                force is None or hit['rebuilt_in'] is self._call or hit['rebuilt_for'] is force):
-            return hit['map']
-        found = {}
-        for username, local_id, resource_id in adapter.resource_ids():
-            found.setdefault((username, local_id), []).append(str(resource_id))
-        self._caches['resources'] = {'signature': signature, 'map': found, 'rebuilt_in': self._call, 'rebuilt_for': force}
-        return found
-
-    def _attachment_id(self, account, database_id, table, local_id, marker):
-        return stable_id('attachment', (account, database_id, table, str(local_id), marker), self._key)
-
-    def _resource_changes(self, old, new):
-        """{(username, local_id): resource IDs in new and not in old}; the last result is kept for the other shards."""
-        last = self._caches.get('resource_changes')
-        if last is not None and last[0] is old and last[1] is new:
-            return last[2]
-        changes = {}
-        for key, ids in new.items():
-            before = old.get(key, ())
-            if ids != before:
-                added = [i for i in ids if i not in before]
-                if added:
-                    changes[key] = added
-        self._caches['resource_changes'] = (old, new, changes)
-        return changes
-
-    def _refresh_resources(self, account, people, rows, resources):
-        """Index the attachment IDs of resource rows that appeared after their message was indexed in rows.
-
-        A message above its table's high-water mark is not indexed yet; the scan derives it with the new map.
-        IDs of removed resource rows stay as candidates; each hit is checked against the decoded message.
-        """
-        old = rows.resources
-        if old is resources:
-            return
-        if old is not None:
-            for (username, local_id), added in self._resource_changes(old, resources).items():
-                table = table_of(username)
-                high = rows.high.get(table)
-                if (people['tables'].get(table) != username or table not in rows.positions or table in rows.unmapped
-                        or high is None or local_id > high):
-                    continue
-                rows.extra.append((table, local_id))
-                for marker in added:
-                    rows.ids.add(prefix(self._attachment_id(account, rows.database_id, table, local_id, marker)), -len(rows.extra))
-        rows.resources = resources
-
-    def _map_tables(self, account, people, rows):
-        """Index the attachment IDs of rows whose table has gained a conversation since the rows were read."""
-        mapped = {rows.positions[t]: (t, people['tables'][t]) for t in rows.unmapped if t in people['tables']}
-        if not mapped:
-            return
-        for position, table_position in enumerate(rows.table_of):
-            if table_position in mapped:
-                table, username = mapped[table_position]
-                local_id = rows.local_of[position]
-                for marker in ('missing', 'conflict', *rows.resources.get((username, local_id), ())):
-                    rows.ids.add(prefix(self._attachment_id(account, rows.database_id, table, local_id, marker)), position)
-        rows.unmapped -= {table for table, _ in mapped.values()}
-
-    def _attachment_index(self, adapter, people, *, force=None):
-        """{shard: rows} whose ids map every attachment ID that attachments/mapping.py can derive to its message row.
-
-        The candidates of a message are its resource IDs plus the missing and conflict markers. Each shard's
-        rows and IDs are kept incrementally and rebuilt like the ID index (_shard_rows); a changed
-        message_resource.db adds the IDs of new resource rows without a rebuild.
-        """
-        resources = self._resources(adapter, force=force)
-        found = {}
-        for schema in self._shards(adapter):
-            rows = self._shard_rows(adapter, schema, 'attachments', force=force, people=people, resources=resources)
-            self._refresh_resources(adapter.inventory.account_id, people, rows, resources)
-            self._map_tables(adapter.inventory.account_id, people, rows)
-            found[schema.relative_path] = rows
-        self._caches.pop('resource_changes', None)  # holds the old map
-        return found
 
     # ---- shared helpers -------------------------------------------------------------------------------------
 
@@ -934,7 +646,7 @@ class LiveRepository:
         group at or before after_id are dropped. A group over MAX_TIE_GROUP raises timeline_tie_limit.
         Each stream carries its own Name2Id sender rowids (None for no sender filter).
         """
-        account = adapter.inventory.account_id
+        ids = adapter.identities.self_ids
 
         def keyed(schema, table, senders):  # a function, so each stream binds its own schema and table
             for sort, local_id in adapter.message_keys(schema, table, descending=descending, start=start, senders=senders, **filters):
@@ -944,7 +656,7 @@ class LiveRepository:
         for sort, keys in groupby(merged, key=lambda k: k[0]):
             group = []
             for _, database_id, table, local_id in keys:
-                group.append((stable_id('message', (account, database_id, table, str(local_id)), self._key), database_id, table, local_id))
+                group.append((ids.message(database_id, table, local_id), database_id, table, local_id))
                 if len(group) > MAX_TIE_GROUP:
                     raise BridgeError('timeline_tie_limit')
             group.sort(reverse=descending)
@@ -1227,35 +939,23 @@ class LiveRepository:
         return self._messages(None, conversation_id=conversation_id, **filters)
 
     def _find_message(self, adapter, people, message_id):
-        """The decoded Message for one message ID; raises message_not_found after one rebuild round of the ID index.
+        """The decoded Message that a message ID names; raises message_not_found.
 
-        A hit is only a candidate and is decoded and checked, so the lookup first tries the indexes held now,
-        complete or not, then each shard's index brought up to date, then a forced rebuild of every shard.
+        The ID carries its shard, table and row, so one row is read. The row's recomputed ID must equal the ID, so a
+        row that was replaced, or an ID of another account, is never returned.
         """
-        key = prefix(message_id)
-
-        def look(schema, rows):
-            for position in rows.ids.get(key):
-                table, local_id = rows.location(position)
-                username = people['tables'].get(table)
+        located = adapter.identities.self_ids.locate('message', message_id)
+        if located is None:
+            raise BridgeError('message_not_found')
+        db, table, local_id, _ = located
+        username = people['tables'].get(table)
+        for schema in self._shards(adapter):
+            if database_prefix(schema.database_id) == db:
                 if username is None:
-                    continue
+                    break
                 message = adapter.messages_at(schema, table, username, [local_id]).get(local_id)
                 if message is not None and message.message_id == message_id:
                     return message
-            return None
-        for schema, rows in self._existing_rows(adapter, 'ids'):
-            if (message := look(schema, rows)) is not None:
-                return message
-        for schema in self._shards(adapter):
-            if (message := look(schema, self._shard_rows(adapter, schema, 'ids'))) is not None:
-                return message
-        force = self._round('ids')
-        for schema in self._shards(adapter):
-            if (message := look(schema, self._shard_rows(adapter, schema, 'ids', force=force))) is not None:
-                self._rounds.pop('ids', None)
-                return message
-        self._rounds.pop('ids', None)
         raise BridgeError('message_not_found')
 
     def get_context(self, message_id: str, *, before: int = 10, after: int = 10) -> dict:
@@ -1304,7 +1004,11 @@ class LiveRepository:
 
     def list_attachments(self, message_id: str | None = None, *, kind: str | None = None, representation: str | None = None,
                          availability: str | None = None, limit: int = DEFAULT_RECORDS, cursor: str | None = None) -> dict:
-        """Attachment metadata with an unverified availability label, in attachment ID order; raises invalid_filter."""
+        """Attachment metadata with an unverified availability label, newest message first, then attachment ID.
+
+        With message_id, only the attachments of that message, in attachment ID order. Near the call deadline a
+        partial page returns with scan_incomplete and a cursor at the scan point. Raises invalid_filter.
+        """
         if message_id is not None:
             valid_id(message_id, 'message')
         if kind not in (None, 'image', 'file') or representation not in (None, 'original', 'thumbnail'):
@@ -1318,67 +1022,45 @@ class LiveRepository:
 
         def wanted(ref):
             return ((kind is None or ref.kind == kind) and (representation is None or ref.representation == representation)
-                    and (availability is None or attachment_availability(asdict(ref)) == availability)
-                    and (not last or ref.attachment_id > last[0]))
+                    and (availability is None or attachment_availability(asdict(ref)) == availability))
         with self._source() as adapter:
             _, people = self._people(adapter)
             hardlinks = self._hardlinks(adapter)
-            scan_point = None
+            scan_point = cursor_key = None
             if message_id is not None:
                 message = self._find_message(adapter, people, message_id)
-                refs = sorted((r for r in adapter.attachment_refs(message) if wanted(r)), key=lambda r: r.attachment_id)[:limit + 1]
-            else:
-                kept = {k: v for k, v in self._caches.items() if k.startswith('attachments:')}
-                shards = self._attachment_index(adapter, people)
-                if budget.soft_expired() and any(kept.get('attachments:' + r) is not rows for r, rows in shards.items()):
-                    # This call built the index and has no time left to decode a page: the next call pages
-                    # from the kept index at once, instead of this one ending at the hard deadline.
-                    self._keep_hardlinks(adapter, hardlinks)
-                    raise BridgeError('index_building')
-                refs = []
-                start = 0
-                if last:
-                    # A scan point covers every ID with its prefix, so resume after that prefix.
-                    start = prefix(last[0]) + (1 if last[0].endswith(SCAN_POINT_FILL) else 0)
-
-                def located(relative, rows):  # a function, so each stream binds its own shard
-                    for key, value in rows.ids.items_from(start):
-                        yield key, (relative, *rows.location(value))
-                entries = heapq.merge(*(located(relative, rows) for relative, rows in shards.items()), key=lambda e: e[0])
-                done = False
-                while not done:
-                    pending = []
-                    for key, location in entries:
-                        pending.append((key, location))
-                        if len(pending) >= DECODE_BATCH:
-                            break
-                    if not pending:
-                        break
-                    refs_at = self._refs_at(adapter, people, list(dict.fromkeys(location for _, location in pending)))
-                    for key, group in groupby(pending, key=lambda p: p[0]):
-                        found = {}
-                        for _, location in group:
-                            for ref in refs_at.get(location, ()):
-                                if prefix(ref.attachment_id) == key and wanted(ref):
-                                    found[ref.attachment_id] = ref
-                        refs += [found[a] for a in sorted(found)]
-                    if len(refs) > limit:
-                        break
-                    if len(pending) < DECODE_BATCH:
-                        done = True
-                    elif budget.soft_expired():
-                        scan_point = 'attachment_' + format(pending[-1][0], '016x') + SCAN_POINT_FILL
-                        break
+                refs = sorted((r for r in adapter.attachment_refs(message) if wanted(r) and (not last or r.attachment_id > last[0])),
+                              key=lambda r: r.attachment_id)[:limit + 1]
                 if len(refs) > limit:
-                    refs = refs[:limit + 1]
-                    scan_point = None
+                    cursor_key = [refs[limit - 1].attachment_id]
+            else:
+                tables = [(s, t, None) for s, t in adapter.all_message_tables() if t in people['tables']]
+                start = last[0] if last else None
+                picked = []
+                for sort, group in self._groups(adapter, tables, descending=True, start=start, type_sql=ATTACHMENT_TYPE_SQL):
+                    decoded = self._decode(adapter, people, [k[1:] for k in group])
+                    found = []
+                    for key in group:
+                        message = decoded.get(key[1:])
+                        if message is None:
+                            continue
+                        found += [(sort, ref) for ref in adapter.attachment_refs(message)
+                                  if wanted(ref) and not (last and sort == last[0] and ref.attachment_id <= last[1])]
+                    found.sort(key=lambda r: r[1].attachment_id)
+                    picked += found
+                    if len(picked) > limit:
+                        break
+                    # The resumed group itself is never a scan point, so every partial page moves forward.
+                    if budget.soft_expired() and sort != start:
+                        scan_point = [sort, AFTER_ATTACHMENTS]
+                        break
+                refs = [ref for _, ref in picked[:limit + 1]]
+                if len(picked) > limit:
+                    scan_point, cursor_key = None, [picked[limit - 1][0], picked[limit - 1][1].attachment_id]
             self._keep_hardlinks(adapter, hardlinks)
             items = [self._attachment_item(r) for r in refs[:limit]]
             _budget(items)
-            if scan_point is not None:
-                token = self._token(bound, [scan_point])
-            else:
-                token = self._token(bound, [refs[limit - 1].attachment_id]) if len(refs) > limit else None
+            token = self._token(bound, scan_point if scan_point is not None else cursor_key) if (scan_point or cursor_key) else None
             return self._result(items, next_cursor=token, scan_incomplete=scan_point is not None)
 
     def list_missing_attachments(self, conversation_id: str | None = None, *, kind: str | None = None, limit: int = DEFAULT_RECORDS,
@@ -1425,7 +1107,7 @@ class LiveRepository:
                     break
                 # The resumed group itself is never a scan point, so every partial page moves forward.
                 if budget.soft_expired() and sort != start:
-                    scan_point = [sort, 'attachment_' + 'f' * 64]
+                    scan_point = [sort, AFTER_ATTACHMENTS]
                     break
             self._keep_hardlinks(adapter, hardlinks)
             items = []
@@ -1447,33 +1129,26 @@ class LiveRepository:
             return self._result(items, next_cursor=token, scan_incomplete=scan_point is not None)
 
     def _locate_attachment(self, adapter, people, attachment_id):
-        """(AttachmentRef, (shard, table, local_id)) for one attachment ID; raises attachment_not_found after one rebuild round.
+        """(AttachmentRef, (shard, table, local_id)) for one attachment ID; raises attachment_not_found.
 
-        Tried in the order of _find_message: the indexes held now, then brought up to date, then rebuilt.
+        The ID names its message row; the refs recomputed from that row must contain the ID.
         """
-        key = prefix(attachment_id)
-
-        def look(shards):
-            locations = [(relative, *rows.location(v)) for relative, rows in shards for v in rows.ids.get(key)]
-            for location, refs in self._refs_at(adapter, people, list(dict.fromkeys(locations))).items():
-                for ref in refs:
+        located = adapter.identities.self_ids.locate('attachment', attachment_id)
+        if located is None:
+            raise BridgeError('attachment_not_found')
+        db, table, local_id, _ = located
+        for schema in self._shards(adapter):
+            if database_prefix(schema.database_id) == db:
+                where = (schema.relative_path, table, local_id)
+                for ref in self._refs_at(adapter, people, [where]).get(where, ()):
                     if ref.attachment_id == attachment_id:
-                        return ref, location
-            return None
-        if (hit := look((schema.relative_path, rows) for schema, rows in self._existing_rows(adapter, 'attachments'))) is not None:
-            return hit
-        if (hit := look(self._attachment_index(adapter, people).items())) is not None:
-            return hit
-        hit = look(self._attachment_index(adapter, people, force=self._round('attachments')).items())
-        self._rounds.pop('attachments', None)
-        if hit is not None:
-            return hit
+                        return ref, where
         raise BridgeError('attachment_not_found')
 
     def attachment_ref(self, attachment_id: str) -> AttachmentRef:
-        """The current AttachmentRef for one attachment ID, recomputed from its message.
+        """The current AttachmentRef for one attachment ID, recomputed from the one message row the ID names.
 
-        Rebuilds the candidate index once before attachment_not_found.
+        Raises attachment_not_found when that row is gone or no longer yields the ID.
         """
         valid_id(attachment_id, 'attachment')
         with self._source() as adapter:

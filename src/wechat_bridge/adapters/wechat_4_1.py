@@ -1022,34 +1022,6 @@ class Wechat41Adapter:
             data = data[len(sender.encode()) + 2:]
         return data
 
-    def local_ids(self, schema, table, *, where=None, above=None):
-        """Yield the local_ids of one message table in ascending order; where is an internal predicate."""
-        quoted = schema.quote_table(table)
-        cursor = above
-        with self._open(schema.relative_path) as reader:
-            while True:
-                clauses = ([where] if where else []) + (["local_id>?"] if cursor is not None else [])
-                with reader.transaction() as tx:
-                    rows = tx.query("SELECT local_id FROM " + quoted + (" WHERE " + " AND ".join(clauses) if clauses else "")
-                                    + " ORDER BY local_id LIMIT 200", (cursor,) if cursor is not None else (), max_rows=200)
-                    self.observations[schema.database_id] = now_utc()
-                for row in rows:
-                    if type(row["local_id"]) is not int:
-                        raise BridgeError("source_identity_invalid")
-                    yield row["local_id"]
-                if len(rows) < 200:
-                    return
-                cursor = rows[-1]["local_id"]
-
-    def max_local_id(self, schema, table):
-        """The largest local_id of one message table, or None when it is empty."""
-        with self._open(schema.relative_path) as reader, reader.transaction() as tx:
-            value = tx.query("SELECT max(local_id) AS high FROM " + schema.quote_table(table), max_rows=1)[0]["high"]
-            self.observations[schema.database_id] = now_utc()
-        if value is not None and type(value) is not int:
-            raise BridgeError("source_identity_invalid")
-        return value
-
     def shard_names(self, schema):
         """{Name2Id rowid: username} of one shard; message senders point at these rows."""
         names = {}
@@ -1058,42 +1030,6 @@ class Wechat41Adapter:
             if isinstance(value, str) and value and "\0" not in value:
                 names[row["bridge_rowid"]] = value
         return names
-
-    def resource_ids(self):
-        """Yield (conversation username, message local_id, resource_id or None) for each message resource row.
-
-        An info row without detail rows yields None once. No paths or file names are read.
-        """
-        schema = self._schemas["message/message_resource.db"]
-        cursor = None
-        with self._open(schema.relative_path) as reader:
-            while True:
-                with reader.transaction() as tx:
-                    infos = tx.query("SELECT i.rowid AS bridge_rowid,i.message_id AS id,c.user_name AS username,i.message_local_id AS local_id "
-                                     "FROM MessageResourceInfo i JOIN ChatName2Id c ON c.rowid=i.chat_id"
-                                     + (" WHERE i.rowid>?" if cursor is not None else "") + " ORDER BY i.rowid LIMIT 100",
-                                     (cursor,) if cursor is not None else (), max_rows=100)
-                    ids = sorted({r["id"] for r in infos if r["id"] is not None})
-                    details = {}
-                    for start in range(0, len(ids), 50):
-                        chunk, after = ids[start:start + 50], None
-                        while True:
-                            rows = tx.query("SELECT rowid AS bridge_rowid,message_id,resource_id FROM MessageResourceDetail WHERE message_id IN ("
-                                            + ",".join("?" for _ in chunk) + ")" + (" AND rowid>?" if after is not None else "")
-                                            + " ORDER BY rowid LIMIT 200", (*chunk, *((after,) if after is not None else ())), max_rows=200)
-                            for row in rows:
-                                details.setdefault(row["message_id"], []).append(row["resource_id"])
-                            if len(rows) < 200:
-                                break
-                            after = rows[-1]["bridge_rowid"]
-                    self.observations[schema.database_id] = now_utc()
-                for info in infos:
-                    if isinstance(info["username"], str) and type(info["local_id"]) is int:
-                        for resource_id in details.get(info["id"], [None]):
-                            yield info["username"], info["local_id"], resource_id
-                if len(infos) < 100:
-                    return
-                cursor = infos[-1]["bridge_rowid"]
 
     def bind_text_index(self):
         """Bind WeChat's message_fts.db for search; returns its status and never fails the adapter.

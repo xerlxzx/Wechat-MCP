@@ -287,7 +287,7 @@ def test_conversation_without_a_name_stops_before_wechat_opens(tmp_path, monkeyp
 def test_unknown_message_is_message_not_found(tmp_path):
     from wechat_bridge.ui_automation import reveal
     case, _ = enabled_case(tmp_path)
-    assert code_of(lambda: reveal(case.config, "message_" + "0" * 64, runner=Runner())) == "message_not_found"
+    assert code_of(lambda: reveal(case.config, "message_" + "0" * 80, runner=Runner())) == "message_not_found"
 
 
 def test_cli_toggle_and_disabled_reveal(tmp_path, capsys, monkeypatch):

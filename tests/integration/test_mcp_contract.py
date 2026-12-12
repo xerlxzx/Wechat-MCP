@@ -6,6 +6,7 @@ from mcp import Client
 
 from tests.integration.test_mcp_service import service_case
 from tests.support.errors import tool_error
+from tests.support.samples import UNKNOWN
 
 ZERO = '0' * 64
 
@@ -52,11 +53,11 @@ def test_out_of_bound_or_ill_typed_arguments_are_invalid_arguments_without_echo(
 
 def test_missing_records_and_bad_cursors_use_stable_error_codes(tmp_path):
     results = call(tmp_path, [
-        ('get_context', {'message_id': 'message_' + ZERO}),
-        ('get_attachment', {'attachment_id': 'attachment_' + ZERO}),
+        ('get_context', {'message_id': 'message_' + UNKNOWN}),
+        ('get_attachment', {'attachment_id': 'attachment_' + UNKNOWN}),
         ('get_group', {'conversation_id': 'conversation_' + ZERO}),
         ('list_contacts', {'cursor': 'not-a-cursor'}),
-        ('get_attachment', {'attachment_id': 'attachment_' + ZERO, 'representation': 'bogus'}),
+        ('get_attachment', {'attachment_id': 'attachment_' + UNKNOWN, 'representation': 'bogus'}),
     ])
     codes = [s['error'] if e else None for e, s, _ in results]
     assert all(e for e, _, _ in results)
@@ -64,6 +65,16 @@ def test_missing_records_and_bad_cursors_use_stable_error_codes(tmp_path):
                      'invalid_cursor', 'invalid_representation']
     for _, _, text in results:
         assert ZERO not in text and 'not-a-cursor' not in text and 'Traceback' not in text
+
+
+def test_a_message_or_attachment_id_from_an_older_version_names_its_reason(tmp_path):
+    results = call(tmp_path, [('get_context', {'message_id': 'message_' + ZERO}),
+                              ('list_attachments', {'message_id': 'message_' + ZERO}),
+                              ('get_attachment', {'attachment_id': 'attachment_' + ZERO})])
+    for is_error, structured, text in results:
+        assert is_error and structured == tool_error('invalid_id', 'fix_request', reason='id_from_older_version')
+        assert structured['message'].startswith('This message or attachment ID is from an older version')
+        assert ZERO not in text and 'Traceback' not in text
 
 
 def test_unexpected_exception_maps_to_internal_error_without_leaking_message(tmp_path, monkeypatch):

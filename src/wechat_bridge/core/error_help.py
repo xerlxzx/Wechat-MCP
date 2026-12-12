@@ -72,9 +72,16 @@ CODE_MESSAGES = {
 }
 
 
-def error_help(code: str, action: str) -> dict:
-    """{'message', 'fix_command'} for one error code and its next_action; fixed text only."""
+# A (code, reason) pair here gets its own message instead of the code's.
+REASON_MESSAGES = {
+    ("invalid_id", "id_from_older_version"): ("This message or attachment ID is from an older version of the bridge. "
+                                              "Read the message or attachment again to get its current ID."),
+}
+
+
+def error_help(code: str, action: str, reason: str | None = None) -> dict:
+    """{'message', 'fix_command'} for one error code, its next_action and its reason; fixed text only."""
     if action not in ACTIONS:
         action = "stop_and_report"
-    message = CODE_MESSAGES.get(code) or ACTION_MESSAGES[action]
+    message = REASON_MESSAGES.get((code, reason)) or CODE_MESSAGES.get(code) or ACTION_MESSAGES[action]
     return {"message": message, "fix_command": ACTION_COMMANDS.get(action)}

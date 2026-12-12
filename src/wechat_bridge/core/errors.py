@@ -21,6 +21,8 @@ REFUSAL_REASONS |= {"mode_not_offspace", "file_name_unavailable", "chat_window_n
                     "message_list_not_found", "message_list_ambiguous", "file_not_in_loaded_messages",
                     "file_row_ambiguous", "download_control_ambiguous"}
 REFUSAL_REASONS |= {"row_too_large", "chat_name_ambiguous", "chat_name_unsafe"}
+# invalid_id: a message or attachment ID made before v0.4.0. Read the message or attachment again to get its new ID.
+REFUSAL_REASONS |= {"id_from_older_version"}
 
 
 class BridgeError(Exception):

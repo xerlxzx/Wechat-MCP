@@ -1,4 +1,4 @@
-"""Search without WeChat's text index scans the message tables; index builds continue across calls with index_building."""
+"""Search without WeChat's text index scans the message tables; search scans continue across calls with index_building."""
 import base64
 import json
 import re
@@ -6,7 +6,7 @@ import re
 import pytest
 
 from tests.integration.test_live_repository import (COLUMNS, budget_per_call, code, conversation, factory, live_case, pages,
-                                                    until_done, without_times, write)
+                                                    without_times, write)
 from tests.integration.test_shard_key_gap import drop_key
 from tests.support.golden import DIRECT_TABLE
 from tests.support.live import TEXT_INDEX, add_text_index, sync_text_index
@@ -76,7 +76,7 @@ def test_message_scan_pages_near_the_deadline_without_repeats_or_gaps(tmp_path, 
     assert len(tokens) >= 2
     for token in tokens:
         last = json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))[:-32])["last"]
-        assert type(last[0]) is int and re.fullmatch(r"message_[0-9a-f]{64}", last[1]) and len(last) == 2
+        assert type(last[0]) is int and re.fullmatch(r"message_[0-9a-f]{74,160}", last[1]) and len(last) == 2
 
 
 def test_a_cursor_stays_with_the_source_that_issued_it(tmp_path, monkeypatch):
@@ -96,33 +96,29 @@ def test_a_cursor_stays_with_the_source_that_issued_it(tmp_path, monkeypatch):
     assert code(lambda: keyless.search_messages("alpha", limit=2, cursor=first["next_cursor"])).code == "invalid_cursor"
 
 
-def test_index_building_comes_only_after_kept_progress_and_ends_by_repeating(tmp_path, monkeypatch):
+def test_a_lookup_by_id_on_a_cold_process_needs_no_build(tmp_path, monkeypatch):
     _, repository = live_case(tmp_path, monkeypatch)
     room = conversation(repository, "group")
     newest = repository.get_messages(room)["items"][-1]["message_id"]
     cold = LiveRepository(repository.config, adapter_factory=factory)
-    # No table read in the budget: nothing is kept, so the code stays call_timeout.
-    with monkeypatch.context() as patch:
-        assert code(lambda: budget_per_call(patch, 0)(lambda: cold.get_context(newest))).code == "call_timeout"
-    call = budget_per_call(monkeypatch, 1)  # one table per call
-    assert code(lambda: call(lambda: cold.get_context(newest))).code == "index_building"
-    result, error = until_done(call, lambda: cold.get_context(newest, before=0, after=0))
-    assert error is None and result["message"]["message_id"] == newest
+    # The ID names its row, so the first call reads that one row: no table scan, no index_building to repeat.
+    result = budget_per_call(monkeypatch, 0)(lambda: cold.get_context(newest, before=0, after=0))
+    assert result["message"]["message_id"] == newest
 
 
-def test_a_timeout_after_a_completed_build_stays_call_timeout(tmp_path, monkeypatch):
-    # A busy chat adds a row before each call. The build reads it and completes; a later timeout in the
-    # same call has nothing to continue, so it must not tell the caller to repeat the call.
+def test_a_timeout_after_a_completed_lookup_stays_call_timeout(tmp_path, monkeypatch):
+    # A busy chat adds a row before each call. The lookup reads its row; a later timeout in the same call has
+    # nothing to continue, so it must not tell the caller to repeat the call.
     cfg, repository = live_case(tmp_path, monkeypatch)
     direct = conversation(repository, "direct")
     newest = repository.get_messages(direct)["items"][-1]["message_id"]
     write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES(3,2003,1,1,1700000900,'Fresh',0)")
-    real = LiveRepository._scan_rows
+    real = Wechat41Adapter.messages_at
 
     def then_timeout(self, *args):
-        assert real(self, *args) is True and self._building is None
+        assert real(self, *args) and repository._building is None
         raise BridgeError("call_timeout")
-    monkeypatch.setattr(LiveRepository, "_scan_rows", then_timeout)
+    monkeypatch.setattr(Wechat41Adapter, "messages_at", then_timeout)
     assert code(lambda: repository.get_context(newest)).code == "call_timeout"
 
 
