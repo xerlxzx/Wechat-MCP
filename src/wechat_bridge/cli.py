@@ -111,6 +111,25 @@ def with_setup_plan(result: dict, state_dir: Path, plan_id: str | None = None) -
     return result
 
 
+def record_schema_baseline(cfg) -> None:
+    """After full key coverage on a listed build, open the source once so it records adapter-schemas.json.
+
+    A fresh install that WeChat updates to an unlisted build before the bridge first opens it
+    would otherwise have no baseline, and the provisional rule refuses it (no_baseline). The
+    normal open path writes the record: it needs every required key (a partial open never
+    records). An unlisted build records nothing here. Never raises; the record is optional.
+    """
+    try:
+        from .source.release import SUPPORTED_RELEASES
+        build, version = release.read_installed_release(release.INFO_PLIST)
+        if not isinstance(build, str) or SUPPORTED_RELEASES.get(build) != version:
+            return
+        from .adapters.wechat_4_1 import open_adapter
+        open_adapter(cfg, build=build).close()
+    except Exception:
+        pass
+
+
 def keys_verified_action(cfg) -> str:
     """After verify-keys succeeds: the tools read live at once, so only the environment can still block."""
     try:
@@ -393,6 +412,8 @@ def main(argv: list[str] | None = None) -> int:
                             raise BridgeError("unvalidated_build_mismatch")
                         confirm_unvalidated_build(unvalidated)
                     outcome = run_capture(plan, **override)
+                    if outcome.status == "verified":
+                        record_schema_baseline(cfg)
                     result = {"status": outcome.status, "recovery_status": outcome.recovery_status,
                               "key_copies_removed": outcome.key_copies_removed}
                     result["next_action"] = setup_outcome_action(outcome.status, outcome.recovery_status, args.state_dir)
@@ -454,6 +475,8 @@ def main(argv: list[str] | None = None) -> int:
                 manifest, coverage = verify_with_master_secrets(inventory, manifest, coverage,
                                                                 load_master_secrets(cfg), cfg)
             publish_verified_manifest(manifest, coverage, cfg)
+            if coverage.ready:
+                record_schema_baseline(cfg)
             result = coverage.public_dict()
             result["next_action"] = (keys_verified_action(cfg) if coverage.ready
                                      else error_action("partial_coverage", args.state_dir))

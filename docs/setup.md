@@ -199,6 +199,12 @@ Run every command from the repository root.
    `missing_key`, `replaced`, `key_or_format_mismatch`, `unsupported` or
    `unreadable`. The counts above are an example; yours differ.
 
+   When `ready` is `true` on a listed build, `verify-keys` (and a `verified`
+   `setup run`) also records the schema baseline (`adapter-schemas.json`). If
+   WeChat then updates to an unlisted build before the first tool call, the
+   provisional check compares against this record instead of refusing with
+   `no_baseline`. A partial key set or an unlisted build records nothing.
+
 ## What `setup run` does
 
 1. Verifies the plan is unexpired, the installed signature is unchanged, the
