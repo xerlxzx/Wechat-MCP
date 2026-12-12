@@ -101,7 +101,9 @@ into a second store. Up to v0.2.0 an import step filled a private archive;
   reuses the schema saved in `adapter-schemas.json` while the file, its salt
   and its `PRAGMA schema_version` are unchanged), decodes message
   content (including Zstandard text, XML and protobuf), and derives opaque IDs
-  (`<kind>_<64 hex>`) with keyed HMAC-SHA256 from the secret in `identity.json`.
+  from the secret in `identity.json`: contact and conversation IDs
+  (`<kind>_<64 hex>`) with keyed HMAC-SHA256, and self-locating message and
+  attachment IDs with AES-SIV over the row they name.
   `attachments/mapping` turns resource and hardlink rows into attachment
   references.
 - **Bounds:** 1 MiB per message payload, schema and table whitelists, reads of

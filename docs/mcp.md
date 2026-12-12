@@ -107,7 +107,11 @@ new agent session) to get the tool. It still checks the option at each call.
 `enable-send`, is annotated destructive, non-idempotent and open-world.
 Unknown arguments return `invalid_arguments`, as do SDK argument-validation
 failures (the caller's rejected value is not echoed). Opaque IDs have the form
-`<kind>_<64 hex>`.
+`<kind>_<hex>`: 64 hex characters for contact, conversation and moment IDs, and
+74 to 160 for message and attachment IDs. A message or attachment ID from
+v0.3 or earlier (64 hex characters) returns `invalid_id` with the reason
+`id_from_older_version`; read the message or attachment again to get its
+current ID. See [IDs](#ids).
 Every argument of every tool has a `description` in the tool's input schema:
 what it does, its accepted values and its default. The schema leaves out the
 `title` that the SDK would generate from the argument name.
@@ -122,7 +126,7 @@ what it does, its accepted values and its default. The schema leaves out the
 | `get_messages` | `conversation_id`, `sender_id`, `start`, `end`, `type`, `limit`, `cursor`, `detail` (`compact`\|`full`) | Chronological timeline, including unsupported messages and unknown senders |
 | `recent_messages` | `start` (required), `end`, `type`, `sender_id`, `order` (`desc`\|`asc`), `limit`, `cursor`, `detail` (`compact`\|`full`) | Messages of every conversation in a time window, newest first. See [Recent messages](#recent-messages) |
 | `get_context` | `message_id`, `before` (10), `after` (10), `detail` (`compact`\|`full`) | A message plus at most 100 combined neighbors |
-| `list_attachments` | `message_id`, `kind` (`image`\|`file`), `representation` (`original`\|`thumbnail`), `availability`, `limit`, `cursor` | Attachment metadata; `local_unverified` means bytes not yet checked |
+| `list_attachments` | `message_id`, `kind` (`image`\|`file`), `representation` (`original`\|`thumbnail`), `availability`, `limit`, `cursor` | Attachment metadata, newest message first, then attachment ID; with `message_id`, that message's attachments in attachment ID order. `local_unverified` means bytes not yet checked |
 | `list_missing_attachments` | `conversation_id`, `kind` (`image`\|`file`), `limit`, `cursor` | Original files and images that are not on this Mac, newest first. Each item holds the attachment, its message (time, type, a 240-character excerpt), the conversation and the sender, so the user can open it in WeChat to download it. The reply also holds `how_to_get` and `open_in_wechat` (the helper state, `enabled` and `mode`, and `docs`, a pointer to [Opening a missing file in WeChat](#opening-a-missing-file-in-wechat)). It names no command |
 | `get_attachment` | `attachment_id`, `representation` (`auto`\|`source`\|`decoded`), `max_bytes`, `offset`, `expected_sha256` | Verified bytes plus metadata (hashes, labels, resource URI). Source replies also carry `offset`, `total_size` and `next_offset`. `expected_sha256` pins the bytes of a paged read (see [Large files](#large-files)) |
 | `sql` | `query` (required), one of `database` or `conversation_id`, `raw` (`false`) | Off by default; listed only with `serve --enable-sql`. Rows of one read-only SQL statement on the source databases, with raw source values. See [SQL](#sql) |
@@ -1121,8 +1125,8 @@ sorts later. A cursor from v0.2.0 returns `cursor_expired`; start again
 without a cursor.
 
 Timelines are in time order, then message ID. Messages without a valid time
-come first. `list_missing_attachments` is newest first, then attachment ID.
-The other lists are in ID order.
+come first. `list_attachments` and `list_missing_attachments` are newest
+message first, then attachment ID. The other lists are in ID order.
 
 `recent_messages` is in time order, then message ID, newest first unless
 `order` is `asc`. `list_conversations` with `sort: "recent"` is newest
@@ -1141,13 +1145,21 @@ or none. Keep calling with `next_cursor` while it is not null. An empty page
 with `scan_incomplete: true` is normal. A call that cannot finish even one step in its budget returns
 `call_timeout`.
 
-Message and attachment IDs are found through in-memory indexes. When an ID is
-not in an index, the server rebuilds that index once from the source before
-it returns `message_not_found` or `attachment_not_found`.
+### IDs
 
-On a large account the first build can take longer than one call. The call
-then returns `index_building` and keeps what it built. Repeat the same call
-until it returns a result; each call continues the build.
+A message or attachment ID names its own row: it holds the database, table and
+row of the message (and, for an attachment, its resource), encrypted and
+authenticated with AES-SIV under a key derived from the account's private
+identity key. Only this server, with that key, can read it. A lookup by ID
+reads that one row and checks that the row still gives the same ID, so there
+is no ID index to build and a cold server answers in one call. An ID of
+another account, or an ID with one changed character, returns
+`message_not_found` or `attachment_not_found`. Equal rows always give equal
+IDs. Contact and conversation IDs are keyed digests of the WeChat username.
+
+A search scan on a large account can take longer than one call. The call
+then returns `index_building` and keeps what it read. Repeat the same call
+until it returns a result; each call continues the scan.
 `index_building` maps to `call_again`, and it can come several times in a
 row. A call that kept nothing returns `call_timeout`. The CLI commands
 `search`, `sql`, `reveal`, `fetch` and `cdn-download` repeat their reads
@@ -1252,14 +1264,14 @@ Codes a tool call can return:
 | --- | --- |
 | `invalid_arguments` | Unknown argument (`generation`, removed in v0.3.0, is one), or the SDK rejected an argument's type or range |
 | `invalid_filter` | `kind`, `type`, `representation` or `availability` outside the listed values |
-| `invalid_query`, `invalid_time_range`, `invalid_limit`, `invalid_context_limit`, `invalid_content_limit`, `invalid_id` | A value failed validation |
+| `invalid_query`, `invalid_time_range`, `invalid_limit`, `invalid_context_limit`, `invalid_content_limit`, `invalid_id` | A value failed validation. A message or attachment ID from v0.3 or earlier returns `invalid_id` with the reason `id_from_older_version` |
 | `invalid_representation`, `unsupported_representation` | `get_attachment` representation is unknown, or `decoded` was requested for a non-image. From `download_from_cdn`: the ID names a thumbnail; use the ID of the original |
 | `invalid_cursor` | The cursor is malformed, unauthenticated, or bound to a different method, filter set or limit |
 | `cursor_expired` | The cursor came from v0.2.0, or it is a `search_messages` cursor of WeChat's text index and the index cannot be read now or the search passed the candidate bound. Start again without a cursor |
-| `conversation_not_found`, `message_not_found`, `attachment_not_found`, `group_not_found` | The ID is not in WeChat's databases now, after one index rebuild |
+| `conversation_not_found`, `message_not_found`, `attachment_not_found`, `group_not_found` | The ID is not in WeChat's databases now, or it was made for another account |
 | `source_busy`, `source_changed` | WeChat held a lock or replaced a database during the call, and two retries did not help. `source_busy` also comes when another call of the server held the source for the whole budget of this call |
 | `call_timeout`, `query_timeout` | The call budget or one statement's deadline ran out |
-| `index_building` | The call ran out of budget while an index build or a search scan made progress. Repeat the same call; each call continues the build |
+| `index_building` | The call ran out of budget while a search scan or the Moments index build made progress. Repeat the same call; each call continues it |
 | `text_index_unavailable` | Not returned as an error. A search page that scanned the message tables holds it in `diagnostic_codes`, with the reason in `text_index_status` |
 | `moments_unavailable` | The Moments tools cannot read `sns/sns.db`; `reason` says why. See [Moments](#moments) |
 | `moment_not_found` | The `moment_id` is not in WeChat's Moments database now |
