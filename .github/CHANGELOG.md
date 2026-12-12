@@ -6,6 +6,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
 ### Changed
 
 - Message and attachment IDs are self-locating: a lookup by ID reads one row
@@ -13,18 +15,28 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   ID from 0.3 returns `invalid_id` with the reason `id_from_older_version`,
   and a 0.3 cursor that holds such an ID returns `cursor_expired`. Read the
   IDs again after the upgrade.
-- `list_attachments` lists the newest message first, then attachment ID. Its
-  first page no longer waits for an index build. On the synthetic account the
-  first page took 1.5 s instead of 5.0 s, a lookup by attachment ID 0.35 s
-  instead of 4.9 s, and 40 pages 3.7 s instead of 8.2 s.
+- `list_attachments` lists the newest message first, then attachment ID. A
+  later page reads only the message tables near its place. On the synthetic
+  account the first page took 1.5 s instead of 5.0 s, a lookup by attachment
+  ID 0.35 s instead of 4.9 s, and 40 pages 3.7 s instead of 8.2 s.
+- On a large account, the first page of `list_attachments` or
+  `list_missing_attachments` without `conversation_id` can return
+  `index_building`. Repeat the same call: each call keeps the tables it read
+  and goes on from there. When a database changes between pages in a way its
+  file size and time do not show, the call returns `source_changed`, which
+  the server retries.
 - `get_messages`, `search_messages`, `recent_messages` and `get_context` return
   a compact shape by default: conversation and sender IDs are written once per
   page under short aliases (`c1`, `u1`) in the page's `ids` table, and the
-  per-item `source` block is left out. `detail: "full"` returns the 0.3
+  per-item `source` block is left out. `conversation_names` maps each
+  conversation alias to its display name. `detail: "full"` returns the 0.3
   shape. Pass full IDs to tools, never aliases.
 - Every tool error also carries a fixed `message` and a `fix_command`.
-- Every tool argument has a description in the input schema.
-- `list_moments` returns 20 posts per page by default instead of 50.
+- Every tool argument has a description in the input schema. The schemas no
+  longer carry the `title` that the SDK made from each argument name.
+- `list_moments` returns 20 posts per page by default instead of 50, and
+  `status.limits` reports it as `moments_default_records`. A `list_moments`
+  cursor from 0.3 that was made without `limit` returns `invalid_cursor`.
 - The server keeps one live source open for the whole process instead of
   opening it again for every call. Before each call it checks the database
   files, the saved keys, the private state, the installed build and the schema
@@ -92,11 +104,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   twice. An oldest-first page of messages reads each message table once
   instead of twice. The lists of message tables and shards are built once for
   each source instead of on every call, contact and conversation records are
-  copied without a JSON round trip, and an index hashes the shared part of its
-  message and attachment IDs once for each table. Results are the same. On the
-  synthetic account the first call took 0.42 s instead of 0.59 s, an
-  oldest-first page of a large chat 51 ms instead of 72 ms, the first
-  attachment list 5.3 s instead of 7.2 s, and the peak memory of the server
+  copied without a JSON round trip. Results are the same. On the synthetic
+  account the first call took 0.42 s instead of 0.59 s, an oldest-first page
+  of a large chat 51 ms instead of 72 ms, and the peak memory of the server
   was 10 to 17 MB lower.
 
 ### Fixed
@@ -757,7 +767,8 @@ Known limitations).
 - The bridge supports the tested WeChat line and fails closed on other builds
   with `unsupported_build`.
 
-[Unreleased]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.2.0...v0.3.0
