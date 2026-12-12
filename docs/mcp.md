@@ -1121,8 +1121,8 @@ Cursors are opaque, authenticated, and bound to the method, filters and limit.
 A cursor holds only a sort value (a time, or a rank for search) and an opaque
 ID. It holds no table name, database ID or row number. Pages continue from
 that position, so a message that arrives between pages is not skipped when it
-sorts later. A cursor from v0.2.0 returns `cursor_expired`; start again
-without a cursor.
+sorts later. A cursor from v0.2.0, or a v0.3 cursor that holds a message or
+attachment ID, returns `cursor_expired`; start again without a cursor.
 
 Timelines are in time order, then message ID. Messages without a valid time
 come first. `list_attachments` and `list_missing_attachments` are newest
@@ -1267,7 +1267,7 @@ Codes a tool call can return:
 | `invalid_query`, `invalid_time_range`, `invalid_limit`, `invalid_context_limit`, `invalid_content_limit`, `invalid_id` | A value failed validation. A message or attachment ID from v0.3 or earlier returns `invalid_id` with the reason `id_from_older_version` |
 | `invalid_representation`, `unsupported_representation` | `get_attachment` representation is unknown, or `decoded` was requested for a non-image. From `download_from_cdn`: the ID names a thumbnail; use the ID of the original |
 | `invalid_cursor` | The cursor is malformed, unauthenticated, or bound to a different method, filter set or limit |
-| `cursor_expired` | The cursor came from v0.2.0, or it is a `search_messages` cursor of WeChat's text index and the index cannot be read now or the search passed the candidate bound. Start again without a cursor |
+| `cursor_expired` | The cursor came from v0.2.0, or from v0.3 and holds a message or attachment ID of that version, or it is a `search_messages` cursor of WeChat's text index and the index cannot be read now or the search passed the candidate bound. Start again without a cursor |
 | `conversation_not_found`, `message_not_found`, `attachment_not_found`, `group_not_found` | The ID is not in WeChat's databases now, or it was made for another account |
 | `source_busy`, `source_changed` | WeChat held a lock or replaced a database during the call, and two retries did not help. `source_busy` also comes when another call of the server held the source for the whole budget of this call |
 | `call_timeout`, `query_timeout` | The call budget or one statement's deadline ran out |
