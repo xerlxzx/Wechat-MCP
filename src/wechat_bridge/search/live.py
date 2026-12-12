@@ -19,7 +19,7 @@ from dataclasses import asdict
 import hashlib
 import hmac
 import heapq
-from itertools import chain, groupby
+from itertools import groupby
 import json
 import os
 import threading

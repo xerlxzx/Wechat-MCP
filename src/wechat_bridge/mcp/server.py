@@ -20,7 +20,7 @@ from ..core.switches import send_switch_on
 from ..core.errors import BridgeError
 from ..core.limits import DEFAULT_RECORDS, MAX_RECORDS, MAX_CONTEXT_NEIGHBORS, MAX_QUERY_CHARACTERS
 from ..core.serialize import compact_json
-from .service import ToolService, DEFAULT_CONTENT_BYTES, MAX_CONTENT_BYTES, blocked_status, error_action, error_fields, track_provisional
+from .service import ToolService, DEFAULT_CONTENT_BYTES, MAX_CONTENT_BYTES, blocked_status, error_fields, track_provisional
 
 MAX_METADATA_WIRE = 1048576
 MAX_BINARY_WIRE = 12582912
