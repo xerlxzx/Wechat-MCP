@@ -63,6 +63,8 @@ MAX_CDN_BYTES = 67108864
 MAX_URL_CHARACTERS = 4096
 USER_AGENT = "wechat-bridge"
 TEMPORARY_PREFIX = ".cdn-partial-"
+TEMPORARY_PATTERN = re.compile(r"\.cdn-partial-[0-9a-f]{32}\.part")
+STALE_PARTIAL_SECONDS = 600
 QUARANTINE_ATTRIBUTE = "com.apple.quarantine"
 # flags;download time in hex;agent. 0081 is the value that macOS itself writes when an app sets the
 # quarantine properties with type LSQuarantineTypeOtherDownload; NSURL reads this value back with the
@@ -566,6 +568,8 @@ def set_quarantine(fd: int, *, now=time.time) -> None:
 # Errors that mean "this volume cannot do it", not "something is wrong": a missing hard link or extended
 # attribute support (FAT, exFAT, some network shares). Any other error still fails the write.
 _UNSUPPORTED = frozenset({errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.EXDEV, errno.EMLINK, errno.ENOSYS})
+_ACTIVE_TEMPORARY = set()  # names of temporary files that this process writes now; never removed as stale
+_ACTIVE_LOCK = threading.Lock()
 
 
 def _mark(fd: int) -> bool:
@@ -577,6 +581,34 @@ def _mark(fd: int) -> bool:
             return False
         raise
     return True
+
+
+def remove_stale_partials(folder: int, *, now=time.time) -> int:
+    """Remove temporary files that an earlier, crashed download left in one folder; return how many.
+
+    Only a name of the exact TEMPORARY_PATTERN form, a regular file (never a symlink), owned by this user,
+    last changed more than STALE_PARTIAL_SECONDS ago and not written by this process now. Errors are ignored:
+    a leftover never blocks a download, because its name is outside the "<attachment_id>.*" pattern.
+    """
+    removed = 0
+    try:
+        entries = [entry.name for entry in os.scandir(folder)]
+    except OSError:
+        return 0
+    with _ACTIVE_LOCK:
+        active = set(_ACTIVE_TEMPORARY)
+    for entry in entries:
+        if not TEMPORARY_PATTERN.fullmatch(entry) or entry in active:
+            continue
+        try:
+            info = os.stat(entry, dir_fd=folder, follow_symlinks=False)
+            if (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                    and now() - info.st_mtime > STALE_PARTIAL_SECONDS):
+                os.unlink(entry, dir_fd=folder)
+                removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 def _copy_to_new_name(source: int, folder: int, name: str, size: int) -> bool:
@@ -626,7 +658,7 @@ def write_download(directory: Path, name: str, data: bytes) -> tuple[str, bool]:
     absent. On a volume without hard links, name is created with O_EXCL and the synced bytes are copied into
     it; a crash during that copy can leave a partial file at name. On a volume without extended attributes
     the file is written without the mark and the second value is False. The temporary name is removed in
-    every case.
+    every case, and stale temporary files of crashed downloads are removed first (remove_stale_partials).
     Raises cdn_output_refused (the folder or a parent is a symlink, or it is not a folder),
     cdn_output_exists (a file with that name exists) or cdn_write_failed.
     """
@@ -638,8 +670,11 @@ def write_download(directory: Path, name: str, data: bytes) -> tuple[str, bool]:
     except OSError:
         raise BridgeError("cdn_output_refused") from None
     try:
+        remove_stale_partials(folder)
         # A hidden name outside the "<attachment_id>.*" pattern: a leftover never blocks a later download.
         temporary = TEMPORARY_PREFIX + secrets.token_hex(16) + ".part"
+        with _ACTIVE_LOCK:
+            _ACTIVE_TEMPORARY.add(temporary)
         fd = None
         try:
             try:
@@ -677,6 +712,8 @@ def write_download(directory: Path, name: str, data: bytes) -> tuple[str, bool]:
                 os.unlink(temporary, dir_fd=folder)
             except OSError:
                 pass
+            with _ACTIVE_LOCK:
+                _ACTIVE_TEMPORARY.discard(temporary)
         try:
             os.fsync(folder)  # the new name survives a crash; the file itself is complete already
         except OSError:

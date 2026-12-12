@@ -803,7 +803,9 @@ after `enable-cdn-download`. The CLI needs no restart.
    leave a partial file at the final name. On a volume that cannot hold the
    mark, the file is written without it and the result says
    `"quarantine": false`; any other failure to set the mark writes nothing
-   (`cdn_write_failed`).
+   (`cdn_write_failed`). Each download first removes `.cdn-partial-*.part`
+   files of the same user that are older than 10 minutes, left by a crashed
+   download.
    The MCP tool writes to the private `cdn-downloads` folder in the state
    directory. The CLI writes there too, or to an existing folder named with
    `--output`. It never overwrites a file and refuses a symlinked folder or

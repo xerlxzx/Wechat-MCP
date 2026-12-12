@@ -8,8 +8,10 @@ import hashlib
 import io
 import json
 import os
+import secrets
 import socket
 import stat
+import time
 
 import pytest
 from cryptography.hazmat.primitives import padding
@@ -888,6 +890,72 @@ def test_any_other_mark_failure_writes_nothing(tmp_path, monkeypatch, code):
     monkeypatch.setattr(cdn, "set_quarantine", refused)
     assert code_of(lambda: cdn.write_new_file(tmp_path, "a.jpg", JPEG)) == "cdn_write_failed"
     assert list(tmp_path.iterdir()) == []
+
+
+# --- Stale temporary files ---------------------------------------------------------------------------------
+
+def stale(folder, name=None, age=cdn.STALE_PARTIAL_SECONDS + 60):
+    path = folder / (name or cdn.TEMPORARY_PREFIX + secrets.token_hex(16) + ".part")
+    path.write_bytes(b"partial")
+    old = time.time() - age
+    os.utime(path, (old, old))
+    return path
+
+
+def test_stale_partials_are_removed_on_the_next_write(tmp_path):
+    old = stale(tmp_path)
+    young = stale(tmp_path, age=5)
+    assert cdn.write_new_file(tmp_path, "a.jpg", JPEG) == "a.jpg"
+    assert not old.exists() and young.exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(["a.jpg", young.name])
+
+
+def test_only_exact_regular_partials_are_removed(tmp_path):
+    keep = [stale(tmp_path, name) for name in (
+        cdn.TEMPORARY_PREFIX + "0" * 31 + ".part", cdn.TEMPORARY_PREFIX + "0" * 32 + ".part.jpg",
+        cdn.TEMPORARY_PREFIX + "G" * 32 + ".part", "x" + cdn.TEMPORARY_PREFIX + "0" * 32 + ".part",
+        ATTACHMENT + ".jpg")]
+    victim = stale(tmp_path, "victim")
+    link = tmp_path / (cdn.TEMPORARY_PREFIX + "1" * 32 + ".part")
+    link.symlink_to(victim)
+    os.utime(link, (0, 0), follow_symlinks=False)
+    folder = tmp_path / (cdn.TEMPORARY_PREFIX + "2" * 32 + ".part")
+    folder.mkdir()
+    os.utime(folder, (0, 0))
+    descriptor = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        assert cdn.remove_stale_partials(descriptor) == 0
+    finally:
+        os.close(descriptor)
+    assert all(path.exists() for path in keep) and link.is_symlink() and victim.read_bytes() == b"partial"
+    assert folder.is_dir()
+
+
+def test_a_partial_of_another_user_is_kept(tmp_path, monkeypatch):
+    old = stale(tmp_path)
+    monkeypatch.setattr(os, "getuid", lambda: os.stat(tmp_path).st_uid + 1)
+    descriptor = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        assert cdn.remove_stale_partials(descriptor) == 0
+    finally:
+        os.close(descriptor)
+    assert old.exists()
+
+
+def test_a_partial_that_this_process_writes_now_is_kept(tmp_path):
+    old = stale(tmp_path)
+    with cdn._ACTIVE_LOCK:
+        cdn._ACTIVE_TEMPORARY.add(old.name)
+    try:
+        descriptor = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            assert cdn.remove_stale_partials(descriptor) == 0
+        finally:
+            os.close(descriptor)
+    finally:
+        with cdn._ACTIVE_LOCK:
+            cdn._ACTIVE_TEMPORARY.discard(old.name)
+    assert old.exists()
 
 
 def test_the_mark_is_set_through_the_descriptor(tmp_path):
