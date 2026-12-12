@@ -594,7 +594,7 @@ databases. Use it for a question that the other tools do not answer. It reads
 the source databases at call time.
 
 The MCP tool is off by default. Start the server with `serve --enable-sql` to
-list it. Before v0.3.1 it was on by default. The `sql` CLI command needs no
+list it. Before v0.3.2 it was on by default. The `sql` CLI command needs no
 flag.
 
 `--enable-sql` needs no terminal switch, unlike `--enable-send`. The `sql`

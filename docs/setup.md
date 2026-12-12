@@ -311,7 +311,7 @@ and every saved key stay as they are. If `verify-keys` reports
 
 Capture writes `<plan-directory>/captured.json` (raw keys). A helper that
 stops while it writes can leave `<plan-directory>/captured.new`. Versions
-before 0.3.1 also wrote `<plan-directory>/candidates.json`; recovery still
+before 0.3.2 also wrote `<plan-directory>/candidates.json`; recovery still
 deletes it. Ordinary reads use only
 `keys.json` in the state root. Every verified key is already there, and an
 unverified candidate opens nothing.
@@ -414,7 +414,7 @@ recover. `uv run` passes SIGTERM and SIGHUP on to the bridge, so this also
 holds when setup runs through `uv run`.
 
 Run `setup recover` before you upgrade the bridge while a plan is active. Plans
-from versions before 0.3.1 can store the process start time in the system
+from versions before 0.3.2 can store the process start time in the system
 language; after the upgrade, recovery cannot match it and reports
 `manual_restore_required`. Quit the extra WeChat window, then run
 `setup recover` again.

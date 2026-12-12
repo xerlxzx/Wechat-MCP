@@ -226,8 +226,9 @@ against such a process.
   against a running WeChat.
 - **Older setups may leave key copies and a disabled app copy.**
   Key capture writes `setup/<plan>/captured.json` under the private state
-  directory (versions before 0.3.1 also wrote `setup/<plan>/candidates.json`).
-  Recovery deletes both each time it runs, whatever the capture status, and reports
+  directory (versions before 0.3.2 also wrote `setup/<plan>/candidates.json`).
+  Recovery deletes both each time it runs, whatever the capture status, and
+  reports
   `key_copies_removed`. Setups from older versions may still have them; run
   `setup recover` for the plan or delete them by hand. Recovery now deletes
   the app copy, and `setup recover` deletes the `WeChat.disabled` copy that
@@ -277,7 +278,8 @@ against such a process.
   text written as instructions. Each returned record carries
   `"content_trust": "untrusted_external"`, but a client must act on that
   marker for it to help. `sql` rows, `status` and error replies carry no
-  marker, and `sql` rows are untrusted too. Run clients without write or network tools when you
+  marker, and `sql` rows are untrusted too. Run clients without write or
+  network tools when you
   can (finding H-5).
 - **The `sql` tool can read any row.** It reads the contact, session, message,
   resource and hardlink databases directly. Its rows hold usernames, WeChat IDs,

@@ -121,8 +121,8 @@ result of each step in one line.
    here. Tell me this: "Key capture makes a copy of WeChat.app, signs the
    copy with a local signature, runs that copy under Apple's debugger to read
    the database keys, then closes the copy and reopens WeChat. Capture runs for
-   up to 150 seconds, and the whole step stops within 240 seconds. WeChat must be quit first, and WeChat may ask me to confirm
-   sign-in on my phone. The installed WeChat is not modified. Setup also saves
+   up to 150 seconds, and the whole step stops within 240 seconds. WeChat
+   must be quit first, and WeChat may ask me to confirm sign-in on my phone. The installed WeChat is not modified. Setup also saves
    a master secret in master_secrets.json (mode 0600). It opens databases that
    WeChat creates later. Deleting that file stops this, and keys.json keeps
    working." Wait for my yes. After my yes: run
@@ -298,8 +298,9 @@ first, then:
    ```
 
 3. A second WeChat window opens within a few seconds. If it asks, sign in or
-   confirm on your phone. Capture runs for up to 150 seconds, and setup stops within 240 seconds. Setup closes that
-   window, and reopens your normal WeChat if it was open before.
+   confirm on your phone. Capture runs for up to 150 seconds, and setup stops
+   within 240 seconds. Setup closes that window, and reopens your normal
+   WeChat if it was open before.
 
 You should see `{"status": "verified", "recovery_status": "recovered"}`.
 
@@ -454,7 +455,8 @@ exception is the experimental CDN download below, which is off by default.
 
 The bridge never changes the content of WeChat's databases. It opens them
 read-only, even when sending is on. A read-only open can still make SQLite
-create or update the `-wal` and `-shm` companion files beside a database. What else it can do depends on what you turn on. With
+create or update the `-wal` and `-shm` companion files beside a database. What
+else it can do depends on what you turn on. With
 sending on, it can send text messages through the WeChat app (see
 [Send messages (optional)](#send-messages-optional)). With the CDN download
 on, it can fetch a file from Tencent's CDN into the bridge's own private
@@ -506,9 +508,9 @@ threshold more often. To keep these copies out of backups, exclude
 ### Known limitation: leftover key copies
 
 Setup writes an extra copy of the raw database keys to
-`setup/<plan>/captured.json` in the private folder. Versions before 0.3.1 also
-wrote `setup/<plan>/candidates.json`; recovery deletes that file too. Recovery deletes them every time it runs, whatever the capture status,
-and reports `"key_copies_removed": true`. If removal fails, setup still
+`setup/<plan>/captured.json` in the private folder. Versions before 0.3.2 also
+wrote `setup/<plan>/candidates.json`; recovery deletes that file too. Recovery
+deletes them every time it runs, whatever the capture status, and reports `"key_copies_removed": true`. If removal fails, setup still
 reports its status, with `key_copies_removed` set to `false`. Setups run by
 older versions may have left these files behind. Run `setup recover` for that
 plan, or delete them by hand.
@@ -553,7 +555,8 @@ change macOS security settings, and doesn't put any key on a command line or
 in a log. macOS may ask you to allow access to WeChat's app data; allow it.
 
 Be clear on what this means: you're running a modified copy of WeChat under a
-debugger, for up to 150 seconds of capture (the whole step stops within 240 seconds), against your real account data folder. That
+debugger, for up to 150 seconds of capture (the whole step stops within 240
+seconds), against your real account data folder. That
 copy is a full WeChat client. Like any WeChat client, it can write to that
 folder and can sync with WeChat's servers.
 
@@ -626,7 +629,7 @@ only after you ran `enable-send` in a terminal. Run
 `uv run wechat-bridge disable-send` to stop sending; a running server then
 refuses every send. The switch is a file in the state folder, so a program
 that runs as you could still write it or type the phrase into a terminal it
-controls. It isn't a wall against such a program.
+controls. It isn't a boundary against such a program.
 
 You can also send from a terminal:
 `echo "text" | uv run wechat-bridge send-message --conversation-id ID --enable-send`.
