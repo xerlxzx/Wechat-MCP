@@ -977,10 +977,18 @@ class Wechat41Adapter:
         of at least SUM_TABLE_ROWS and create_time*1000 <= sort_seq < create_time*1000 + 1000, as WeChat 4.x message
         tables keep it; a write that changes only create_time is then not seen. Any other table is read whole with
         create_time too (kind "table"). The value does not depend on the plan, so a dropped index only makes the read
-        slower. Each row adds SUM_MODULUS plus a square of its mixed columns modulo SUM_MODULUS, so a row counts even
-        when its value is 0, two changes rarely cancel and no sum overflows. One read transaction holds
-        NEWEST_ROWS_TABLES tables, and one statement as many as fit in SUM_SQL_CHARS; its two integer columns are
-        read as keys (one prepare).
+        slower. One read transaction holds NEWEST_ROWS_TABLES tables, and one statement as many as fit in
+        SUM_SQL_CHARS; its two integer columns are read as keys (one prepare).
+
+        Each row adds m + (v * v) % m, with m = SUM_MODULUS < 2**31 and v the sum of its columns, each first taken
+        % m and times a factor below 2**20, then % m. % always gives an integer: a REAL is cut to a 64-bit integer
+        and a TEXT read as its leading number, or 0, so a damaged value adds what the key statements see of it and
+        never a float. Each column term is below 2**31 * 2**20 = 2**51 in size, the four together below 2**53, so v
+        is exact and below 2**31 in size, v * v below 2**62, and each row adds more than 0 and less than 2**32: the
+        sum stays an exact integer below 2**63 up to 2**31 rows, whatever the values. A row counts even when v is 0,
+        and the square mixes local_id with the other columns, so a swap of values between rows changes the sum.
+        A table whose statement fails is left out of the result, so its head is dropped and read again; only
+        call_timeout is raised.
         """
         m = SUM_MODULUS
         ranges = ATTACHMENT_TYPE_RANGES + " AND " if type_sql == ATTACHMENT_TYPE_SQL else ""
@@ -1006,7 +1014,19 @@ class Wechat41Adapter:
                                     f"FROM {schema.quote_table(name)} WHERE {ranges if kind == 'index' else ''}({type_sql}))")
                         # One statement holds as many tables as fit in SUM_SQL_CHARS.
                         if parts and (name is None or size + len(part) > SUM_SQL_CHARS):
-                            for i, checksum in tx.keys(" UNION ALL ".join(parts), max_rows=len(parts)):
+                            try:
+                                rows = tx.keys(" UNION ALL ".join(parts), max_rows=len(parts))
+                            except BridgeError as error:
+                                if error.code == "call_timeout":
+                                    raise
+                                rows = []
+                                for alone in parts:  # a table whose own statement fails is left out
+                                    try:
+                                        rows += tx.keys(alone, max_rows=1)
+                                    except BridgeError as error:
+                                        if error.code == "call_timeout":
+                                            raise
+                            for i, checksum in rows:
                                 found[batch[i]] = (kinds[i], checksum)
                             parts, size = [], 0
                         if name is not None:

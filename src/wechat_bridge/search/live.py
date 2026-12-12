@@ -738,6 +738,7 @@ class LiveRepository:
             if -negative == unknown:
                 unknown_tables.setdefault(streams[index][0].relative_path, []).append(streams[index][1])
         left = [sum(map(len, unknown_tables.values()))]
+        tried = set()  # (relative path, table) whose newest row and checksum this call read, kept or not
 
         def keys():
             # The top entry leaves the heap only after its table's next key was read, so the heap, opened and
@@ -755,12 +756,16 @@ class LiveRepository:
                         # later in it is index_building: the next call does not open that table again.
                         self._building = self._call
                         newest = heads[schema.relative_path][1]
-                        if table not in newest:
+                        if table not in newest and (schema.relative_path, table) not in tried:
                             # Before the keys, so a row written in between makes the next check open it again.
-                            unread = [t for t in unknown_tables[schema.relative_path] if t not in newest]
+                            unread = [t for t in unknown_tables[schema.relative_path]
+                                      if t not in newest and (schema.relative_path, t) not in tried]
+                            tried.update((schema.relative_path, t) for t in unread)
                             rows = adapter.newest_rows(schema, unread)
                             sums = adapter.attachment_sums(schema, rows, filters.get('type_sql'))
-                            newest.update(rows)  # only with its checksum, so no kept head lacks one after an error
+                            # Only with its checksum, so no kept head lacks one after an error; a table without one
+                            # is read again by the next call.
+                            newest.update((t, rows[t]) for t in sums)
                             heads[schema.relative_path][2].update(sums)
                     found = iter(adapter.message_keys(schema, table, descending=True, start=start, senders=senders, **filters))
                     following = next(found, None)
