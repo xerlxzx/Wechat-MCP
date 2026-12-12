@@ -57,28 +57,31 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 - `get_messages`, `search_messages`, `recent_messages` and `get_context` return
   a compact shape by default: conversation and sender IDs are written once per
   page in the page's `ids` table, under an alias made from the ID (`c` or
-  `u` and its first 6 hex characters, such as `c3e26f7`; longer when two IDs
-  of one page share them), so one alias means the same ID on every page. The
+  `u` and its first 8 hex characters, such as `c3e26f7a1`). An ID has the
+  same alias on every page, except a page where two IDs share those
+  characters; there both aliases get longer. The
   per-item `source` block is left out. `conversation_names` maps each
   conversation alias to its display name, and the page carries
   `content_trust: "untrusted_external"` because those names are external
   text. `detail: "full"` returns the 0.3 shape. Pass full IDs to tools, never
-  aliases.
+  aliases. On the synthetic account a default page of 50 messages is about
+  17.5 KB instead of 42.0 KB in 0.3.2.
 - `list_attachments` and `list_missing_attachments` return a compact page by
   default too. Attachment and message IDs stay whole; null fields and the
   fields that `availability` summarizes (`mapping_provenance`,
   `declared_local`, `verification_status`) are left out; missing items name
   their conversation and sender by alias. `detail: "full"` returns the
-  previous shape.
+  previous shape. On the synthetic account a default page of 50 attachments
+  is about 19.4 KB instead of 24.8 KB in 0.3.2.
 - Every tool error also carries a fixed `message`, and a `fix_command` when a
-  terminal command fixes the state. An error reply is about 55 to 140 bytes
-  larger than in 0.3.2. `send_disabled` names both `wechat-bridge enable-send`
+  terminal command fixes the state. The text of an error reply is about 55 to 160
+  bytes larger than in 0.3.2. `send_disabled` names both `wechat-bridge enable-send`
   and `serve --enable-send`.
 - Every tool argument has a description in the input schema. The schemas no
   longer carry the `title` that the SDK made from each argument name. A rule
   that links two arguments (for example `before` + `after` at most 100) is
   stated at each of them. The `tools/list` reply is about 15.5 KB instead of
-  12.4 KB in 0.3.2; about 1.4 KB of the difference is the `detail` argument.
+  12.4 KB in 0.3.2; about 0.7 KB of the difference is the `detail` argument.
 - Message and attachment IDs are longer than in 0.3 (74 to 92 and 76 to 126
   hex characters instead of 64), so with `detail: "full"` a page of 50
   attachments is about 6% larger than in 0.3.2.
