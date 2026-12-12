@@ -282,3 +282,21 @@ def test_a_tool_error_without_a_setup_step_keeps_its_action(tmp_path):
     leave_active(plan)
     result = asyncio.run(_call(create_server(plan.config), "get_message", {"message_id": "not-an-id"}))
     assert result["next_action"] != "run_setup_recover" and "setup_plan_id" not in result
+
+
+def test_a_failed_marker_write_does_not_swallow_a_kept_signal(tmp_path, handlers, monkeypatch):
+    from wechat_bridge.core.errors import BridgeError
+    from wechat_bridge.setup import capture
+    plan, backend, _ = prepared(tmp_path); backend.running = False
+    write = capture.write_private_json
+
+    def signal_then_fail(path, value):
+        if path.name == "active.json":
+            signal.raise_signal(signal.SIGTERM)
+            raise BridgeError("state_write_failed")
+        write(path, value)
+    monkeypatch.setattr(capture, "write_private_json", signal_then_fail)
+    with pytest.raises(capture.SetupInterrupted):
+        capture.run_capture(plan, backend=backend)
+    assert not (plan.config.state_dir / "setup/active.json").exists() and not plan.copy_path.exists()
+    assert {n: signal.getsignal(n) for n in handlers} == handlers

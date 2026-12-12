@@ -114,7 +114,11 @@ def _run_capture(plan: SetupPlan, *, backend=None, guard: SignalGuard | None = N
     # written is kept, then raised inside the try, so recovery always follows the marker.
     status = "capture_failed"
     guard.defer()
-    write_private_json(plan.config.state_dir / "setup/active.json", {"plan_id": plan.plan_id})
+    try:
+        write_private_json(plan.config.state_dir / "setup/active.json", {"plan_id": plan.plan_id})
+    except BaseException:
+        guard.arm()  # No marker: a kept signal is raised here, with nothing to recover.
+        raise
     try:
         guard.arm()
         update_journal(plan, stage="copy_started")
