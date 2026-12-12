@@ -155,7 +155,8 @@ def test_error_replies_carry_a_fixed_message_and_fix_command(tmp_path):
     assert missing.structured_content == tool_error('message_not_found', 'fix_request')
     assert missing.structured_content['message'] == CODE_MESSAGES['message_not_found']
     assert bad_time.structured_content['message'] == CODE_MESSAGES['invalid_time_range']
-    assert bad_time.structured_content['fix_command'] is None
+    # No command fixes an argument error, so the reply has no fix_command key at all.
+    assert 'fix_command' not in bad_time.structured_content
 
 
 def test_every_action_has_a_message_and_no_fix_command_runs_capture():
@@ -167,6 +168,17 @@ def test_every_action_has_a_message_and_no_fix_command_runs_capture():
     for code, action in ERROR_ACTIONS.items():
         help_ = error_help(code, action)
         assert help_['message'] and len(help_['message']) <= 200
-        assert help_['fix_command'] == ACTION_COMMANDS.get(action)
-    assert error_help('a_code_from_a_newer_version', 'not_an_action') == {
-        'message': ACTION_MESSAGES['stop_and_report'], 'fix_command': None}
+        assert help_.get('fix_command') == ACTION_COMMANDS.get(action) and None not in help_.values()
+    assert error_help('a_code_from_a_newer_version', 'not_an_action') == {'message': ACTION_MESSAGES['stop_and_report']}
+    assert error_help('key_or_format_mismatch', 'run_verify_keys')['fix_command'] == 'wechat-bridge verify-keys'
+
+
+def test_send_disabled_help_names_both_steps_that_turn_sending_on():
+    message = error_help('send_disabled', 'ask_user')['message']
+    assert 'wechat-bridge enable-send' in message and 'serve --enable-send' in message
+
+
+def test_not_found_and_cursor_help_texts_are_short_and_name_the_next_step():
+    assert CODE_MESSAGES['conversation_not_found'] == 'Find the ID again with list_conversations.'
+    assert CODE_MESSAGES['message_not_found'] == 'Find the ID again with get_messages or search_messages.'
+    assert 'exactly as returned' in CODE_MESSAGES['invalid_cursor'] and 'same other arguments' in CODE_MESSAGES['invalid_cursor']

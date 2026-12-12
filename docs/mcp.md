@@ -41,10 +41,11 @@ registration keeps working.
 `serve` starts even when setup is incomplete, for example before `discover`
 has created `config.json`. The client then connects and lists the same
 tools. `status` returns `isError` with the blocking code, its `next_action`,
-`"ready_for_local_queries": false`, the `message` and `fix_command` of the code
-(see [Errors and trust](#errors-and-trust)) and the `environment` from `doctor`. Every
-other tool returns `{"error": "<code>", "next_action": "<action>", "message": "...", "fix_command": ...}`
-(see [Errors and trust](#errors-and-trust)). The
+`"ready_for_local_queries": false`, the `message` and, when one exists, the
+`fix_command` of the code (see [Errors and trust](#errors-and-trust)) and the
+`environment` from `doctor`. Every other tool returns
+`{"error": "<code>", "next_action": "<action>", "message": "..."}`, plus
+`fix_command` when one exists (see [Errors and trust](#errors-and-trust)). The
 server reads `config.json` again on each call, so the tools work as soon as
 setup finishes, without a restart. The server version that the client sees
 comes from the installed package metadata.
@@ -1258,16 +1259,18 @@ would ask for setup give `run_setup_recover` and carry `setup_plan_id`.
 ## Errors and trust
 
 Tool failures return
-`{"error": "<code>", "next_action": "<action>", "message": "<text>", "fix_command": <command or null>}`
-with `isError` set (see [Next action](#next-action)). Some codes add `reason`, one
+`{"error": "<code>", "next_action": "<action>", "message": "<text>"}`, plus
+`"fix_command": "<command>"` when a terminal command fixes the state, with
+`isError` set (see [Next action](#next-action)). Some codes add `reason`, one
 fixed word that never holds a path or private value. `error` and `next_action`
 are the machine-readable contract and do not change. `message` is one or two
-fixed sentences that say what went wrong and what to do, for example
+fixed sentences that say what to do, and what went wrong when the code alone
+does not say it, for example
 `"start and end must be ISO-8601 times with a timezone, for example
 2026-01-31T09:00:00+08:00."`; it never holds a path, a name or a value from
-the call. `fix_command` is the terminal command that fixes the state, or
-`null` when the fix is not a command (change the arguments, wait, or ask the
-person). The commands are `wechat-bridge doctor` (`install_requirements`),
+the call. `fix_command` is the terminal command that fixes the state. The
+key is left out when the fix is not a command (change the arguments, wait, or
+ask the person). The commands are `wechat-bridge doctor` (`install_requirements`),
 `wechat-bridge discover` (`run_discover`), `wechat-bridge verify-keys`
 (`run_verify_keys`) and `wechat-bridge setup recover --plan-id PLAN_ID`
 (`run_setup_recover`). No `fix_command` runs key capture: a capture always

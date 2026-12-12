@@ -45,10 +45,9 @@ def call(tmp_path, calls, monkeypatch=None):
 def test_out_of_bound_or_ill_typed_arguments_are_invalid_arguments_without_echo(tmp_path, name, arguments):
     (is_error, structured, text), = call(tmp_path, [(name, arguments)])
     # Written out by hand, so a change of the wire text fails here and not only in error_help.
-    message = ("An argument is unknown, has the wrong type or is out of range, or an ID is not a full ID. "
-               "A page alias such as c1 or u1 is not an ID: take the full ID from the page's ids table.")
-    assert is_error and structured == {'error': 'invalid_arguments', 'next_action': 'fix_request', 'message': message, 'fix_command': None}
-    assert text == '{"error":"invalid_arguments","next_action":"fix_request","message":"' + message + '","fix_command":null}'
+    message = "An argument is unknown, of the wrong type or out of range. Pass full IDs from the page's ids table, not page aliases such as c1."
+    assert is_error and structured == {'error': 'invalid_arguments', 'next_action': 'fix_request', 'message': message}
+    assert text == '{"error":"invalid_arguments","next_action":"fix_request","message":"' + message + '"}'
 
 
 def test_missing_records_and_bad_cursors_use_stable_error_codes(tmp_path):
