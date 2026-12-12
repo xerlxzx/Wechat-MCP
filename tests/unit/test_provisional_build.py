@@ -511,3 +511,22 @@ def test_status_reports_no_ignored_tables_when_the_source_is_refused(tmp_path, m
     status = ToolService(cfg).status()
     assert (status["source_error"], status["source_error_reason"]) == ("unsupported_build", "new_table")
     assert status["ignored_new_tables"] == {}
+
+
+def test_a_chat_missing_from_session_table_shows_as_unmapped_in_status(tmp_path, monkeypatch):
+    # The documented residual risk: if sessions moved to an ignored table, a new one-to-one chat maps to no
+    # conversation. The build is not refused; status counts the table in coverage.unmapped_message_tables.
+    import hashlib
+    from tests.support.schemas import TABLE
+    from wechat_bridge.mcp.service import ToolService
+    cfg = baseline_case(tmp_path)
+    add_red_tips(cfg)
+    installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
+    assert ToolService(cfg).status()["coverage"]["unmapped_message_tables"] == 0
+    table = "Msg_" + hashlib.md5(b"fictional-carol").hexdigest()
+    with Engine(source(cfg, "message/message_0.db")) as writer:
+        create = writer.run(f"SELECT sql FROM sqlite_master WHERE name='{TABLE}'")[0]["sql"]
+        writer.run(create.replace(TABLE, table, 1))
+    status = ToolService(cfg).status()
+    assert status["source_error"] is None and status["ignored_new_tables"] == {"session/session.db": 1}
+    assert status["coverage"]["unmapped_message_tables"] == 1

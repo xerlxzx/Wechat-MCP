@@ -33,8 +33,9 @@ ADAPTER_VERSION = "wechat-4.1.15-4.2.0-270102-270135-270348-v5"
 SUPPORTED_BUILDS = frozenset(SUPPORTED_RELEASES)
 # A build missing from SUPPORTED_RELEASES is accepted provisionally only when its
 # version is 4.x.y, the strict checks in select_adapter pass with parse_status
-# ok, every table name in the required databases and every interpreted table
-# shape already appear in the schemas recorded by the last successful open. The
+# ok, every table name in the required databases (except an ignored table, see
+# IGNORABLE_TABLE_DATABASES) and every interpreted table shape already appear in
+# the schemas recorded by the last successful open. The
 # check runs on every open; nothing records a build as accepted. Setup and
 # schema failures on that path become unsupported_build (PROVISIONAL_REFUSALS).
 PROVISIONAL_VERSION = re.compile(r"4\.[0-9]{1,4}\.[0-9]{1,4}")
