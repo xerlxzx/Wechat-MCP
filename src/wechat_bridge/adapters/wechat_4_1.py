@@ -871,6 +871,11 @@ class Wechat41Adapter:
         if type_sql is not None:
             where.append("(" + type_sql + ")")
         invalid = lower is None and upper is None and (start is None or start == NO_TIME or descending)
+        if invalid and not descending:
+            # Ascending, invalid times come first and then every valid time (a start of NO_TIME bounds nothing):
+            # one statement per batch reads both, so the table is scanned once, not once per stream.
+            yield from self._ascending_keys(schema, table, where, params, batch_size)
+            return
         streams = [self._valid_keys, self._invalid_keys] if descending else [self._invalid_keys, self._valid_keys]
         for stream in streams:
             if stream == self._invalid_keys and not invalid:
@@ -902,6 +907,33 @@ class Wechat41Adapter:
                 if len(rows) < batch_size:
                     return
                 position = (rows[-1]["create_time"], rows[-1]["local_id"])
+
+    def _ascending_keys(self, schema, table, where, params, batch_size):
+        """The ascending keys of _invalid_keys then _valid_keys, unbounded, in the same order: one scan per batch."""
+        position = None
+        quoted = schema.quote_table(table)
+        order = f" ORDER BY {TIME_VALID},CASE WHEN {TIME_VALID} THEN create_time END,local_id LIMIT ?"
+        with self._open(schema.relative_path) as reader:
+            while True:
+                clauses, arguments = list(where), list(params)
+                if position is not None and position[0] == NO_TIME:
+                    clauses.append(f"((NOT {TIME_VALID} AND local_id>?) OR {TIME_VALID})"); arguments.append(position[1])
+                elif position is not None:
+                    clauses.append(f"({TIME_VALID} AND (create_time>? OR (create_time=? AND local_id>?)))")
+                    arguments += [position[0], position[0], position[1]]
+                with reader.transaction() as tx:
+                    rows = tx.query(f"SELECT {TIME_VALID} AS valid,create_time,local_id FROM " + quoted
+                                    + (" WHERE " + " AND ".join(clauses) if clauses else "") + order,
+                                    (*arguments, batch_size), max_rows=batch_size)
+                    self.observations[schema.database_id] = now_utc()
+                for row in rows:
+                    if type(row["local_id"]) is not int:
+                        raise BridgeError("source_identity_invalid")
+                    yield (row["create_time"] if row["valid"] else NO_TIME), row["local_id"]
+                if len(rows) < batch_size:
+                    return
+                last = rows[-1]
+                position = (last["create_time"] if last["valid"] else NO_TIME, last["local_id"])
 
     def _invalid_keys(self, schema, table, where, params, descending, start, lower, upper, batch_size):
         later, order = ("<", "DESC") if descending else (">", "ASC")
