@@ -69,6 +69,7 @@ orchestrate:
 | `core/serialize.py` | The single compact JSON encoding for MCP text. |
 | `core/clock.py` | UTC ISO-8601 timestamps. |
 | `core/switches.py` | The typed terminal confirmation for `enable-send` and `ui-automation on`, and the `enable-send` switch that `serve --enable-send` reads. Imports nothing from `send/`. |
+| `core/ui_switch.py` | The saved state of the UI automation helper (on or off, and the mode). Read by the status tool and `ax_fetch.py`; `ui_automation.py` writes it. |
 
 ## Dependency direction
 
@@ -78,7 +79,7 @@ The intended layering (module-level imports follow it):
 foundation = core/ (config, errors, next_action, clock, validate, serialize, limits)
   ← source ← adapters ← search ← mcp
                       ← attachments (also imported by search, mcp, proof)
-  source ← setup
+  source ← setup ← environment (doctor and next-action helpers; imported by mcp and cli)
   source, adapters ← send
 ```
 
@@ -87,9 +88,10 @@ Known exceptions, all function-local imports:
 | Import | Reason |
 | --- | --- |
 | `adapters/wechat_4_1.py` → `attachments.mapping` | Attachment references are derived while adapting messages; `attachments.mapping` itself imports `adapters.identity` and `adapters.wire`. |
-| `mcp/service.py` → `cli.doctor` | `status()` reuses the CLI's environment report. |
 | `send/recipient.py` → `search.live` | The recipient check reads contacts and conversations through the live layer and its caches. |
 | `mcp/server.py` → `send.tool` | Only with `enable_send` and the `enable-send` switch on, so a default server never imports the send package. |
+
+The top-level modules (`cli`, `environment`, `ui_automation`, `ax_fetch`, `offspace`, `macos_ax`, `proof`, `legacy_archive`) have their own import rules in `tests/unit/test_layering.py`. No package imports `cli`, `ui_automation` or `ax_fetch`, and the top-level modules have no import cycle.
 
 Add no new upward imports. Move shared code down a layer.
 

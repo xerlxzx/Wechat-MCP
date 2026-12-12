@@ -13,15 +13,26 @@ ALLOWED = {
     "adapters": {"core", "source"},
     "attachments": {"core", "source", "adapters"},
     "search": {"core", "source", "adapters", "attachments"},
-    "mcp": {"core", "source", "adapters", "attachments", "search"},
+    "mcp": {"core", "source", "adapters", "attachments", "search", "environment"},
     "setup": {"core", "source"},
     "send": {"core", "source", "adapters"},
 }
 # Documented function-local exceptions: (importing module, imported package or module).
 LOCAL_EXCEPTIONS = {
-    ("adapters/wechat_4_1.py", "attachments"), ("mcp/service.py", "cli"), ("mcp/server.py", "send"),
+    ("adapters/wechat_4_1.py", "attachments"), ("mcp/server.py", "send"),
     ("send/recipient.py", "search"),
 }
+# Top-level modules: what each may import at module level, and what more it may import inside a function.
+TOP_LEVEL = {
+    "environment": ({"core", "source", "setup"}, set()),
+    "macos_ax": (set(), set()),
+    "offspace": ({"core"}, {"macos_ax"}),
+    "legacy_archive": ({"core"}, set()),
+    "proof": ({"core", "adapters", "attachments"}, set()),
+    "ui_automation": ({"core"}, {"search", "send", "offspace", "ax_fetch"}),
+    "ax_fetch": ({"core", "offspace"}, {"attachments", "search", "send", "mcp"}),
+}
+TOP_NAMES = {*TOP_LEVEL, "cli"}
 
 
 def imports(path):
@@ -55,7 +66,7 @@ def test_module_level_imports_follow_the_documented_layering():
     violations = []
     for path, package, rel in sources():
         for target, is_local in imports(path):
-            if is_local or target == package or target not in (*ALLOWED, "cli", "proof"):
+            if is_local or target == package or target not in (*ALLOWED, *TOP_NAMES):
                 continue
             if target not in ALLOWED[package]:
                 violations.append(f"{rel} -> {target}")
@@ -66,9 +77,56 @@ def test_function_local_upward_imports_are_only_the_documented_exceptions():
     seen = set()
     for path, package, rel in sources():
         for target, is_local in imports(path):
-            if is_local and target != package and target not in ALLOWED[package] and target in (*ALLOWED, "cli", "proof"):
+            if is_local and target != package and target not in ALLOWED[package] and target in (*ALLOWED, *TOP_NAMES):
                 seen.add((rel, target))
     assert seen <= LOCAL_EXCEPTIONS, sorted(seen - LOCAL_EXCEPTIONS)
+
+
+def top_level_modules():
+    for name in sorted(TOP_LEVEL):
+        yield name, PACKAGE / f"{name}.py"
+
+
+def test_top_level_modules_follow_their_import_rules():
+    violations = []
+    for name, path in top_level_modules():
+        module_level, function_local = TOP_LEVEL[name]
+        for target, is_local in imports(path):
+            if target == name or target in module_level or (is_local and target in function_local):
+                continue
+            violations.append(f"{name}.py -> {target}{' (function-local)' if is_local else ''}")
+    assert violations == []
+
+
+def test_top_level_module_table_lists_every_top_level_module():
+    assert {p.stem for p in PACKAGE.glob("*.py")} - {"__init__"} == TOP_NAMES
+
+
+def test_packages_import_no_top_level_module_except_environment():
+    violations = []
+    for path, package, rel in sources():
+        for target, _ in imports(path):
+            if target in TOP_NAMES and not (target == "environment" and package == "mcp"):
+                violations.append(f"{rel} -> {target}")
+    assert violations == []
+
+
+def test_top_level_modules_have_no_import_cycle():
+    graph = {name: {t for t, _ in imports(path) if t in TOP_LEVEL and t != name} for name, path in top_level_modules()}
+    visiting, done = [], set()
+
+    def visit(node):
+        assert node not in visiting, f"import cycle: {' -> '.join([*visiting, node])}"
+        if node in done:
+            return
+        visiting.append(node)
+        for nxt in sorted(graph[node]):
+            visit(nxt)
+        visiting.pop()
+        done.add(node)
+
+    for node in graph:
+        visit(node)
 
 
 def test_foundation_imports_nothing_above_it():
