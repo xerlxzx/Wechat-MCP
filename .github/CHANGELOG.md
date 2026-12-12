@@ -6,65 +6,25 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## [Unreleased]
 
-## [0.3.2] - 2026-12-12
-
-This release hardens the bridge. It closes a `sql` denial of service, puts
-the `sql` tool and sending behind explicit switches, makes setup safe to
-interrupt, and makes several silent gaps visible. It is still experimental.
-
-### Upgrading from 0.3.1
-
-- The `sql` MCP tool is off by default. Start the server with
-  `serve --enable-sql` to list it. The `sql` CLI command is unchanged.
-- `serve --enable-send` lists `send_message` only after
-  `wechat-bridge enable-send` has been run once in a terminal. Existing
-  setups that send must run it once.
-- `ui-automation on` now asks for a typed phrase in a terminal.
-
-### Added
-
-- `wechat-bridge enable-send` and `disable-send`. The switch is a private
-  0600 file in the state folder. Every send checks it again, so
-  `disable-send` also stops a running server (`send_disabled`). The switch is
-  not a boundary against another program that runs as the same user.
-- `doctor` reports `setup_supported` and `setup_support_note` for the
-  installed WeChat build, and `setup_recovery_required` with
-  `setup_plan_id` while a setup plan waits for recovery.
-- Tool results carry `provisional: true` when they are read through a WeChat
-  build that is not on the supported list.
-- `get_attachment` takes `expected_sha256`. A paged read whose bytes no longer
-  match returns `source_changed`.
-- Search pages carry `unmapped_message_tables: true` when a message table has
-  no known conversation, and the diagnostic `search_candidate_ambiguous` when
-  two candidates from different shards share an ID.
-- `status` reports `sql.enabled`, and `status.send` reports `serve_flag` and
-  `turned_on`.
-- The CDN download result has a `quarantine` field.
-- A macOS test workflow for GitHub Actions.
-- New error codes: `inventory_missing`, `invalid_inventory`,
-  `send_enable_requires_terminal`, `send_enable_cancelled`,
-  `ui_automation_enable_requires_terminal`, `ui_automation_enable_cancelled`.
-- `download_from_cdn` can return `attachment_already_local` and
-  `unsupported_representation`, and `reveal` can return `ui_element_ambiguous`
-  with the reason `chat_name_unsafe` or `chat_name_ambiguous`.
-
 ### Changed
 
-- The `sql` MCP tool is off by default (`serve --enable-sql`).
-- Each `sql` statement runs in a child process that is stopped at the 5 s
-  deadline, with a 256 MiB SQLite memory limit. The keys reach the child over
-  a pipe only.
-- `list_missing_attachments` no longer names commands that drive WeChat; it
-  points to the docs instead.
-- `next_action` in `doctor` and `status`: `run_setup_recover` now comes before
-  every other action, and `wait_for_project_update` can come before
-  `run_discover`.
-- A successful `verify-keys` or `setup run` on a listed build records the
-  schema baseline, so an automatic WeChat update before the first tool call is
-  checked against it instead of being refused with `no_baseline`.
-- The development dependencies include `pytest-xdist` (MIT), so the full
-  suite can run on all CPU cores with `uv run pytest -q -n auto`. On an
-  8-core Mac this cut a full run from about 110 to about 35 seconds.
+- Message and attachment IDs are self-locating: a lookup by ID reads one row
+  and no ID index is built. Every message and attachment ID changes once. An
+  ID from 0.3 returns `invalid_id` with the reason `id_from_older_version`,
+  and a 0.3 cursor that holds such an ID returns `cursor_expired`. Read the
+  IDs again after the upgrade.
+- `list_attachments` lists the newest message first, then attachment ID. Its
+  first page no longer waits for an index build. On the synthetic account the
+  first page took 1.5 s instead of 5.0 s, a lookup by attachment ID 0.35 s
+  instead of 4.9 s, and 40 pages 3.7 s instead of 8.2 s.
+- `get_messages`, `search_messages`, `recent_messages` and `get_context` return
+  a compact shape by default: conversation and sender IDs are written once per
+  page under short aliases (`c1`, `u1`) in the page's `ids` table, and the
+  per-item `source` block is left out. `detail: "full"` returns the 0.3
+  shape. Pass full IDs to tools, never aliases.
+- Every tool error also carries a fixed `message` and a `fix_command`.
+- Every tool argument has a description in the input schema.
+- `list_moments` returns 20 posts per page by default instead of 50.
 - The server keeps one live source open for the whole process instead of
   opening it again for every call. Before each call it checks the database
   files, the saved keys, the private state, the installed build and the schema
@@ -138,6 +98,70 @@ interrupt, and makes several silent gaps visible. It is still experimental.
   oldest-first page of a large chat 51 ms instead of 72 ms, the first
   attachment list 5.3 s instead of 7.2 s, and the peak memory of the server
   was 10 to 17 MB lower.
+
+### Fixed
+
+- An image without a valid time no longer makes attachment lists fail.
+
+## [0.3.2] - 2026-12-12
+
+This release hardens the bridge. It closes a `sql` denial of service, puts
+the `sql` tool and sending behind explicit switches, makes setup safe to
+interrupt, and makes several silent gaps visible. It is still experimental.
+
+### Upgrading from 0.3.1
+
+- The `sql` MCP tool is off by default. Start the server with
+  `serve --enable-sql` to list it. The `sql` CLI command is unchanged.
+- `serve --enable-send` lists `send_message` only after
+  `wechat-bridge enable-send` has been run once in a terminal. Existing
+  setups that send must run it once.
+- `ui-automation on` now asks for a typed phrase in a terminal.
+
+### Added
+
+- `wechat-bridge enable-send` and `disable-send`. The switch is a private
+  0600 file in the state folder. Every send checks it again, so
+  `disable-send` also stops a running server (`send_disabled`). The switch is
+  not a boundary against another program that runs as the same user.
+- `doctor` reports `setup_supported` and `setup_support_note` for the
+  installed WeChat build, and `setup_recovery_required` with
+  `setup_plan_id` while a setup plan waits for recovery.
+- Tool results carry `provisional: true` when they are read through a WeChat
+  build that is not on the supported list.
+- `get_attachment` takes `expected_sha256`. A paged read whose bytes no longer
+  match returns `source_changed`.
+- Search pages carry `unmapped_message_tables: true` when a message table has
+  no known conversation, and the diagnostic `search_candidate_ambiguous` when
+  two candidates from different shards share an ID.
+- `status` reports `sql.enabled`, and `status.send` reports `serve_flag` and
+  `turned_on`.
+- The CDN download result has a `quarantine` field.
+- A macOS test workflow for GitHub Actions.
+- New error codes: `inventory_missing`, `invalid_inventory`,
+  `send_enable_requires_terminal`, `send_enable_cancelled`,
+  `ui_automation_enable_requires_terminal`, `ui_automation_enable_cancelled`.
+- `download_from_cdn` can return `attachment_already_local` and
+  `unsupported_representation`, and `reveal` can return `ui_element_ambiguous`
+  with the reason `chat_name_unsafe` or `chat_name_ambiguous`.
+
+### Changed
+
+- The `sql` MCP tool is off by default (`serve --enable-sql`).
+- Each `sql` statement runs in a child process that is stopped at the 5 s
+  deadline, with a 256 MiB SQLite memory limit. The keys reach the child over
+  a pipe only.
+- `list_missing_attachments` no longer names commands that drive WeChat; it
+  points to the docs instead.
+- `next_action` in `doctor` and `status`: `run_setup_recover` now comes before
+  every other action, and `wait_for_project_update` can come before
+  `run_discover`.
+- A successful `verify-keys` or `setup run` on a listed build records the
+  schema baseline, so an automatic WeChat update before the first tool call is
+  checked against it instead of being refused with `no_baseline`.
+- The development dependencies include `pytest-xdist` (MIT), so the full
+  suite can run on all CPU cores with `uv run pytest -q -n auto`. On an
+  8-core Mac this cut a full run from about 110 to about 35 seconds.
 
 ### Fixed
 
