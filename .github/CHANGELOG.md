@@ -42,6 +42,9 @@ interrupt, and makes several silent gaps visible. It is still experimental.
 - New error codes: `inventory_missing`, `invalid_inventory`,
   `send_enable_requires_terminal`, `send_enable_cancelled`,
   `ui_automation_enable_requires_terminal`, `ui_automation_enable_cancelled`.
+- `download_from_cdn` can return `attachment_already_local` and
+  `unsupported_representation`, and `reveal` can return `ui_element_ambiguous`
+  with the reason `chat_name_unsafe` or `chat_name_ambiguous`.
 
 ### Changed
 
@@ -51,6 +54,9 @@ interrupt, and makes several silent gaps visible. It is still experimental.
   a pipe only.
 - `list_missing_attachments` no longer names commands that drive WeChat; it
   points to the docs instead.
+- `next_action` in `doctor` and `status`: `run_setup_recover` now comes before
+  every other action, and `wait_for_project_update` can come before
+  `run_discover`.
 - A successful `verify-keys` or `setup run` on a listed build records the
   schema baseline, so an automatic WeChat update before the first tool call is
   checked against it instead of being refused with `no_baseline`.
