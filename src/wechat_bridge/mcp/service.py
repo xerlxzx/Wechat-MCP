@@ -275,10 +275,8 @@ class ToolService:
         """Originals that are not on this Mac, plus how to get each one: open it in WeChat, then call again."""
         result = self.queries.list_missing_attachments(conversation_id, kind=kind, limit=limit, cursor=cursor)
         return result | {'how_to_get': 'Open each item in WeChat on this Mac (conversation, then the message at its time) so WeChat downloads it; the next call then finds it.',
-                         'open_in_wechat': ui_automation_status(self.config) | {
-                                            'command': 'wechat-bridge reveal MESSAGE_ID',
-                                            'fetch_command': 'wechat-bridge fetch ATTACHMENT_ID',
-                                            'toggle': 'wechat-bridge ui-automation on|off [--mode background|focus|offspace]'}}
+                         # The helper's state only: the commands that drive WeChat are for the person, in docs/mcp.md.
+                         'open_in_wechat': ui_automation_status(self.config) | {'docs': 'docs/mcp.md#opening-a-missing-file-in-wechat'}}
 
     def cdn_download(self, attachment_id: str, *, output_dir=None) -> dict:
         """EXPERIMENTAL, untested: download one missing original from the CDN as a new private file.

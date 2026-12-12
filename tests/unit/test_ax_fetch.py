@@ -576,11 +576,14 @@ def test_cli_probe_chat_needs_the_switch(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["error"] == "ui_automation_disabled"
 
 
-def test_missing_attachments_name_the_fetch_command(tmp_path):
+def test_missing_attachments_name_no_command(tmp_path):
+    """The read-only result gives the helper state and a docs pointer, never a command that drives WeChat."""
     case, _, _ = fetch_case(tmp_path)
     from wechat_bridge.mcp.service import ToolService
     result = ToolService(case.config).missing_attachments()
-    assert result["open_in_wechat"]["fetch_command"] == "wechat-bridge fetch ATTACHMENT_ID"
+    assert result["open_in_wechat"] == {"enabled": True, "mode": "offspace",
+                                        "docs": "docs/mcp.md#opening-a-missing-file-in-wechat"}
+    assert "wechat-bridge" not in json.dumps(result)
 
 
 def test_a_file_that_the_databases_declare_missing_is_confirmed_when_wechat_records_it(tmp_path):
