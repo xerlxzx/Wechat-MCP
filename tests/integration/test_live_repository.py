@@ -417,6 +417,33 @@ def test_attachment_index_progress_survives_call_timeouts_across_shards(tmp_path
         assert error is None and ref.attachment_id == item["attachment_id"]
 
 
+def test_a_call_that_built_the_attachment_index_past_the_soft_deadline_leaves_the_page_to_the_next(tmp_path, monkeypatch):
+    from wechat_bridge.search import live
+    _, repository = live_case(tmp_path, monkeypatch)
+    expected, _ = pages(repository.list_attachments, limit=50)
+    _, cold = live_case(tmp_path / "cold", monkeypatch)
+    late = []
+    real = cold._attachment_index
+
+    def slow_index(*args, **kwargs):
+        found = real(*args, **kwargs)
+        late.append(True)  # the build used up the soft budget of this call
+        return found
+    cold._attachment_index = slow_index
+    monkeypatch.setattr(live.budget, "soft_expired", lambda: bool(late))
+    decoded = []
+    real_refs = cold._refs_at
+    cold._refs_at = lambda *args: decoded.append(True) or real_refs(*args)
+    assert code(lambda: cold.list_attachments(limit=50)).code == "index_building"
+    assert not decoded and "attachments:message/message_0.db" in cold._caches
+    # The next call has the index, so it decodes a page even past the soft deadline.
+    result = cold.list_attachments(limit=50)
+    assert decoded and result["items"]
+    late.clear()
+    items, _ = pages(cold.list_attachments, limit=50)
+    assert without_times(items) == without_times(expected)
+
+
 def test_attachments_of_a_table_mapped_later_are_listed_without_a_rebuild(tmp_path, monkeypatch):
     from tests.support.schemas import TABLE as ROOM_TABLE
     _, repository = live_case(tmp_path, monkeypatch)

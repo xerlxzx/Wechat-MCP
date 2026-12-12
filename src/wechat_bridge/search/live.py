@@ -1329,7 +1329,13 @@ class LiveRepository:
                 message = self._find_message(adapter, people, message_id)
                 refs = sorted((r for r in adapter.attachment_refs(message) if wanted(r)), key=lambda r: r.attachment_id)[:limit + 1]
             else:
+                kept = {k: v for k, v in self._caches.items() if k.startswith('attachments:')}
                 shards = self._attachment_index(adapter, people)
+                if budget.soft_expired() and any(kept.get('attachments:' + r) is not rows for r, rows in shards.items()):
+                    # This call built the index and has no time left to decode a page: the next call pages
+                    # from the kept index at once, instead of this one ending at the hard deadline.
+                    self._keep_hardlinks(adapter, hardlinks)
+                    raise BridgeError('index_building')
                 refs = []
                 start = 0
                 if last:
