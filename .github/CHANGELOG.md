@@ -6,11 +6,95 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## [Unreleased]
 
+This release hardens the bridge. It closes a `sql` denial of service, puts
+the `sql` tool and sending behind explicit switches, makes setup safe to
+interrupt, and makes several silent gaps visible. It is still experimental.
+
+### Upgrading from 0.3.1
+
+- The `sql` MCP tool is off by default. Start the server with
+  `serve --enable-sql` to list it. The `sql` CLI command is unchanged.
+- `serve --enable-send` lists `send_message` only after
+  `wechat-bridge enable-send` has been run once in a terminal. Existing
+  setups that send must run it once.
+- `ui-automation on` now asks for a typed phrase in a terminal.
+
+### Added
+
+- `wechat-bridge enable-send` and `disable-send`. The switch is a private
+  0600 file in the state folder. Every send checks it again, so
+  `disable-send` also stops a running server (`send_disabled`). The switch is
+  not a boundary against another program that runs as the same user.
+- `doctor` reports `setup_supported` and `setup_support_note` for the
+  installed WeChat build, and `setup_recovery_required` with
+  `setup_plan_id` while a setup plan waits for recovery.
+- Tool results carry `provisional: true` when they are read through a WeChat
+  build that is not on the supported list.
+- `get_attachment` takes `expected_sha256`. A paged read whose bytes no longer
+  match returns `source_changed`.
+- Search pages carry `unmapped_message_tables: true` when a message table has
+  no known conversation, and the diagnostic `search_candidate_ambiguous` when
+  two candidates from different shards share an ID.
+- `status` reports `sql.enabled`, and `status.send` reports `serve_flag` and
+  `turned_on`.
+- The CDN download result has a `quarantine` field.
+- A macOS test workflow for GitHub Actions.
+- New error codes: `inventory_missing`, `invalid_inventory`,
+  `send_enable_requires_terminal`, `send_enable_cancelled`,
+  `ui_automation_enable_requires_terminal`, `ui_automation_enable_cancelled`.
+
 ### Changed
 
+- The `sql` MCP tool is off by default (`serve --enable-sql`).
+- Each `sql` statement runs in a child process that is stopped at the 5 s
+  deadline, with a 256 MiB SQLite memory limit. The keys reach the child over
+  a pipe only.
+- `list_missing_attachments` no longer names commands that drive WeChat; it
+  points to the docs instead.
+- A successful `verify-keys` or `setup run` on a listed build records the
+  schema baseline, so an automatic WeChat update before the first tool call is
+  checked against it instead of being refused with `no_baseline`.
 - The development dependencies include `pytest-xdist` (MIT), so the full
   suite can run on all CPU cores with `uv run pytest -q -n auto`. On an
   8-core Mac this cut a full run from about 110 to about 35 seconds.
+
+### Fixed
+
+- Setup works when the Mac uses a Chinese or another non-English language.
+  The process identity check reads `ps` in the C locale and waits briefly for
+  the launched copy.
+- SIGTERM, SIGHUP or SIGINT during `setup run` (for example a closed
+  terminal) now runs recovery, which removes the key copies and the re-signed
+  app copy. `doctor`, `verify-keys`, `status`, tool errors and interrupted
+  commands name the plan to recover (`run_setup_recover`, `setup_plan_id`).
+- A missing or damaged `inventory.json` is refused while `keys.json`,
+  `master_secrets.json` or `identity.json` exists. Before, the bridge created
+  a new account ID, and every ID changed.
+- Setup no longer writes `candidates.json`, an extra copy of the captured
+  keys. Recovery still deletes an old one.
+- `send_message` returns `sent` only when exactly one new bubble with the text
+  is last in the chat, after the earlier last bubble. Any other change gives
+  `unconfirmed`.
+- Look-alike recipient names (Cyrillic or Greek letters, blank characters,
+  private-use and unassigned characters) are refused or counted as ambiguous.
+- Refusals after WeChat is brought to the front are logged and count toward
+  the hourly send limit.
+- `reveal` refuses an unsafe or shared chat name, as `fetch` does.
+- Ranked search no longer misses a message written at a reused text index
+  row.
+- The `voice` and `video` type filters now match.
+- The CDN download starts only when the original is really missing, writes
+  through a synced temporary file, marks each file with
+  `com.apple.quarantine`, works on volumes without hard links (exFAT), and
+  removes stale temporary files. A thumbnail ID no longer downloads the
+  original.
+
+### Security
+
+- One `sql` call can no longer run past its 5 s limit or use unbounded memory
+  (it could before, and it blocked every other tool meanwhile).
+- `send_message` needs a switch that only a terminal can turn on, in addition
+  to the server flag.
 
 ## [0.3.1] - 2026-12-12
 
