@@ -18,7 +18,7 @@ refresh and `serve` use the keys already saved in `<state-dir>/keys.json`. Run
 Two read-only commands give most answers:
 
 ```sh
-uv run wechat-bridge doctor          # environment, WeChat version and build
+uv run wechat-bridge doctor          # environment, WeChat version and build, setup_supported
 uv run wechat-bridge verify-keys     # which databases have a working key
 ```
 
@@ -65,6 +65,7 @@ each word.
 | `source_version_unavailable` | The bridge could not read `/Applications/WeChat.app/Contents/Info.plist`. | Check that WeChat is installed in `/Applications`, then run `doctor`. |
 | `unsupported_schema` | The database layout differs from the tested build. | Run `inspect-schema` and report the code. Do not run setup. |
 | `setup_prerequisites_missing` | The Mac is not arm64, or the command runs as root. | Run `setup prepare` as your normal user on an Apple silicon Mac. |
+| `doctor` shows `"setup_supported": false` and `next_action` `wait_for_project_update` | No keys are saved, and setup does not accept the installed WeChat build. | Do not run setup and do not downgrade. Wait for a project update. |
 | `setup_build_unvalidated` | `setup prepare` or `setup run` found a WeChat build other than 4.1.15 build 270102 or 270135. Setup capture is not validated on it (4.2.0 build 270348 included). Nothing was copied or launched. | Do not retry and do not downgrade. Existing keys stay. Wait for a project update. |
 | `setup_command_failed` | An Apple tool (`lldb`, `codesign` on the installed app, or the system `python3`) failed. | Run `xcode-select --install`, then start again from `setup prepare`. |
 | `status: setup_copy_failed` | `ditto` could not copy the app, most often because the disk is full. | Free disk space, then run `setup prepare` and `setup run` again. |

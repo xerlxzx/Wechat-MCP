@@ -53,6 +53,12 @@ def fingerprint(inventory: Inventory) -> str:
     return hashlib.sha256(json.dumps([inventory.account_id, rows], sort_keys=True).encode()).hexdigest()
 
 
+def setup_validated(build, version) -> bool:
+    """True only for a setup-validated build paired with its exact version string."""
+    return (isinstance(build, str) and isinstance(version, str) and build in SETUP_VALIDATED_BUILDS
+            and SUPPORTED_RELEASES.get(build) == version)
+
+
 def require_validated_build(app_path: Path, unvalidated_build: str | None = None):
     """Refuse setup unless the app's Info.plist names a setup-validated build and its exact version.
 
@@ -68,7 +74,7 @@ def require_validated_build(app_path: Path, unvalidated_build: str | None = None
                 or not UNVALIDATED_VERSION.fullmatch(version)):
             raise BridgeError("unvalidated_build_mismatch")
         return
-    if build not in SETUP_VALIDATED_BUILDS or SUPPORTED_RELEASES.get(build) != version:
+    if not setup_validated(build, version):
         raise BridgeError("setup_build_unvalidated")
 
 

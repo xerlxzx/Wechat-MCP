@@ -182,8 +182,8 @@ def for_error(code: str, *, setup_allowed: bool | None = None, reason: str | Non
 def for_state(*, requirements_met: bool = True, configured: bool = True, key_error: str | None = None,
               setup_allowed: bool | None = None, source_error: str | None = None,
               setup_active: bool = False) -> str:
-    """The first blocking step, in pipeline order: an unrecovered setup plan, requirements, config, keys,
-    then the source open.
+    """The first blocking step, in pipeline order: an unrecovered setup plan, requirements, a capture that
+    setup refuses on this build, config, keys, then the source open.
 
     None means unknown and never blocks. Shared by doctor, verify-keys and the status tool.
     """
@@ -192,6 +192,9 @@ def for_state(*, requirements_met: bool = True, configured: bool = True, key_err
         return "run_setup_recover"
     if not requirements_met:
         return "install_requirements"
+    if key_error and setup_allowed is False and for_error(key_error) == "ask_user_consent_for_setup":
+        # Only a capture can add the keys, and setup refuses this build: say so before discover.
+        return "wait_for_project_update"
     if not configured:
         return "run_discover"
     for code in (key_error, source_error):

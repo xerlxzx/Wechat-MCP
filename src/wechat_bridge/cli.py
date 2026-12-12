@@ -35,17 +35,25 @@ def doctor(state_dir: Path) -> dict:
     else:
         result["wechat_version"] = version
         result["wechat_build"] = build
+    # Known before any install or capture work: whether `setup run` accepts this build.
+    result["setup_supported"] = setup_allowed(result)
+    if result["setup_supported"] is False:
+        result["setup_support_note"] = SETUP_UNSUPPORTED_NOTE
     return result
+
+
+# A fixed sentence for the person; it names no command, so an agent is not led to the owner's override.
+SETUP_UNSUPPORTED_NOTE = ("Key capture (setup) is not validated on this WeChat build. Saved keys keep working. "
+                          "A first setup waits for a project update; docs/setup.md describes the owner-only test.")
 
 
 def setup_allowed(environment: dict) -> bool | None:
     """Whether the installed WeChat build is validated for key capture; None when WeChat is missing."""
-    from .setup.prepare import SETUP_VALIDATED_BUILDS
-    from .source.release import SUPPORTED_RELEASES
+    from .setup.prepare import setup_validated
     build = environment.get("wechat_build")
     if not isinstance(build, str):
         return None
-    return build in SETUP_VALIDATED_BUILDS and SUPPORTED_RELEASES.get(build) == environment.get("wechat_version")
+    return setup_validated(build, environment.get("wechat_version"))
 
 
 def _requirements_met(environment: dict) -> bool:

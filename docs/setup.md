@@ -58,12 +58,20 @@ shard, so it differs between accounts (see [compatibility.md](compatibility.md))
 | `unsupported_build` | Do not run setup. The installed build is not supported yet. Setup cannot fix this. |
 | WeChat 4.2.0 build 270348, or any build other than 4.1.15 build 270102 or 270135 | Do not run setup. Setup refuses it with `setup_build_unvalidated`, also when `setup_required` or `key_coverage_incomplete` appears. |
 
+Run `doctor` first. It prints `setup_supported`: `true` when setup accepts the
+installed build, `false` when it refuses it, and `null` when WeChat is not
+installed. With `false` it adds `setup_support_note`. When no `keys.json`
+exists and `setup_supported` is `false`, `doctor` gives `next_action`
+`wait_for_project_update` before it asks for `discover`, so nobody does the
+later steps for nothing. Saved keys keep the normal order, because the tools
+can still read with them.
+
 ## Prerequisites
 
 | Requirement | Check |
 | --- | --- |
 | Apple silicon Mac, macOS, not running as root | `uname -m` prints `arm64` |
-| WeChat 4.1.15 build 270102 or 270135 at `/Applications/WeChat.app`, signed in on this Mac | `uv run wechat-bridge doctor` shows `wechat_version` and `wechat_build` |
+| WeChat 4.1.15 build 270102 or 270135 at `/Applications/WeChat.app`, signed in on this Mac | `uv run wechat-bridge doctor` shows `wechat_version`, `wechat_build` and `"setup_supported": true` |
 | Apple Command Line Tools (provide `/usr/bin/lldb` and a `/usr/bin/python3` that imports `lldb`) | `xcode-select -p` prints a path; install with `xcode-select --install` |
 | SQLCipher native library (Homebrew `sqlcipher`, or built with `scripts/build_sqlcipher.py`) | `doctor` shows `"sqlcipher_available": true` |
 | Project environment | `uv sync --locked` (installs Python 3.14 if missing; `requires-python` is `>=3.14,<3.15`) |
