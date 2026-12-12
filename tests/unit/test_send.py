@@ -269,6 +269,50 @@ def test_an_identical_text_sent_again_is_confirmed_by_the_extra_bubble(tmp_path)
     assert sender.send(CONV, 'Alice', 'hi')['state'] == 'sent'
 
 
+class NoSend(Fake):
+    """The press sends nothing, the composer empties anyway, and other bubbles arrive."""
+    def __init__(self, arriving, **kwargs):
+        super().__init__(**kwargs)
+        self.arriving = arriving
+    def click_send(self, pid, name, kind, text):
+        self.calls.append('click')
+        self.composer = ''
+        self.bubbles.extend(self.arriving)
+
+
+@pytest.mark.parametrize('arriving', [['other', 'hi'], ['hi', 'other'], ['hi', 'hi'], []])
+def test_an_incoming_identical_bubble_with_any_other_change_is_unconfirmed(tmp_path, arriving):
+    sender, driver, log, _ = build(tmp_path, NoSend(arriving))
+    assert sender.send(CONV, 'Alice', 'hi')['state'] == 'unconfirmed'
+    assert log.blocks()[CONV]['state'] == 'unconfirmed'
+
+
+def test_a_send_is_confirmed_when_older_bubbles_scroll_out_at_the_top(tmp_path):
+    class Window(Fake):
+        def click_send(self, pid, name, kind, text):
+            super().click_send(pid, name, kind, text)
+            del self.bubbles[0]
+    driver = Window(); driver.bubbles = ['a', 'hi', 'c']
+    sender, *_ = build(tmp_path, driver)
+    assert sender.send(CONV, 'Alice', 'hi')['state'] == 'sent'
+    assert driver.bubbles == ['hi', 'c', 'hi']
+
+
+def test_without_a_direction_one_identical_bubble_at_the_end_still_counts_as_sent(tmp_path):
+    """Known limit: the helper reports no sender for a bubble, so this case looks exactly like a real send."""
+    sender, *_ = build(tmp_path, NoSend(['hi']))
+    assert sender.send(CONV, 'Alice', 'hi')['state'] == 'sent'
+
+
+@pytest.mark.parametrize('before, after, expected', [
+    ((), ('hi',), True), (('a',), ('a', 'hi'), True), (('a', 'b'), ('b', 'hi'), True), (('a', 'b'), ('hi',), True),
+    (('hi',), ('hi',), False), (('hi', 'hi'), ('hi', 'hi'), False), (('a',), ('a', 'x', 'hi'), False),
+    (('a',), ('a', 'hi', 'x'), False), (('a', 'b'), ('a', 'hi'), False), ((), (), False), (('a',), ('hi', 'a', 'hi'), False)])
+def test_one_new_bubble(before, after, expected):
+    from wechat_bridge.send.sender import one_new_bubble
+    assert one_new_bubble(before, after, 'hi') is expected
+
+
 @pytest.mark.parametrize('error', [PressUncertain('ui_unavailable'), RuntimeError('x'), KeyboardInterrupt()])
 def test_any_failure_during_the_press_is_unconfirmed_and_never_retried(tmp_path, error):
     driver = Fake(); driver.press_error = error

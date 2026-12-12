@@ -237,16 +237,31 @@ class Sender:
             pass
 
     def _confirm(self, pid, name, kind, text, baseline) -> str:
-        """sent only when, in the same chat, the composer emptied and the count of bubbles equal to the text grew."""
+        """sent only when, in the same chat, the composer emptied and exactly one new bubble, equal to the text, is last.
+
+        The helper reports bubble texts but not who sent each one, so any other new bubble makes the result
+        unconfirmed: an incoming message with the same text must not count as ours."""
         end = self.clock() + CONFIRM_SECONDS
-        before = sum(b == text for b in baseline)
         while True:
             state = self.driver.state(pid)
-            if title_matches(state, name, kind) and state.composer_text == "" and sum(b == text for b in state.bubbles) > before:
+            if title_matches(state, name, kind) and state.composer_text == "" and one_new_bubble(baseline, state.bubbles, text):
                 return "sent"
             if self.clock() >= end:
                 return "unconfirmed"
             self.sleep(0.25)
+
+
+
+def one_new_bubble(before, after, text) -> bool:
+    """True when after is before plus one bubble equal to text at the end.
+
+    Older bubbles may have scrolled out at the top, so everything before the last bubble must be the end of
+    before. A list that did not change, or that gained any other bubble, gives False."""
+    before, after = tuple(before), tuple(after)
+    if not after or after[-1] != text or after == before:
+        return False
+    rest = after[:-1]
+    return len(rest) <= len(before) and before[len(before) - len(rest):] == rest
 
 
 def build_sender(config, driver, *, confirm=None, resolve=None, account_runner=None) -> Sender:

@@ -854,6 +854,11 @@ cannot enforce that. There is no confirmation dialog for each send.
 A send that went out returns
 `{"state": "sent", "evidence": "window_shows_message", "next_action": "none"}`.
 `sent` means the chat window shows the message. It does not prove delivery.
+The bridge returns `sent` only when the text box is empty and exactly one new
+message, with the same text, is the last one in the chat. The helper cannot
+see who wrote a message. So if another message arrives at the same time, the
+result is `unconfirmed`. If the other person sends the same text while the
+press fails and the text box empties, the result can still be `sent`.
 When the bridge cannot tell, it returns `"state": "unconfirmed"` with
 `"blocked": true` and `"next_action": "ask_user"`. Every refusal is an error
 with a code from [Send codes](#send-codes), or a code from reading the
