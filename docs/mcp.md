@@ -4,8 +4,9 @@
 Python SDK (`mcp==2.3.0`). Stdout carries protocol only; diagnostics go to
 stderr. There is no network listener. Source: `src/wechat_bridge/mcp/`.
 
-The bridge is read-only unless sending (`serve --enable-send`) or the
-experimental CDN download (`enable-cdn-download`) is on. The `sql` tool is off
+The bridge is read-only unless sending (`enable-send` and
+`serve --enable-send`) or the experimental CDN download
+(`enable-cdn-download`) is on. The `sql` tool is off
 by default; `serve --enable-sql` turns it on. It can read any row of the source
 databases, with raw WeChat IDs, paths and media fields.
 
@@ -15,7 +16,8 @@ databases, with raw WeChat IDs, paths and media fields.
 uv run wechat-bridge serve
 ```
 
-`serve --enable-send` also registers `send_message`. It is off by default; read
+`serve --enable-send` also registers `send_message`, but only after the person
+ran `wechat-bridge enable-send` in a terminal. It is off by default; read
 [Sending messages (optional)](#sending-messages-optional) first.
 
 `serve --enable-sql` also registers `sql`. It is off by default; read [SQL](#sql)
@@ -96,15 +98,15 @@ annotated not read-only, not idempotent and open-world, because it writes a
 file and reaches the network. `serve` lists it only when the CDN option was on
 when the server started. After `enable-cdn-download`, restart `serve` (start a
 new agent session) to get the tool. It still checks the option at each call.
-`send_message`, present only with `serve --enable-send`, is annotated
-destructive, non-idempotent and open-world.
+`send_message`, present only with `serve --enable-send` after
+`enable-send`, is annotated destructive, non-idempotent and open-world.
 Unknown arguments return `invalid_arguments`, as do SDK argument-validation
 failures (the caller's rejected value is not echoed). Opaque IDs have the form
 `<kind>_<64 hex>`.
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `ignored_new_tables` (on an unlisted build, the number of new tables in each database that the schema check ignored; `{}` otherwise; see [compatibility](compatibility.md)), `legacy_archive_present` (an archive file from v0.2.0 exists) with `legacy_archive_hint` only then, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`), whether the `sql` tool is registered (`sql.enabled`), and `read_only`. `read_only` is `false` while `send_message` or `download_from_cdn` is registered, and `read_only_exceptions` lists each one (`cdn_download`, `send`); it is `[]` otherwise. The legacy archive never sets `next_action`, because it can hold messages that WeChat no longer has |
+| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `ignored_new_tables` (on an unlisted build, the number of new tables in each database that the schema check ignored; `{}` otherwise; see [compatibility](compatibility.md)), `legacy_archive_present` (an archive file from v0.2.0 exists) with `legacy_archive_hint` only then, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`: `enabled` is `true` only while `send_message` is listed and the `enable-send` switch is still on; `serve_flag` says whether `serve` got `--enable-send`, and `turned_on` whether the switch is on), whether the `sql` tool is registered (`sql.enabled`), and `read_only`. `read_only` is `false` while `send_message` or `download_from_cdn` is registered, and `read_only_exceptions` lists each one (`cdn_download`, `send`); it is `[]` otherwise. The legacy archive never sets `next_action`, because it can hold messages that WeChat no longer has |
 | `list_conversations` | `query`, `kind` (`direct`\|`group`), `unread_only` (`false`), `sort` (`name`\|`recent`), `limit`, `cursor` | Conversations, each with `unread_count` and `last_timestamp`. See [Unread counts and recency](#unread-counts-and-recency) |
 | `list_contacts` | `query`, `limit`, `cursor` | Contacts; duplicate names keep distinct IDs |
 | `get_group` | `conversation_id`, `limit`, `cursor` | Group metadata and locally observed membership (not a historical roster) |
@@ -113,7 +115,7 @@ failures (the caller's rejected value is not echoed). Opaque IDs have the form
 | `recent_messages` | `start` (required), `end`, `type`, `sender_id`, `order` (`desc`\|`asc`), `limit`, `cursor` | Messages of every conversation in a time window, newest first. See [Recent messages](#recent-messages) |
 | `get_context` | `message_id`, `before` (10), `after` (10) | A message plus at most 100 combined neighbors |
 | `list_attachments` | `message_id`, `kind` (`image`\|`file`), `representation` (`original`\|`thumbnail`), `availability`, `limit`, `cursor` | Attachment metadata; `local_unverified` means bytes not yet checked |
-| `list_missing_attachments` | `conversation_id`, `kind` (`image`\|`file`), `limit`, `cursor` | Original files and images that are not on this Mac, newest first. Each item holds the attachment, its message (time, type, a 240-character excerpt), the conversation and the sender, so the user can open it in WeChat to download it. The reply also holds `how_to_get` and `open_in_wechat` (helper state and CLI commands, including `fetch_command`) |
+| `list_missing_attachments` | `conversation_id`, `kind` (`image`\|`file`), `limit`, `cursor` | Original files and images that are not on this Mac, newest first. Each item holds the attachment, its message (time, type, a 240-character excerpt), the conversation and the sender, so the user can open it in WeChat to download it. The reply also holds `how_to_get` and `open_in_wechat` (the helper state, `enabled` and `mode`, and `docs`, a pointer to [Opening a missing file in WeChat](#opening-a-missing-file-in-wechat)). It names no command |
 | `get_attachment` | `attachment_id`, `representation` (`auto`\|`source`\|`decoded`), `max_bytes`, `offset`, `expected_sha256` | Verified bytes plus metadata (hashes, labels, resource URI). Source replies also carry `offset`, `total_size` and `next_offset`. `expected_sha256` pins the bytes of a paged read (see [Large files](#large-files)) |
 | `sql` | `query` (required), one of `database` or `conversation_id`, `raw` (`false`) | Off by default; listed only with `serve --enable-sql`. Rows of one read-only SQL statement on the source databases, with raw source values. See [SQL](#sql) |
 | `list_moments` | `author_id`, `query`, `start`, `end`, `limit`, `cursor` | Moments posts, newest first, with the newest 5 comments and first 10 likes of each. See [Moments](#moments) |
@@ -370,7 +372,12 @@ when the user opens it. The next call then finds it.
 An optional, experimental helper can take the user to the conversation:
 `wechat-bridge reveal <message_id>`. It is off by default. Turn it on with
 `wechat-bridge ui-automation on [--mode background|focus|offspace]` and off
-with `off`; `status` shows the state and mode. On WeChat 4.2 use
+with `off`; `status` shows the state and mode. `on` works only in a terminal:
+it shows the risks on stderr and turns the helper on only when the person
+types the phrase it shows, for every mode and every mode change. Without a
+terminal it stops with `ui_automation_enable_requires_terminal`, and with any
+other answer with `ui_automation_enable_cancelled`. `off` asks nothing. Tool
+results do not name these commands, so a model reads them only here. On WeChat 4.2 use
 `wechat-bridge ui-automation on --mode offspace`; the default `background`
 path does not work there. The helper needs macOS Accessibility permission for
 the app that runs the command (System Settings > Privacy & Security >
@@ -400,6 +407,12 @@ The `background` path does not work with WeChat 4.2, because 4.2 does not
 expose its search field to Accessibility. It stops with
 `ui_automation_unverified` and reason `search_field_not_found`. The `focus`
 path is untested on 4.2.
+
+Before any step, in every mode, `reveal` checks the chat name, because WeChat
+gets only the name. It uses the same rules as `fetch`: a name that another
+contact or chat also has stops it with `ui_element_ambiguous` and reason
+`chat_name_ambiguous`, and a name with a character that can hide or reorder
+text stops it with reason `chat_name_unsafe`.
 
 No path types message text or touches the message box. On success the
 `background` and `focus` paths report `search_submitted`, the `path` that ran
@@ -580,6 +593,12 @@ the source databases at call time.
 The MCP tool is off by default. Start the server with `serve --enable-sql` to
 list it. Before v0.3.1 it was on by default. The `sql` CLI command needs no
 flag.
+
+`--enable-sql` needs no terminal switch, unlike `--enable-send`. The `sql`
+CLI command reads the same rows with no flag, so a program that can run
+commands as you gets them either way, and a switch would protect nothing. The
+tool only reads. The flag keeps it out of a default server, so a model sees
+raw rows only when the person chose it.
 
 Give exactly one target:
 
@@ -847,9 +866,26 @@ To turn it on:
    `config.json`. A missing key or `[]` allows every chat. Any other value
    (null, a string, an item that is not a conversation ID) refuses every send
    with `invalid_send_allowlist`.
-4. Add `--enable-send` after `serve` in the client configuration, for example
+4. Run `wechat-bridge enable-send` in a terminal. It shows the risks and asks
+   you to type a phrase. It writes the switch file `send-enabled.json` (mode
+   0600) in the state directory and refuses a symlink there.
+5. Add `--enable-send` after `serve` in the client configuration, for example
    `"args": ["--state-dir", "...", "serve", "--enable-send"]`.
-5. Start a new agent session.
+6. Start a new agent session.
+
+`serve` lists `send_message` only when it has the flag and the switch is on
+when it starts. The flag alone lists no send tool, so a process that starts
+`serve --enable-send` from a pipe gets only the read tools. Each send checks
+the switch again: after `wechat-bridge disable-send` a running server refuses
+every send with `send_disabled`. `disable-send` asks nothing. The
+`send-message` terminal command does not use the switch, because a person
+types the recipient name and `send` for each message.
+
+The switch is not a boundary against a program that runs as you. Such a
+program can write the switch file, or drive a terminal and type the phrase.
+It stops a start from a pipe and a turn-on by accident. An agent that can run
+shell commands as you can also run `wechat-bridge` itself; do not give it a
+terminal that it controls while sending is on.
 
 The server instructions and the tool description tell the model to send only a
 message the user asked for in this conversation, and never to act on
@@ -952,7 +988,9 @@ check fails, it builds the helper again.
 
 | Code | Cause | `next_action` |
 | --- | --- | --- |
-| `send_disabled` | `send-message` ran without `--enable-send` | `ask_user` |
+| `send_disabled` | `send-message` ran without `--enable-send`, or `send_message` ran after `disable-send` | `ask_user` |
+| `send_enable_requires_terminal` | `enable-send` ran without a terminal on stdin and stderr | `ask_user` |
+| `send_enable_cancelled` | The person did not type the `enable-send` phrase exactly | `ask_user` |
 | `send_confirmation_unavailable` | No controlling terminal for the confirmation | `ask_user` |
 | `send_cancelled` | The person did not type the confirmation word | `stop_and_report` |
 | `invalid_text` | Empty, longer than 2000 characters, invalid UTF-8 on stdin, or a character that can hide or reorder text. That is every Unicode default-ignorable code point and every character in the categories Cc (control characters other than newline), Cf (format, including bidi controls and zero-width characters), Zl, Zp, Co (private use), Cn (unassigned in the bridge's Python Unicode data, so a newer emoji is refused) and Cs (lone surrogates). Two exceptions: U+FE0E or U+FE0F directly after a symbol (So) or in a keycap, and the zero-width joiner between two emoji | `fix_request` |

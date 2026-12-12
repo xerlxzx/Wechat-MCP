@@ -57,10 +57,12 @@ A change that weakens one of these needs a discussion with the maintainers in
 an issue before you write code.
 
 1. **Read-only unless an opt-in switch is on.** Source databases are never
-   written. The bridge is read-only unless sending (`serve --enable-send`) or
-   the experimental CDN download (`enable-cdn-download`) is on. UI automation
-   has its own switch (`ui-automation on`). A default `serve` never loads the
-   send code. The CDN download stays off until a terminal command with a typed
+   written. The bridge is read-only unless sending (`enable-send` and
+   `serve --enable-send`) or the experimental CDN download
+   (`enable-cdn-download`) is on. UI automation has its own switch
+   (`ui-automation on`). `enable-send` and `ui-automation on` need a typed
+   phrase in a terminal, and no tool result names a command that turns a
+   switch on. A default `serve` never loads the send code. The CDN download stays off until a terminal command with a typed
    phrase turns it on, and its guards in `attachments/cdn.py` must not be
    weakened. No other code reaches a cloud endpoint. There is no
    network listener, shell or arbitrary-path surface. The `sql` tool can read

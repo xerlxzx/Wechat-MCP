@@ -43,7 +43,8 @@ Pre-1.0: the latest commit on `main` receives fixes.
 In scope:
 
 - Anything that lets the bridge write to WeChat's databases or act on the
-  account, any send without `--enable-send`, and any way past the send checks
+  account, any send without `--enable-send`, a `send_message` tool listed
+  without the `enable-send` switch, and any way past the send checks
   in [docs/mcp.md](../docs/mcp.md#sending-messages-optional)
 - Leaks of keys, the identity secret, message content, identifiers or private
   paths into logs, errors, diagnostics, tracked files or the wheel
@@ -99,7 +100,7 @@ Trust boundaries and assumptions:
   interpreted schema matches a recorded one. The bridge never executes or
   interprets message text as instructions.
 - **The MCP client is semi-trusted.** The bridge is read-only unless sending
-  (`serve --enable-send`) or the experimental CDN download
+  (`enable-send` in a terminal and `serve --enable-send`) or the experimental CDN download
   (`enable-cdn-download`) is on. The `sql` tool can read any row of the source
   databases, with raw WeChat IDs, paths and media fields. The server exposes
   typed tools over stdio, with bounded replies and opaque authenticated
@@ -147,9 +148,15 @@ tracks the open hardening items.
 > on are in the [README](../README.md#send-messages-optional).
 
 Sending is off by default, and a default server never loads the send code.
-`serve --enable-send` registers `send_message`. The `send-message` command
-needs `--enable-send`, the recipient name typed at the controlling terminal,
-and a word typed there to confirm.
+`serve --enable-send` registers `send_message` only after a person ran
+`wechat-bridge enable-send` in a terminal and typed its phrase. The flag alone
+lists no send tool, so an agent with a shell cannot get `send_message` by
+starting `serve --enable-send` on a pipe. `disable-send` stops a running
+server at the next send. The switch is a 0600 file in the state folder. A
+program that runs as the user can still write it, or drive a terminal and
+type the phrase, so it is not a boundary against such a program. The
+`send-message` command needs `--enable-send`, the recipient name typed at the
+controlling terminal, and a word typed there to confirm.
 
 These checks apply to every send:
 
@@ -232,6 +239,11 @@ against such a process.
   account. It may not work, and it may break the WeChat terms of use. The
   message XML is untrusted, so the URL in it is checked before any request. A
   file it downloads comes from the network; treat it as untrusted.
+- `ui-automation on` asks for a typed phrase in a terminal. While the helper
+  is on, any program that runs as the user can run `reveal` and `fetch`
+  without a prompt. Tool results do not name these commands. Before any step,
+  both refuse a chat name that another contact or chat also has, or that
+  holds a character that can hide or reorder text.
 - `fetch` is untested on a real WeChat. Its download control labels
   (`Download`, `下载`) are not verified. Run `fetch --dry-run` and
   `ui-automation probe --chat` first on a new build.

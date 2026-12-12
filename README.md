@@ -594,9 +594,11 @@ To turn it on:
    because no command or tool writes this list. If the key is there but its
    value isn't a list of conversation IDs, the bridge refuses every send. To
    allow every chat, remove the key or set it to `[]`.
-4. Add `--enable-send` after `serve` in your MCP client's configuration, then
+4. Run `uv run wechat-bridge enable-send` in a terminal. It lists the risks
+   and turns sending on only after you type the phrase it shows.
+5. Add `--enable-send` after `serve` in your MCP client's configuration, then
    start a new agent session.
-5. Before a send, leave the Chats tab open in WeChat. The bridge won't switch
+6. Before a send, leave the Chats tab open in WeChat. The bridge won't switch
    tabs for you.
 
 Each send names the chat by its conversation ID and its full display name. The
@@ -613,6 +615,14 @@ when the bridge can't tell. After `unconfirmed`, check the chat in WeChat. The
 bridge refuses any more sends to that chat until you run
 `uv run wechat-bridge send-unblock --conversation-id ID` in a terminal and
 type `unblock`. It never retries a send.
+
+The flag on its own does nothing. An assistant that can run shell commands
+could start `serve --enable-send` itself, so the server lists `send_message`
+only after you ran `enable-send` in a terminal. Run
+`uv run wechat-bridge disable-send` to stop sending; a running server then
+refuses every send. The switch is a file in the state folder, so a program
+that runs as you could still write it or type the phrase into a terminal it
+controls. It isn't a wall against such a program.
 
 You can also send from a terminal:
 `echo "text" | uv run wechat-bridge send-message --conversation-id ID --enable-send`.
@@ -758,10 +768,12 @@ The state directory defaults to `~/Library/Application Support/WechatBridge`
 | `archive-refresh`, `archive-status`, `archive-watch`, `search-index` | Removed in v0.3.0; each prints `command_removed` with a hint |
 | `search QUERY [--limit N]` | Print matching message excerpts, read live through WeChat's text index, or from the message tables when the index cannot be read |
 | `sql QUERY (--database PATH \| --conversation-id ID) [--raw]` | Run one read-only SQL statement on the source databases and print the raw rows; see [docs/mcp.md](docs/mcp.md#sql) |
-| `serve [--enable-send] [--enable-sql]` | Run the MCP server over stdio; `--enable-send` adds `send_message` and `--enable-sql` adds `sql` (both off by default); the v0.2.0 flag `--no-watch` is accepted and ignored |
+| `serve [--enable-send] [--enable-sql]` | Run the MCP server over stdio; `--enable-send` adds `send_message` once `enable-send` is on, and `--enable-sql` adds `sql` (both off by default); the v0.2.0 flag `--no-watch` is accepted and ignored |
+| `enable-send` | Allow `serve --enable-send` to list `send_message`. Works only in a terminal, after it shows the risks and you type the exact phrase |
+| `disable-send` | Turn sending off, also in a running server. Needs no confirmation |
 | `send-message --conversation-id ID --enable-send` | Send one text message from stdin through WeChat after you type the chat's display name and `send` in the terminal |
 | `send-unblock --conversation-id ID` | Allow sends to a chat again after an `unconfirmed` send, after you type `unblock` |
-| `ui-automation on\|off\|status\|probe [--mode background\|focus\|offspace] [--offspace]` | Turn the optional WeChat-opening helper on or off (off by default); `background` and `offspace` never take focus; on WeChat 4.2, or with WeChat on another Space, use `--mode offspace`; `probe` is a read-only diagnostic, and `probe --offspace` reads the windows that the `offspace` path uses |
+| `ui-automation on\|off\|status\|probe [--mode background\|focus\|offspace] [--offspace]` | Turn the optional WeChat-opening helper on or off (off by default); `on` works only in a terminal, after you type the phrase it shows; `background` and `offspace` never take focus; on WeChat 4.2, or with WeChat on another Space, use `--mode offspace`; `probe` is a read-only diagnostic, and `probe --offspace` reads the windows that the `offspace` path uses |
 | `reveal MESSAGE_ID` | Open the conversation of a message in WeChat; needs the helper on and Accessibility permission |
 | `fetch ATTACHMENT_ID [--dry-run]` | Ask WeChat to download one missing original file: opens the chat and presses the file's download control once, then confirms the file through a live read. Files only; needs the helper on with `--mode offspace` and Accessibility permission; untested on a real WeChat. `--dry-run` presses nothing; see [docs/mcp.md](docs/mcp.md#getting-a-missing-original-cdn-option-or-fetch) |
 | `ui-automation probe --chat` | Read-only: count the message rows and controls of WeChat chat windows that `fetch` reads; prints no text |
@@ -796,8 +808,9 @@ included; see [docs/mcp.md](docs/mcp.md#sql). The experimental
 `download_from_cdn` is untested and off by default (DANGER). The server only
 lists it if the option was on when the server started, so restart `serve`
 after `enable-cdn-download`. See the caution in
-[Privacy and safety](#privacy-and-safety). With `serve --enable-send`, the
-server also lists `send_message`, which sends text messages; see
+[Privacy and safety](#privacy-and-safety). With `serve --enable-send`, after
+`enable-send`, the server also lists `send_message`, which sends text
+messages; see
 [Send messages (optional)](#send-messages-optional).
 
 Arguments, limits, paging and error codes are in [docs/mcp.md](docs/mcp.md).

@@ -126,7 +126,8 @@ into a second store. Up to v0.2.0 an import step filled a private archive;
 - **Owner:** `mcp/service.py` (bytes and status, independent of protocol) and
   `mcp/server.py` (typed read-only tools over stdio). Two more tools are off
   by default and listed only when turned on at server start: the experimental
-  `download_from_cdn` and, with `serve --enable-send`, `send_message`.
+  `download_from_cdn` and, with `serve --enable-send` and the `enable-send`
+  switch, `send_message`.
 - **Does:** validates arguments, calls the repository, resolves attachments on
   demand, and encodes one compact JSON reply. Stdout carries protocol only.
 - **Attachments:** `attachments/resolver` opens the media file with a
@@ -146,7 +147,7 @@ into a second store. Up to v0.2.0 an import step filled a private archive;
 | WeChat media | Read through no-follow descriptors; never modified | `attachments/resolver.py` |
 | Private state | Owner-only, symlink-rejecting, atomic writes | `core/config.py` |
 | Query time | Read-only source reads at call time inside the call budget; no import and no write | `search/live.py`; `sql` runs on the same adapter as the other tools |
-| MCP surface | Read-only unless sending or the CDN download is on; `sql` exists only with `serve --enable-sql`, runs one read-only statement and can read any row; no shell or arbitrary path. The experimental `download_from_cdn` writes a new file and reaches the network only after the person turned it on in a terminal. `send_message` exists only with `serve --enable-send` | `mcp/server.py` tool set, `attachments/cdn.py` |
+| MCP surface | Read-only unless sending or the CDN download is on; `sql` exists only with `serve --enable-sql`, runs one read-only statement and can read any row; no shell or arbitrary path. The experimental `download_from_cdn` writes a new file and reaches the network only after the person turned it on in a terminal. `send_message` exists only with `serve --enable-send` after the person turned `enable-send` on in a terminal | `mcp/server.py` tool set, `attachments/cdn.py` |
 
 Setup is the one exception to "never touches WeChat". It launches a signed
 copy of the app under LLDB, once. See [setup.md](setup.md).

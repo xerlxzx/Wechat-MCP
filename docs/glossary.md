@@ -58,8 +58,9 @@ to derive keys for new or rebuilt databases. See
 [setup.md](setup.md#master-secret).
 
 **MCP.** Model Context Protocol. The bridge serves typed tools to a client
-over stdio. It is read-only unless sending (`serve --enable-send`) or the
-experimental CDN download (`enable-cdn-download`) is on. See [mcp.md](mcp.md).
+over stdio. It is read-only unless sending (`enable-send` and
+`serve --enable-send`) or the experimental CDN download
+(`enable-cdn-download`) is on. See [mcp.md](mcp.md).
 
 **Opaque ID.** An identifier of the form `<kind>_<64 hex>`, derived by keyed
 HMAC-SHA256. It stays stable while the identity secret and the source
