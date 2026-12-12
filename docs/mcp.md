@@ -324,9 +324,9 @@ and its sender's display name. It leaves out what repeats on each item or what
 only the full shape needs:
 
 - Each conversation ID and sender ID is written once, in the page's `ids`
-  table, under a short alias: `c` or `u` and the first 6 hex characters of
-  the ID, for example `c3e26f7` for `conversation_3e26f7…` and `u8f263f` for
-  `contact_8f263f…`. An item holds the alias in `conversation` and `sender`
+  table, under a short alias: `c` or `u` and the first 8 hex characters of
+  the ID, for example `c3e26f7a1` for `conversation_3e26f7a1…` and
+  `u8f263f0b` for `contact_8f263f0b…`. An item holds the alias in `conversation` and `sender`
   (`null` for an unknown sender).
 - `conversation_names` maps each conversation alias to its display name.
 - `message_id` stays whole in every item, because each message ID is unique
@@ -344,23 +344,26 @@ only the full shape needs:
   `scan_incomplete`, `search_source` and so on) are the same as in the full
   shape.
 
-The alias comes from the ID alone, so the same conversation or contact has
-the same alias on every page, and no state is kept between pages. When two
-IDs of one page would share an alias, both get 2 more characters until they
-differ, so one page never gives one alias to two IDs. Two IDs on different
-pages can still share an alias (about 1 chance in 16.7 million for one pair),
-so read an alias in the `ids` table of its own page. Tools never accept an
-alias: pass the full ID from `ids`. An ID that is not a bridge ID (a prefix,
-`_` and hex) gets an alias from its SHA-256 digest, so any ID format works.
+The alias comes from the ID alone, and no state is kept between pages. An ID
+has the same alias on every page, except a page where two IDs share those 8
+characters: there both get 2 more characters until they differ, so one page
+never gives one alias to two IDs, and the longer alias starts with the usual
+one. Two IDs that never meet on one page can still share an alias. For an
+account with N conversations (or N contacts), the expected number of such
+pairs is about N × N / 2 / 2^32: about 0.0005 for 2,000 IDs, 0.004 for 6,000
+and 0.05 for 20,000. So read an alias in the `ids` table of its own page.
+Tools never accept an alias: pass the full ID from `ids`. An ID that is not a
+bridge ID (a prefix, `_` and hex) gets an alias from its SHA-256 digest, so
+any ID format works.
 
 ```json
-{"items": [{"message_id": "message_…", "conversation": "c3e26f7", "sender": "u8f263f",
+{"items": [{"message_id": "message_…", "conversation": "c3e26f7a1", "sender": "u8f263f0b",
             "utc_timestamp": "2023-11-14T22:13:20+00:00", "type": "text",
             "text": "…", "content_trust": "untrusted_external",
             "sender_display_name": "…"}],
  "next_cursor": null, "scan_incomplete": false, "detail": "compact",
- "ids": {"c3e26f7": "conversation_3e26f7…", "u8f263f": "contact_8f263f…"},
- "conversation_names": {"c3e26f7": "…"}, "content_trust": "untrusted_external"}
+ "ids": {"c3e26f7a1": "conversation_3e26f7a1…", "u8f263f0b": "contact_8f263f0b…"},
+ "conversation_names": {"c3e26f7a1": "…"}, "content_trust": "untrusted_external"}
 ```
 
 Sizes measured in one run on synthetic pages of 50 short text messages, one
@@ -368,12 +371,13 @@ in ten of them a reply, as compact JSON, in characters:
 
 | Page | Full | Compact | Compact with aliases numbered per page |
 | --- | --- | --- | --- |
-| One chat, 5 senders | 43,553 (871 per message) | 18,343 (367 per message) | 17,808 (356 per message) |
-| 20 chats, 30 senders | 43,606 (872 per message) | 22,582 (452 per message) | 21,830 (437 per message) |
+| One chat, 5 senders | 43,553 (871 per message) | 18,557 (371 per message) | 17,808 (356 per message) |
+| 20 chats, 30 senders | 43,606 (872 per message) | 22,922 (458 per message) | 21,830 (437 per message) |
 
-Aliases numbered per page (`c1`, `c2`, ...) are about 3% smaller, but then
+Aliases numbered per page (`c1`, `c2`, ...) are 4% to 5% smaller, but then
 one alias names different IDs on different pages of one session. An alias
-made from the ID names the same ID on every page. A design that wrote a
+made from the ID names one ID wherever it appears, except in the rare clash
+above. A design that wrote a
 shortened prefix of each ID in every item without a table was not used,
 because a shortened ID cannot be passed back to a tool.
 
@@ -408,7 +412,7 @@ It leaves out `mapping_provenance` and `declared_local`, the inputs that
 `not_checked` in a list. Only `detail: "full"` returns these three fields.
 
 A compact `list_missing_attachments` item uses the aliases of the message
-tools: `conversation` and `sender` hold aliases such as `c3e26f7`, listed in the
+tools: `conversation` and `sender` hold aliases such as `c3e26f7a1`, listed in the
 page's `ids` table, with the conversation's name in `conversation_names` and
 the sender's name in `sender_display_name`. Its `attachment` is the compact
 attachment item without `message_id` and `content_trust`, which the item
@@ -454,7 +458,7 @@ code:
 | Page | Full | Compact |
 | --- | --- | --- |
 | `list_attachments`, 50 items | 25,337 characters | 18,478 (-27%) |
-| `list_missing_attachments`, 50 items, 20 chats, 30 senders | 52,527 characters | 31,397 (-40%) |
+| `list_missing_attachments`, 50 items, 20 chats, 30 senders | 52,527 characters | 31,715 (-40%) |
 
 ## Limits
 

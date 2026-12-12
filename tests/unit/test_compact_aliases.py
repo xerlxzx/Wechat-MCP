@@ -25,26 +25,27 @@ def test_the_same_id_has_the_same_alias_on_every_page_and_every_tool():
         'content_trust': 'untrusted_external', 'attachment': {'attachment_id': 'attachment_1', 'message_id': 'message_1', 'kind': 'file'},
         'message': {'message_id': 'message_1'}, 'conversation': {'conversation_id': group, 'display_name': 'Room'},
         'sender': {'contact_id': alice, 'display_name': 'A'}}]}, missing=True)
-    assert first['items'][0]['conversation'] == second['items'][1]['conversation'] == missing['items'][0]['conversation'] == 'c3e26f7'
-    assert first['items'][0]['sender'] == second['items'][0]['sender'] == missing['items'][0]['sender'] == 'u8f263f'
+    assert first['items'][0]['conversation'] == second['items'][1]['conversation'] == missing['items'][0]['conversation'] == 'c3e26f7a1'
+    assert first['items'][0]['sender'] == second['items'][0]['sender'] == missing['items'][0]['sender'] == 'u8f263f00'
     for page in (first, second, missing):
-        assert page['ids']['c3e26f7'] == group and page['ids']['u8f263f'] == alice
+        assert page['ids']['c3e26f7a1'] == group and page['ids']['u8f263f00'] == alice
 
 
 def test_two_ids_of_one_page_never_share_an_alias_and_both_grow_by_two_characters():
-    a, b, c = conversation('abcdef01'), conversation('abcdef02'), conversation('abcdef0103')
+    a, b, c = conversation('abcdef0101'), conversation('abcdef0102'), conversation('abcdef010103')
     page = compact_page(message_page((a, None), (b, None)))
-    assert page['ids'] == {'cabcdef01': a, 'cabcdef02': b}
-    # a and c share 8 characters, so both grow again; b differs at 8 and stays at 8.
+    assert page['ids'] == {'cabcdef0101': a, 'cabcdef0102': b}
+    # a and c share 10 characters, so both grow again; b differs at 10 and stays at 10.
     page = compact_page(message_page((a, None), (b, None), (c, None)))
-    assert page['ids'] == {'cabcdef0100': a, 'cabcdef02': b, 'cabcdef0103': c}
-    # Alone on a page, a has its short alias again.
-    assert compact_page(message_page((a, None)))['ids'] == {'cabcdef': a}
+    assert page['ids'] == {'cabcdef010100': a, 'cabcdef0102': b, 'cabcdef010103': c}
+    # Each longer alias starts with the usual one, and alone on a page, a has its usual alias again.
+    assert all(alias.startswith('cabcdef01') for alias in page['ids'])
+    assert compact_page(message_page((a, None)))['ids'] == {'cabcdef01': a}
 
 
 def test_conversations_and_contacts_have_separate_aliases():
     page = compact_page(message_page((conversation('123456'), contact('123456'))))
-    assert page['ids'] == {'c123456': conversation('123456'), 'u123456': contact('123456')}
+    assert page['ids'] == {'c12345600': conversation('123456'), 'u12345600': contact('123456')}
 
 
 def test_every_alias_resolves_to_its_own_id_on_a_large_page():
@@ -59,5 +60,5 @@ def test_every_alias_resolves_to_its_own_id_on_a_large_page():
 
 def test_an_id_that_is_not_a_bridge_id_gets_an_alias_from_its_digest():
     page = compact_page(message_page(('room@chatroom', 'conversation_xyz')))
-    assert page['ids'] == {'c' + hashlib.sha256(b'room@chatroom').hexdigest()[:6]: 'room@chatroom',
-                           'u' + hashlib.sha256(b'conversation_xyz').hexdigest()[:6]: 'conversation_xyz'}
+    assert page['ids'] == {'c' + hashlib.sha256(b'room@chatroom').hexdigest()[:8]: 'room@chatroom',
+                           'u' + hashlib.sha256(b'conversation_xyz').hexdigest()[:8]: 'conversation_xyz'}

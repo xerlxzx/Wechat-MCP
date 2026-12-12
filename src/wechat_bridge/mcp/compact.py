@@ -3,8 +3,9 @@
 A compact page keeps every message and its text, and drops what repeats or what only the full shape needs:
 
 * Each conversation ID and sender ID is written once, in the page's `ids` table, under a short alias made
-  from the ID itself (`c` or `u` and the first hex characters of the ID). Items carry the alias. The same ID
-  has the same alias on every page; tools take the full ID from `ids`, never the alias.
+  from the ID itself (`c` or `u` and the first 8 hex characters of the ID). Items carry the alias. An ID has the
+  same alias on every page except one where it shares those characters with another ID; tools take the full ID
+  from `ids`, never the alias.
 * Message IDs stay whole in every item, because each one is unique and is the argument of get_context and
   list_attachments.
 * The per-item `source` block, `source_timestamp`, `timestamp_unit`, `source_type` and the reply's own
@@ -41,7 +42,7 @@ _DROPPED = frozenset({'source', 'source_timestamp', 'timestamp_unit', 'source_ty
 _REPLY_KEPT = ('target_message_id', 'quoted_text', 'quoted_sender', 'resolution_status')
 
 
-ALIAS_DIGITS = 6
+ALIAS_DIGITS = 8
 _HEX = frozenset('0123456789abcdef')
 
 
@@ -53,11 +54,12 @@ def _alias_key(value):
 
 
 class _Aliases:
-    """Short names for long IDs, derived from the ID itself: the same ID gets the same alias on every page.
+    """Short names for long IDs, derived from the ID itself.
 
-    An alias is the prefix letter plus the first ALIAS_DIGITS characters of the ID's hex part. When two IDs of one
-    page would share an alias, both get 2 more characters until they differ, so one page never gives one alias to two
-    IDs. No state is kept between pages.
+    An alias is the prefix letter plus the first ALIAS_DIGITS characters of the ID's hex part, so an ID has the same
+    alias on every page, except a page where two IDs share those characters: there both get 2 more characters until
+    they differ, and the longer alias starts with the usual one. One page never gives one alias to two IDs. No state
+    is kept between pages.
     """
     def __init__(self, values):
         self.ids, self.conversation_names = {}, {}

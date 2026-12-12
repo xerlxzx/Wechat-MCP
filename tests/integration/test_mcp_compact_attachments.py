@@ -83,8 +83,8 @@ def test_list_missing_attachments_is_compact_by_default_and_full_on_request(tmp_
         assert item['message'] | {'excerpt_is_partial': item['message'].get('excerpt_is_partial', False)} == original['message']
         assert item['content_trust'] == original['content_trust']
     first = whole['items'][0]
-    assert small['items'][0]['conversation'] == 'c' + first['conversation']['conversation_id'].removeprefix('conversation_')[:6]
-    assert small['items'][0]['sender'] == 'u' + first['sender']['contact_id'].removeprefix('contact_')[:6]
+    assert small['items'][0]['conversation'] == 'c' + first['conversation']['conversation_id'].removeprefix('conversation_')[:8]
+    assert small['items'][0]['sender'] == 'u' + first['sender']['contact_id'].removeprefix('contact_')[:8]
     rest = {'detail', 'content_trust', 'items', 'ids', 'conversation_names', 'observed_at'}
     assert {k: v for k, v in small.items() if k not in rest} == {k: v for k, v in whole.items() if k not in rest}
     assert small['how_to_get'] and small['open_in_wechat'] == whole['open_in_wechat']
@@ -158,7 +158,7 @@ def test_a_missing_item_without_a_sender_or_names_keeps_none():
     small = compact_attachment_page(page, missing=True)
     [item] = small['items']
     assert item['sender'] is None and 'sender_display_name' not in item
-    alias = 'c1' + hashlib.sha256(b'conversation_1').hexdigest()[:5]
+    alias = 'c1' + hashlib.sha256(b'conversation_1').hexdigest()[:7]
     assert small['ids'] == {alias: 'conversation_1'} and small['conversation_names'] == {}
     assert item['message']['excerpt_is_partial'] is True
     assert item['attachment'] == {'attachment_id': 'attachment_1', 'kind': 'image', 'representation': 'original',

@@ -33,13 +33,13 @@ ACTION_COMMANDS = {
 }
 
 CODE_MESSAGES = {
-    "invalid_arguments": "An argument is unknown, of the wrong type or out of range. Pass full IDs from the page's ids table, not page aliases such as c3e26f7.",
+    "invalid_arguments": "An argument is unknown, of the wrong type or out of range. Pass full IDs from the page's ids table, not page aliases such as c3e26f7a1.",
     "invalid_time_range": "start and end must be ISO-8601 times with a timezone, for example 2026-01-31T09:00:00+08:00.",
     "invalid_timestamp": "A time must be ISO-8601 with a timezone, for example 2026-01-31T09:00:00+08:00.",
     "invalid_limit": "limit must be a whole number from 1 to 200.",
     "invalid_context_limit": "before plus after must be at most 100.",
     "invalid_content_limit": "max_bytes must be from 1 to 8388608.",
-    "invalid_id": "An ID is not in the right form. Copy the full ID from an earlier result; a page alias such as c3e26f7 is not an ID.",
+    "invalid_id": "An ID is not in the right form. Copy the full ID from an earlier result; a page alias such as c3e26f7a1 is not an ID.",
     "invalid_query": "The query must be 1 to 256 characters.",
     "invalid_filter": "A filter value is not one of the accepted values (see the tool's argument descriptions).",
     "invalid_parameters": "An argument value is not one of the accepted values.",
