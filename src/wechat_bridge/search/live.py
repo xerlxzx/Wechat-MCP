@@ -653,19 +653,48 @@ class LiveRepository:
             flush()
         return selected, None
 
-    def _heads(self, adapter, relatives):
-        """The kept attachment-key heads of the named shards, {relative: {table: head}}; a changed shard starts empty.
+    def _heads(self, adapter, streams, type_sql):
+        """The kept attachment-key heads and newest-row records of the shards of streams, {relative: ({table: head},
+        {table: newest})}.
 
-        A head (next, upto, emitted) of one table says: at or below upto, its newest attachment-type key has the
-        sort of the largest value in emitted at or below the new start, else next (None: no key). The record is
-        only as good as the shard's stat signature, so a write to the shard drops it.
+        A head (next, upto, emitted) of one table says: at or below upto, its newest key of type_sql has the sort of
+        the largest value in emitted at or below the new start, else next (None: no key). newest is the table's
+        newest row (adapter.newest_rows), read before the keys of its head. A shard keeps its heads while its
+        stat signature stays the same. When only its size or time changed (a write), each table is checked
+        instead: a head stays when the row that newest names is unchanged and no row above it is of type_sql,
+        which an append of other messages leaves true. Any other table loses its head and opens again. A
+        replaced file (another database ID or inode) loses every head. An in-place change of the time or type
+        of an older row is not seen; a scan that reaches such a table finds a key above its head
+        (source_changed in _head_groups).
         """
         kept = self._caches.setdefault('attachment_heads', {})
-        for relative in relatives:
-            signature = file_signature(adapter, (relative,))
-            if relative not in kept or kept[relative][0] != signature:
-                kept[relative] = (signature, {})
-        return {relative: kept[relative][1] for relative in relatives}
+        shards = {}
+        for schema, _, _ in streams:
+            shards.setdefault(schema.relative_path, schema)
+        for relative, schema in shards.items():
+            signature = file_signature(adapter, (relative,))  # before the checks, so a later write checks again
+            old = kept.get(relative)
+            if old is not None and old[0] == signature:
+                continue
+            # (path, database ID) and the inode of the .db file name the same file; anything else is a new one.
+            if old is None or old[0][0][:2] != signature[0][:2] or None in (old[0][0][2], signature[0][2]) \
+                    or old[0][0][2][0] != signature[0][2][0]:
+                kept[relative] = (signature, {}, {})
+            else:
+                _, heads, newest = old
+                # Every head of the shard is checked, also of tables outside this call: the new signature covers them.
+                for table in [t for t in newest if t not in heads or schema.table(t) is None]:
+                    del newest[table]
+                for table in [t for t in heads if t not in newest]:
+                    del heads[table]
+                for table, now in adapter.newest_rows(schema, sorted(heads)).items():
+                    if now == newest[table] or (now is not None and (newest[table] is None or now[0] > newest[table][0])
+                                                and adapter.appended_only(schema, table, newest[table], type_sql)):
+                        newest[table] = now
+                    else:
+                        del heads[table], newest[table]
+                kept[relative] = (signature, heads, newest)
+        return {relative: kept[relative][1:] for relative in shards}
 
     def _head_groups(self, adapter, streams, start, after_id, heads, **filters):
         """_groups newest first over attachment-type keys, opening only the tables whose kept head can reach the scan.
@@ -682,7 +711,7 @@ class LiveRepository:
         place = unknown if start is None else start
 
         def bound(schema, table):
-            head = heads[schema.relative_path].get(table)
+            head = heads[schema.relative_path][0].get(table)
             if head is None or place > head[1]:
                 return unknown
             return next((sort for sort in head[2] if sort <= place), head[0])
@@ -692,6 +721,11 @@ class LiveRepository:
             if limit is not None:
                 heap.append((-limit, 0, index, None))
         heapq.heapify(heap)
+        # The tables no call has opened at this place, by shard; each needs its newest row before its first open.
+        unknown_tables = {}
+        for negative, _, index, _ in heap:
+            if -negative == unknown:
+                unknown_tables.setdefault(streams[index][0].relative_path, []).append(streams[index][1])
 
         def keys():
             # The top entry leaves the heap only after its table's next key was read, so the heap, opened and
@@ -708,6 +742,11 @@ class LiveRepository:
                         # A call that keeps a table it opened first has made progress, so a timeout anywhere
                         # later in it is index_building: the next call does not open that table again.
                         self._building = self._call
+                        newest = heads[schema.relative_path][1]
+                        if table not in newest:
+                            # Before the keys, so a row written in between makes the next check open it again.
+                            unread = [t for t in unknown_tables[schema.relative_path] if t not in newest]
+                            newest.update(adapter.newest_rows(schema, unread))
                     found = iter(adapter.message_keys(schema, table, descending=True, start=start, senders=senders, **filters))
                     following = next(found, None)
                     opened[index], emitted[index] = found, []
@@ -732,7 +771,7 @@ class LiveRepository:
             following = {index: key[0] for _, verified, index, key in heap if verified}
             for index in opened:
                 schema, table, _ = streams[index]
-                kept = heads[schema.relative_path]
+                kept = heads[schema.relative_path][0]
                 head = (following.get(index), place, tuple(sorted(set(emitted[index]), reverse=True)))
                 old = kept.get(table)
                 if old is not None and old[1] > place and (old[0] is None or old[0] <= place):
@@ -1161,7 +1200,7 @@ class LiveRepository:
                 tables = [(s, t, None) for s, t in adapter.all_message_tables() if t in people['tables']]
                 start = last[0] if last else None
                 picked = []
-                heads = self._heads(adapter, {s.relative_path for s, _, _ in tables})
+                heads = self._heads(adapter, tables, ATTACHMENT_TYPE_SQL)
                 groups = self._head_groups(adapter, tables, start, None, heads, type_sql=ATTACHMENT_TYPE_SQL)
                 for sort, group in groups:
                     decoded = self._decode(adapter, people, [k[1:] for k in group])
@@ -1216,7 +1255,7 @@ class LiveRepository:
                 tables = [(s, t, None) for s, t in adapter.all_message_tables() if t in people['tables']]
             start = last[0] if last else None
             selected, scan_point = [], None
-            heads = self._heads(adapter, {s.relative_path for s, _, _ in tables})
+            heads = self._heads(adapter, tables, ATTACHMENT_TYPE_SQL)
             groups = self._head_groups(adapter, tables, start, None, heads, type_sql=ATTACHMENT_TYPE_SQL)
             for sort, group in groups:
                 decoded = self._decode(adapter, people, [k[1:] for k in group])

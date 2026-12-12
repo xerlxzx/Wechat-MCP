@@ -80,6 +80,7 @@ TIME_VALID = f"(typeof(create_time)='integer' AND create_time BETWEEN {MIN_TIME}
 # A message without a valid time sorts below every valid time, as it did in v0.2.0; the sentinel is
 # assigned in Python to rows of the separate invalid-time stream, never written in SQL.
 NO_TIME = -(1 << 63)
+NEWEST_ROWS_TABLES = 100  # tables per newest_rows statement, below SQLite's limit of 500 compound parts
 # Source types each decoded message type can come from: a superset, decoding decides the final type.
 # A pat is type 49 with subtype 62 in the high 32 bits, or with no subtype (decoding refuses any other subtype
 # as appmsg_type_mismatch, so no other type 49 row can become a pat). Only a notice (10000) is a system message.
@@ -868,6 +869,42 @@ class Wechat41Adapter:
                 seen.setdefault(schema.relative_path, schema)
             cached = self._message_shards = (self.schemas, tuple(seen.values()))
         return cached[1]
+
+    def newest_rows(self, schema, tables):
+        """{table: (local_id, create_time, local_type) of its row with the largest local_id, or None when it is empty}.
+
+        One statement reads NEWEST_ROWS_TABLES tables; each part stops at the first row of the table's rowid order.
+        """
+        found = {}
+        names = list(tables)
+        with self._open(schema.relative_path) as reader:
+            for offset in range(0, len(names), NEWEST_ROWS_TABLES):
+                chunk = names[offset:offset + NEWEST_ROWS_TABLES]
+                sql = " UNION ALL ".join(f"SELECT {number} AS part,* FROM (SELECT local_id,create_time,local_type FROM "
+                                         f"{schema.quote_table(name)} ORDER BY local_id DESC LIMIT 1)" for number, name in enumerate(chunk))
+                with reader.transaction() as tx:
+                    rows = tx.query(sql, max_rows=len(chunk))
+                    self.observations[schema.database_id] = now_utc()
+                found.update(dict.fromkeys(chunk))
+                for row in rows:
+                    if type(row["local_id"]) is not int:
+                        raise BridgeError("source_identity_invalid")
+                    found[chunk[row["part"]]] = (row["local_id"], row["create_time"], row["local_type"])
+        return found
+
+    def appended_only(self, schema, table, newest, type_sql):
+        """True when the row that newest (a newest_rows value) names still holds those values and no row above it
+        matches type_sql; newest None means the table was empty, so no row at all may match."""
+        quoted = schema.quote_table(table)
+        with self._open(schema.relative_path) as reader, reader.transaction() as tx:
+            if newest is not None:
+                rows = tx.query("SELECT local_id,create_time,local_type FROM " + quoted + " WHERE local_id=?", (newest[0],), max_rows=1)
+                if not rows or (rows[0]["local_id"], rows[0]["create_time"], rows[0]["local_type"]) != tuple(newest):
+                    return False
+            since, values = ("local_id>? AND ", (newest[0],)) if newest is not None else ("", ())
+            above = tx.query("SELECT 1 AS hit FROM " + quoted + " WHERE " + since + "(" + type_sql + ") LIMIT 1", values, max_rows=1)
+            self.observations[schema.database_id] = now_utc()
+        return not above
 
     def message_keys(self, schema, table, *, descending=False, start=None, lower=None, upper=None, senders=None,
                      type_sql=None, batch_size=200):

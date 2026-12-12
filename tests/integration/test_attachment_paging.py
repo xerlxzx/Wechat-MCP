@@ -168,7 +168,7 @@ def test_a_deep_page_opens_only_the_tables_that_can_reach_it(tmp_path, monkeypat
     assert set(opened) == {("message/message_0.db", TABLE), ("message/message_0.db", DIRECT_TABLE)}
 
 
-def test_a_write_to_a_shard_between_pages_drops_its_kept_heads(tmp_path, monkeypatch):
+def test_an_older_image_written_between_pages_is_on_a_later_page(tmp_path, monkeypatch):
     cfg, repository = tied_case(tmp_path, monkeypatch)
     first = repository.list_attachments(limit=1)
     # An older image arrives in a table whose head is kept, below the first page.
@@ -221,3 +221,93 @@ def test_a_first_page_cut_by_the_hard_deadline_goes_on_in_the_next_call(tmp_path
     assert outcomes and set(outcomes) == {"index_building"}
     assert without_times(result["items"]) == without_times(expected["items"])
     assert result["next_cursor"] == expected["next_cursor"]
+
+
+def kept_tables(repository):
+    """{relative path: set of tables} whose attachment heads the next scan uses, read as _heads leaves them."""
+    from wechat_bridge.adapters.wechat_4_1 import ATTACHMENT_TYPE_SQL
+    with repository._source() as adapter:
+        heads = repository._heads(adapter, [(s, t, None) for s, t in adapter.all_message_tables()], ATTACHMENT_TYPE_SQL)
+    return {relative: set(kept[0]) for relative, kept in heads.items()}
+
+
+@pytest.mark.parametrize("change, dropped", [
+    (f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES(7,2007,1,1,1700000500,'later text',0)", set()),
+    (f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES(7,2007,3,1,1600000000,'<msg><img /></msg>',0)", {DIRECT_TABLE}),
+    (f"DELETE FROM {DIRECT_TABLE} WHERE local_id=5", {DIRECT_TABLE}),
+    (f"UPDATE {DIRECT_TABLE} SET local_type=1 WHERE local_id=5", {DIRECT_TABLE}),
+    (f"UPDATE {DIRECT_TABLE} SET create_time=1700000999 WHERE local_id=5", {DIRECT_TABLE}),
+])
+def test_a_write_to_a_shard_keeps_the_heads_of_the_tables_it_left_alone(tmp_path, monkeypatch, change, dropped):
+    cfg, repository = tied_case(tmp_path, monkeypatch)
+    repository.list_attachments(limit=200)
+    before = kept_tables(repository)
+    assert before["message/message_0.db"] == {TABLE, DIRECT_TABLE}
+    write(cfg, "message/message_0.db", change)
+    after = kept_tables(repository)
+    assert after["message/message_0.db"] == {TABLE, DIRECT_TABLE} - dropped
+    assert after["message/message_1.db"] == before["message/message_1.db"]
+
+
+def test_the_newest_rows_of_many_tables_read_in_several_statements(tmp_path, monkeypatch):
+    from wechat_bridge.adapters import wechat_4_1
+    monkeypatch.setattr(wechat_4_1, "NEWEST_ROWS_TABLES", 1)
+    cfg, repository = tied_case(tmp_path, monkeypatch)
+    repository.list_attachments(limit=200)
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES(7,2007,1,1,1700000500,'later text',0)")
+    assert kept_tables(repository)["message/message_0.db"] == {TABLE, DIRECT_TABLE}
+    write(cfg, "message/message_0.db", f"INSERT INTO {TABLE}({COLUMNS}) VALUES(90,2090,3,1,1600000000,'<msg><img /></msg>',0)")
+    assert kept_tables(repository)["message/message_0.db"] == {DIRECT_TABLE}
+
+
+def test_a_replaced_shard_file_drops_all_its_heads(tmp_path, monkeypatch):
+    import os
+    import shutil
+    cfg, repository = tied_case(tmp_path, monkeypatch)
+    repository.list_attachments(limit=200)
+    before = kept_tables(repository)
+    path = cfg.account_root / "db_storage" / "message" / "message_0.db"
+    shutil.copy2(path, path.with_name("copy.db"))
+    os.replace(path.with_name("copy.db"), path)
+    after = kept_tables(repository)
+    assert after["message/message_0.db"] == set()
+    assert after["message/message_1.db"] == before["message/message_1.db"]
+
+
+@pytest.mark.parametrize("tool", ["list_attachments", "list_missing_attachments"])
+def test_a_first_scan_goes_on_while_new_messages_arrive_between_calls(tmp_path, monkeypatch, tool):
+    from wechat_bridge.search import live
+    cfg, repository = tied_case(tmp_path, monkeypatch)
+    cold = live.LiveRepository(cfg, adapter_factory=factory)
+    # Each call can open only one table it has no head for, so a first scan needs several calls.
+    deadline = [True]
+    monkeypatch.setattr(live.budget, "soft_expired", lambda: deadline[0])
+    arrivals = iter(range(100, 200))
+
+    def call(arguments):
+        # A new message in the active shard before every call, so its signature changes each time; once an older
+        # image too, in a table that already has a head.
+        number = next(arrivals)
+        content, kind, when = ("'<msg><img /></msg>'", 3, 1600000000) if number == 103 else (f"'text {number}'", 1, 1700000500)
+        write(cfg, "message/message_0.db",
+              f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES({number},{2000 + number},{kind},1,{when},{content},0)")
+        return getattr(cold, tool)(**arguments)
+    items, outcomes, cursor = [], [], None
+    for _ in range(40):
+        try:
+            result = call({"limit": 50, "cursor": cursor})
+        except BridgeError as error:
+            assert error.code == "index_building"
+            outcomes.append(error.code)
+            continue
+        items += result["items"]
+        cursor = result["next_cursor"]
+        if cursor is None:
+            break
+    else:
+        raise AssertionError(outcomes)
+    assert outcomes  # the opens did need more than one call
+    deadline[0] = False
+    expected = getattr(live.LiveRepository(cfg, adapter_factory=factory), tool)(limit=200)
+    assert expected["next_cursor"] is None
+    assert without_times(items) == without_times(expected["items"])
