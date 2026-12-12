@@ -43,8 +43,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 - Known limit: in a chat of about 20,000 messages or more, a write that
   changes only the time of an older attachment message and leaves its
   `sort_seq` as it was is not seen until a page reads that chat again. In
-  the WeChat 4.x databases examined, `sort_seq` is derived from the time, and
-  a change of both values is seen.
+  every WeChat 4.x message row checked, `sort_seq` is derived from the time,
+  and a change of both values is seen. A smaller chat is checked with the
+  time itself. A checksum read that fails makes that chat be read again; it
+  does not fail the call.
 - Later pages of `list_attachments`, `list_missing_attachments`,
   `get_messages`, `get_context`, `recent_messages` and the message-scan
   search no longer sort a message table again while its database has no new
