@@ -2,13 +2,22 @@
 
 name_key(value) is the skeleton two names share when a person could not tell them apart on screen:
 NFKC, then case folding, then NFKC again (so full-width letters, ligatures, NFD and NFC forms meet), then every
-whitespace, separator, control, format and default-ignorable code point removed. "Mom", "mom", "Mom " (trailing
-space), "M om", "Mom" + U+200B and the full-width "Ｍｏｍ" all give "mom". The skeleton only widens the holder
-count: it never makes two names equal for the recipient or title checks, which stay exact code point comparisons.
+whitespace, separator, control, format, private-use, unassigned and default-ignorable code point removed, and
+every letter in the confusable table below mapped to the Latin letter it looks like. "Mom", "mom", "Mom " (trailing
+space), "M om", "Mom" + U+200B, the full-width "Ｍｏｍ" and "Мом" (Cyrillic М and о) all give "mom". The skeleton only
+widens the holder count: two names with one skeleton count as 2 holders, so the send is refused as ambiguous. It
+never makes two names equal for the recipient or title checks, which stay exact code point comparisons.
+
+The confusable table is a small curated map in the style of Unicode UTS #39, for Cyrillic, Greek and a few Latin
+look-alikes (dotless i, digits 0 and 1, capital I). The standard library has no confusables data. The other choice,
+building the map from unicodedata character names, finds only a few pairs (CYRILLIC SMALL LETTER A to LATIN SMALL
+LETTER A) and misses most (Greek omicron, Cyrillic ie, es, er). NFKC does not map across scripts. A script outside
+the table (for example Armenian or Cherokee look-alikes) is not caught by the skeleton.
 
 unsafe_name(value) is True for a name that holds a code point which can hide or reorder text: a control (Cc), a
 format character (Cf, which includes the bidi controls U+200E, U+200F, U+061C, U+202A..U+202E and U+2066..U+2069,
-the zero-width space and the tag characters), a surrogate (Cs), a line or paragraph separator, or a Hangul filler.
+the zero-width space and the tag characters), a surrogate (Cs), a private-use (Co) or unassigned (Cn) code point, a
+line or paragraph separator, a Hangul filler, or a blank-looking character (the Braille blank U+2800).
 One exception: U+200D (zero-width joiner) between two emoji, as in family, profession or flag emoji, where the
 character before it is a symbol (So), a skin tone modifier or U+FE0F and the character after it is a symbol (So).
 Combining marks that are default-ignorable (variation selectors, Mongolian free variation selectors) are allowed:
@@ -21,8 +30,27 @@ _DEFAULT_IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x1
                       (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
                       (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
                       (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
-_DROPPED_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zs", "Zl", "Zp"})
-_UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+_DROPPED_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zs", "Zl", "Zp"})
+_UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
+# Characters that draw as blank but are not in a dropped category (U+3164, U+115F, U+1160 and U+FFA0 are in the
+# default-ignorable list above).
+_BLANKS = frozenset("\u2800")
+# Look-alike letters, lower case source to Latin target. The upper case of each source maps the same way. Applied
+# before case folding, so capital I (and the digit 1) map to l, as in UTS #39, and 0 and capital O map to o.
+_CONFUSABLES = {
+    # Cyrillic
+    "а": "a", "в": "b", "с": "c", "ԁ": "d", "е": "e", "ѕ": "s", "і": "i", "ј": "j", "к": "k", "ӏ": "l", "м": "m",
+    "н": "h", "о": "o", "р": "p", "ԛ": "q", "т": "t", "у": "y", "х": "x", "һ": "h", "ԝ": "w", "ь": "b", "ѵ": "v",
+    "ᴦ": "r", "г": "r", "ɡ": "g", "ɑ": "a", "ı": "i",
+    # Greek
+    "α": "a", "β": "b", "ε": "e", "ζ": "z", "η": "h", "ι": "i", "κ": "k", "μ": "m", "ν": "n", "ο": "o", "ρ": "p",
+    "τ": "t", "υ": "y", "χ": "x", "ϲ": "c", "ϳ": "j", "ω": "w",
+    # Latin
+    "0": "o", "1": "l", "|": "l",
+}
+_SKELETON_MAP = {ord(s): d for s, d in _CONFUSABLES.items()} | {ord(s.upper()): d for s, d in _CONFUSABLES.items()
+                                                                  if len(s.upper()) == 1}
+_SKELETON_MAP[ord("I")] = "l"
 _ZWJ = "\u200d"
 _SKIN_TONES = range(0x1F3FB, 0x1F400)
 
@@ -35,9 +63,10 @@ def ignorable(c: str) -> bool:
 
 def name_key(value: str) -> str:
     """The look-alike skeleton of a name; see the module docstring."""
-    folded = unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", value).casefold())
-    return "".join(c for c in folded
-                   if not (c.isspace() or unicodedata.category(c) in _DROPPED_CATEGORIES or ignorable(c)))
+    mapped = unicodedata.normalize("NFKC", value).translate(_SKELETON_MAP)
+    folded = unicodedata.normalize("NFKC", mapped.casefold()).translate(_SKELETON_MAP)
+    return "".join(c for c in folded if not (c.isspace() or c in _BLANKS or ignorable(c)
+                                             or unicodedata.category(c) in _DROPPED_CATEGORIES))
 
 
 def emoji_joiner(value: str, index: int) -> bool:
@@ -55,6 +84,6 @@ def unsafe_name(value: str) -> bool:
         if c == _ZWJ and emoji_joiner(value, index):
             continue
         category = unicodedata.category(c)
-        if category in _UNSAFE_CATEGORIES or (ignorable(c) and category != "Mn"):
+        if category in _UNSAFE_CATEGORIES or c in _BLANKS or (ignorable(c) and category != "Mn"):
             return True
     return False

@@ -274,3 +274,27 @@ def test_name_key_and_unsafe_name():
     for unsafe in ('Mom\u200b', 'Mom\u202e', '\u2066Mom\u2069', 'Mom\u200e', 'Mom\u061c', 'A\u200dB', '\u200d\U0001f600',
                    'Mom\x1b', 'Mom\u2028', '\u3164', 'Mom\U000e0041', 'Mom\ufeff', 'Mom\u00ad', 'Mom\ud800'):
         assert unsafe_name(unsafe), ascii(unsafe)
+
+
+def test_blank_private_use_and_unassigned_names_are_unsafe():
+    from wechat_bridge.send.names import unsafe_name
+    for c in ('\u2800', '\u3164', '\u115f', '\u1160', '\uffa0', '\ue000', '\U000f0000', '\u0378', '\U000e0080'):
+        assert unsafe_name('Mom' + c) and unsafe_name(c + 'Mom'), ascii(c)
+
+
+def test_look_alike_names_share_a_skeleton_and_cjk_names_stay_apart():
+    from wechat_bridge.send.names import name_key
+    latin = name_key('Mom')
+    for lookalike in ('\u041c\u043e\u043c', '\u039c\u03bfm', 'M\u043em', 'M0m', 'mOm', 'M\u2800om', 'Mom\ue000'):
+        assert name_key(lookalike) == latin, ascii(lookalike)
+    assert name_key('Iris') == name_key('lris') == name_key('1ris')
+    assert name_key('Alice') != name_key('Alicia')
+    assert name_key('\u674e\u660e') == '\u674e\u660e'
+    assert name_key('\u674e\u660e') != name_key('\u674e\u7ea2') and name_key('\u7ea2') != name_key('\u7ec5')
+    assert name_key('\u30de\u30de') == '\u30de\u30de' and name_key('\uc5c4\ub9c8') == '\uc5c4\ub9c8'
+
+
+def test_a_look_alike_contact_makes_the_recipient_ambiguous():
+    cyrillic = resolve_recipient(None, CONV, repository=Directory('Mom', '\u041c\u043e\u043c'))
+    assert cyrillic.name_count == 2
+    assert resolve_recipient(None, CONV, repository=Directory('Mom', '\u674e\u660e')).name_count == 1

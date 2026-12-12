@@ -160,8 +160,10 @@ These checks apply to every send:
 - An optional allowlist in `config.json`. No tool or command writes it, and a
   malformed allowlist refuses every send.
 - A live recipient check. It refuses a name that any other contact or chat
-  uses, or a look-alike of it, as its display name, remark or nickname.
-- A refusal of names that hold invisible or text-reordering characters, and of
+  uses, or a look-alike of it, as its display name, remark or nickname. A
+  look-alike differs only by case, width, hidden characters, or a Cyrillic or
+  Greek letter (or digit 0 or 1) that looks like a Latin one.
+- A refusal of names that hold invisible, blank or text-reordering characters, and of
   message text that holds bidi controls, tag characters or other hidden code
   points. The list is under `invalid_text` in docs/mcp.md.
 - A check that the running WeChat holds the configured account.
