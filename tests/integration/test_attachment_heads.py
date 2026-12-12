@@ -271,3 +271,35 @@ def test_the_checksum_is_an_exact_integer_for_real_text_and_null_values(tmp_path
     # A REAL time that becomes the same integer turns an undated message into a dated one: the table checksum sees it.
     write(cfg, "message/message_0.db", f"UPDATE {DIRECT_TABLE} SET create_time=1600000004 WHERE local_id=4")
     assert (checksum()[1] != before) is (path == "table")
+
+
+# Values of local_type in each class that SQLite can store in an INTEGER column, around every edge of
+# ATTACHMENT_TYPE_SQL: REAL near 3, 49 and 2**32, negative REAL, TEXT, BLOB and NULL.
+TYPE_VALUES = ("3", "3.5", "3.999", "2.5", "4.5", "49", "49.5", "48.5", "4294967295.5", "4294967299.5", "25769803825.5",
+               "-4294967293.5", "-4294967292.5", "-0.5", "'3'", "'3x'", "'abc'", "x'33'", "x'03'", "NULL")
+
+
+def test_every_stored_value_of_an_attachment_type_lies_in_a_checksum_range(tmp_path):
+    from tests.support.encrypted import Engine
+    from wechat_bridge.adapters.wechat_4_1 import ATTACHMENT_TYPE_RANGES
+    with Engine(tmp_path / "types.db") as engine:
+        engine.run("CREATE TABLE t(local_id INTEGER PRIMARY KEY, local_type INTEGER)")
+        engine.run("INSERT INTO t(local_type) VALUES" + ",".join(f"({v})" for v in TYPE_VALUES))
+        ranges = " + ".join(f"coalesce({r},0)" for r in ATTACHMENT_TYPE_RANGES)
+        rows = engine.run(f"SELECT local_id, typeof(local_type) AS kind, coalesce({ATTACHMENT_TYPE_SQL},0) AS attachment,"
+                          f" {ranges} AS ranges FROM t")
+    assert len(rows) == len(TYPE_VALUES)
+    # Every attachment row is in exactly one range, so the index checksum reads it once.
+    assert [r["local_id"] for r in rows if r["attachment"] == "1" and r["ranges"] != "1"] == []
+    assert {r["kind"] for r in rows if r["attachment"] == "1"} >= {"integer", "real", "text"}
+
+
+def test_a_written_row_with_a_real_attachment_type_drops_the_head_on_the_index_path(tmp_path, monkeypatch):
+    cfg, repository = heads_case(tmp_path, monkeypatch, "index")
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}, sort_seq) VALUES"
+          f"(5,2005,3.5,1,1600000005,{IMAGE},0,1600000005000)")
+    repository.list_attachments(limit=1)
+    write(cfg, "message/message_0.db",
+          f"UPDATE {DIRECT_TABLE} SET create_time=1700000960,sort_seq=1700000960000 WHERE local_id=5")
+    assert DIRECT_TABLE not in kept_tables(repository)["message/message_0.db"]
+    assert without_times(repository.list_attachments(limit=1)) == without_times(fresh(cfg, limit=1))

@@ -86,10 +86,12 @@ TIME_VALID = f"(typeof(create_time)='integer' AND create_time BETWEEN {MIN_TIME}
 NO_TIME = -(1 << 63)
 NEWEST_ROWS_TABLES = 200  # tables per newest_rows read transaction
 NEWEST_COLUMNS = ("local_id", "create_time", "local_type", "sort_seq")  # of a newest_rows value
-# attachment_sums: every row of ATTACHMENT_TYPE_SQL has a local_type in one of these ranges (3 and 49, or a bit above
-# the low 32 set), so an index that starts with local_type reads them without the other rows. They do not overlap, so
-# each is read by its own SELECT: one OR of them makes SQLite keep every rowid it read to remove repeats.
-ATTACHMENT_TYPE_RANGES = ("local_type IN (3,49)", "local_type>=4294967296", "local_type<0")
+# attachment_sums: every row of ATTACHMENT_TYPE_SQL has a local_type in one of these ranges, so an index that starts
+# with local_type reads them without the other rows. & cuts a REAL to an integer, so 3 is any value from 3 up to 4;
+# a value with a bit above the low 32 set is at least 2**32 or negative; TEXT and BLOB sort above every number. They
+# do not overlap, so each is read by its own SELECT: one OR of them makes SQLite keep every rowid it read to remove
+# repeats.
+ATTACHMENT_TYPE_RANGES = ("local_type>=3 AND local_type<4", "local_type=49", "local_type>=4294967296", "local_type<0")
 SUM_MODULUS = 2147483629  # a prime below 2**31: each row adds less than twice it, so no sum overflows
 SUM_SQL_CHARS = 60000  # characters of one attachment_sums statement; the reader takes up to 65536
 # A table whose newest local_id is below this is read whole for its checksum, create_time included: about 0.3 us a
