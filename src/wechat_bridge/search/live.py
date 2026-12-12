@@ -13,8 +13,9 @@ caches (never on disk) hold contacts, conversations and other per-database reads
 stat signature of exactly the databases it was built from; the conversation list keys on the SessionTable rows
 that name the chats instead of session.db's stat (_people). A message or attachment ID names its row (see
 adapters/identity.py SelfIds), so a lookup reads that one row and checks that its recomputed ID is the same ID;
-nothing is indexed. A search scan cut by the call budget keeps its progress, the call ends with index_building,
-and the next identical call continues it. Every page has a byte bound; scans in a fixed order stop early near
+nothing is indexed. A search scan, or an attachment list that reads tables it keeps no head for (_head_groups),
+cut by the call budget keeps its progress, the call ends with index_building, and the next identical call
+continues it. Every page has a byte bound; scans in a fixed order stop early near
 the call deadline and return a partial page with scan_incomplete and a cursor at the scan point.
 """
 from bisect import bisect_right
@@ -1170,7 +1171,9 @@ class LiveRepository:
         """Attachment metadata with an unverified availability label, newest message first, then attachment ID.
 
         With message_id, only the attachments of that message, in attachment ID order. Near the call deadline a
-        partial page returns with scan_incomplete and a cursor at the scan point. Raises invalid_filter.
+        partial page returns with scan_incomplete and a cursor at the scan point. Without message_id, any page
+        can raise index_building while it reads tables that have no kept head (_head_groups). Raises
+        invalid_filter.
         """
         if message_id is not None:
             valid_id(message_id, 'message')
@@ -1240,7 +1243,8 @@ class LiveRepository:
                                  cursor: str | None = None) -> dict:
         """Original files and images that never reached this Mac, newest first, each with where to find it in WeChat.
 
-        Order: message time descending, then attachment ID ascending. Raises invalid_filter, conversation_not_found,
+        Order: message time descending, then attachment ID ascending. Any page can raise index_building while it
+        reads tables that have no kept head (_head_groups). Raises invalid_filter, conversation_not_found,
         invalid_limit or invalid_cursor.
         """
         valid_limit(limit)
