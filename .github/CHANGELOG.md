@@ -6,14 +6,45 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-12
+
+This release makes the live reader work with WeChat 4.2.1. It is still
+experimental. If you need the archive-based behaviour, install `v0.2.1`.
+
 ### Changed
 
+- The `status` tool has a new field, `ignored_new_tables`: for each database,
+  the number of new tables that the schema check ignored. It is `{}` when no
+  table was ignored or the source cannot be opened.
 - `scripts/build_sqlcipher.py` keeps its download and build files in `.build/`
   in the repository.
 
 ### Removed
 
 - The point-in-time architecture and test coverage reviews of v0.1.1.
+
+### Fixed
+
+- WeChat 4.2.1 (build 270604) is no longer refused with `unsupported_build`
+  and `new_table`. On a build that is not on the supported list, a new table
+  in `session/session.db` that the bridge never reads is now ignored. 4.2.1
+  added such a table without moving any data the bridge reads. A new table in
+  any other database, a session table whose name starts with `Msg` or
+  `SessionTable`, and any change to a table the bridge reads are still
+  refused. The ignored table stays out of `adapter-schemas.json`, so versions
+  without this rule still refuse it. See `docs/compatibility.md`.
+
+### Security
+
+- `opentelemetry-api` is raised from 1.45.1 to 1.45.2 for
+  [GHSA-mf5v-w3w3-f6cg](https://github.com/advisories/GHSA-mf5v-w3w3-f6cg)
+  (quadratic-time `traceparent` parsing). The package comes in through the
+  `mcp` SDK.
+
+### Documentation
+
+- The README fallback for the archive-based behaviour now points to `v0.2.1`,
+  which reads WeChat 4.2.1. `v0.2.0` refuses that build.
 
 ## [0.3.0] - 2026-12-11
 
@@ -302,6 +333,21 @@ adapted files.
   plan stays unrecovered. Before, they were deleted only after a verified
   capture and a completed recovery. `key_copies_removed` reports the outcome.
 
+## [0.2.1] - 2026-12-11
+
+### Changed
+
+- On a WeChat build that is not on the supported list, a new table in the
+  session database that the bridge never reads no longer stops refreshes.
+  WeChat 4.2.1 added such a table, so 0.2.0 refused it with
+  `unsupported_build` and `new_table`. The table stays out of
+  `adapter-schemas.json`, so versions without this rule still refuse it, and
+  `archive-status` and the `status` tool report it as `ignored_new_tables`, a
+  count for each database. A new table in any other database, a session table
+  whose name starts with `Msg` or `SessionTable`, and any change to a table
+  the bridge reads are still refused.
+  See `docs/compatibility.md`.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added
@@ -516,8 +562,10 @@ Known limitations).
 - The bridge supports the tested WeChat line and fails closed on other builds
   with `unsupported_build`.
 
-[Unreleased]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.2.0...v0.3.0
+[0.2.1]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/xerlxzx/Wechat-MCP/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/xerlxzx/Wechat-MCP/releases/tag/v0.1.1
