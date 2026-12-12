@@ -26,8 +26,8 @@ included.
 > **Status: experimental.** v0.3.0 rewrote how the bridge reads WeChat: it now
 > reads WeChat's databases live at each call. It passes its synthetic test
 > suite, but it hasn't been tried against a real WeChat account yet. If you
-> want the previous behaviour, install v0.2.0 instead with
-> `git clone --branch v0.2.0 https://github.com/xerlxzx/Wechat-MCP.git ~/Wechat-MCP`.
+> want the previous behaviour, install v0.2.1 instead with
+> `git clone --branch v0.2.1 https://github.com/xerlxzx/Wechat-MCP.git ~/Wechat-MCP`.
 >
 > It needs macOS 27 on an Apple silicon Mac. Setup only runs on WeChat 4.1.15,
 > builds 270102 and 270135. Other builds come with limits, which
