@@ -9,7 +9,6 @@ import json
 import os
 import socket
 import stat
-from types import SimpleNamespace
 
 import pytest
 from cryptography.hazmat.primitives import padding
@@ -73,12 +72,24 @@ def file_xml(url=URL, *, key=KEY.hex(), md5=None, size=None, ext="pdf"):
     return f"<msg><appmsg><type>6</type><title>report.pdf</title>{md5_element}<appattach>{attach}</appattach></appmsg></msg>".encode()
 
 
-def source_for(xml, kind="image"):
+# A mapped original that is not on disk: the state the CDN download is for.
+IMAGE_PATH = "msg/attach/" + "0" * 32 + "/2023-11/Img/" + "c" * 32 + ".dat"
+FILE_PATH = "msg/file/2023-11/report.pdf"
+
+
+def ref_for(attachment_id, kind="image", **changes):
+    from wechat_bridge.attachments.models import AttachmentRef
+    fields = {"relative_path": IMAGE_PATH if kind == "image" else FILE_PATH,
+              "mapping_provenance": "resource_layout" if kind == "image" else "resource_hardlink"} | changes
+    return AttachmentRef(attachment_id, MESSAGE, kind, **fields)
+
+
+def source_for(xml, kind="image", **changes):
     calls = []
 
     def source(config, attachment_id):
         calls.append(attachment_id)
-        return SimpleNamespace(attachment_id=attachment_id, message_id=MESSAGE, kind=kind), xml
+        return ref_for(attachment_id, kind, **changes), xml
     source.calls = calls
     return source
 
@@ -671,6 +682,51 @@ def test_symlinked_output_folder_or_target_is_refused(config, tmp_path):
 def test_write_new_file_refuses_names_with_a_folder(tmp_path):
     for name in ("", ".", "..", "a/b"):
         assert code_of(lambda: cdn.write_new_file(tmp_path, name, b"x")) == "cdn_output_refused"
+
+
+def test_an_original_already_on_this_mac_stops_before_the_network(config):
+    enable(config)
+    original = config.account_root / IMAGE_PATH
+    original.parent.mkdir(parents=True)
+    original.write_bytes(JPEG)
+    fetcher = Fetcher(encrypt(JPEG))
+    assert code_of(lambda: cdn.download(config, ATTACHMENT, source=source_for(image_xml()), fetcher=fetcher)) \
+        == "attachment_already_local"
+    # A local file that does not match the mapping is not the original, so the download goes ahead.
+    xml = image_xml(md5=hashlib.md5(JPEG).hexdigest(), length=len(JPEG))
+    result = cdn.download(config, ATTACHMENT, source=source_for(xml, expected_size=len(JPEG) + 1), fetcher=fetcher)
+    assert result["status"] == "downloaded" and len(fetcher.calls) == 1
+    assert original.read_bytes() == JPEG
+
+
+def test_an_original_too_large_to_hash_counts_as_local(config, monkeypatch):
+    from wechat_bridge.attachments import resolver
+    enable(config)
+
+    def too_large(*args, **kwargs):
+        raise BridgeError("content_too_large")
+    monkeypatch.setattr(resolver, "resolve_attachment", too_large)
+    fetcher = Fetcher(encrypt(JPEG))
+    assert code_of(lambda: cdn.download(config, ATTACHMENT, source=source_for(image_xml()), fetcher=fetcher)) \
+        == "attachment_already_local"
+    assert fetcher.calls == []
+
+
+def test_a_thumbnail_reference_is_refused(config):
+    enable(config)
+    fetcher = Fetcher(encrypt(JPEG))
+    source = source_for(image_xml(), representation="thumbnail", relative_path=IMAGE_PATH[:-4] + "_t.dat")
+    assert code_of(lambda: cdn.download(config, ATTACHMENT, source=source, fetcher=fetcher)) == "unsupported_representation"
+    assert fetcher.calls == []
+
+
+@pytest.mark.parametrize("changes", [{"relative_path": None, "mapping_provenance": "unsupported"},
+                                     {"mapping_provenance": "conflicting"}, {"declared_local": False}])
+def test_an_unmapped_or_undeclared_original_may_be_downloaded(config, changes):
+    enable(config)
+    fetcher = Fetcher(encrypt(JPEG))
+    result = cdn.download(config, ATTACHMENT, source=source_for(image_xml(), **changes), fetcher=fetcher)
+    assert result["status"] == "downloaded" and len(fetcher.calls) == 1
 
 
 def test_disable_between_parse_and_request_stops_the_request(config, monkeypatch):

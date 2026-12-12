@@ -750,6 +750,10 @@ the tool only if the option was on when `serve` started, so restart `serve`
 after `enable-cdn-download`. The CLI needs no restart.
 
 1. The bridge reads the message XML of the attachment from the local source.
+   It refuses a thumbnail ID (`unsupported_representation`). It reads the
+   mapped original, as `fetch` does, and stops when the original is already on
+   this Mac and matches its size and digest (`attachment_already_local`). This
+   check runs after steps 2 and 3 and before any request.
 2. It takes the download URL and the AES key from the XML. For an image it uses
    `cdnbigimgurl`, then `cdnmidimgurl`, never the thumbnail. For a file it uses
    `appattach/cdnattachurl`. It uses a field only when the field holds an
@@ -1076,7 +1080,7 @@ Codes a tool call can return:
 | `invalid_arguments` | Unknown argument (`generation`, removed in v0.3.0, is one), or the SDK rejected an argument's type or range |
 | `invalid_filter` | `kind`, `type`, `representation` or `availability` outside the listed values |
 | `invalid_query`, `invalid_time_range`, `invalid_limit`, `invalid_context_limit`, `invalid_content_limit`, `invalid_id` | A value failed validation |
-| `invalid_representation`, `unsupported_representation` | `get_attachment` representation is unknown, or `decoded` was requested for a non-image |
+| `invalid_representation`, `unsupported_representation` | `get_attachment` representation is unknown, or `decoded` was requested for a non-image. From `download_from_cdn`: the ID names a thumbnail; use the ID of the original |
 | `invalid_cursor` | The cursor is malformed, unauthenticated, or bound to a different method, filter set or limit |
 | `cursor_expired` | The cursor came from v0.2.0, or it is a `search_messages` cursor of WeChat's text index and the index cannot be read now or the search passed the candidate bound. Start again without a cursor |
 | `conversation_not_found`, `message_not_found`, `attachment_not_found`, `group_not_found` | The ID is not in WeChat's databases now, after one index rebuild |
@@ -1094,7 +1098,7 @@ Codes a tool call can return:
 | `key_coverage_incomplete`, `unsupported_build`, `source_unreadable` and other setup codes | The source cannot be opened; see [troubleshooting.md](troubleshooting.md) |
 | `content_too_large` | A reply or attachment exceeds a bound in [Limits](#limits) |
 | `sql_*` | A `sql` refusal; see [SQL](#sql) |
-| `unsupported_kind`, `attachment_already_local` | CLI `fetch` only: the attachment is not a file, or its original is already on this Mac |
+| `unsupported_kind`, `attachment_already_local` | CLI `fetch` (both codes) or the CDN download (`attachment_already_local` only): the attachment is not a file, or its original is already on this Mac |
 | `ui_element_not_found`, `ui_element_ambiguous` | CLI `fetch` only: no chat window, message list or file row was found, or more than one chat window, message list, file row or download control, a message row too large to read whole, or a chat name that is not unique or holds a hidden character; `reason` names which |
 | `download_control_missing`, `download_in_progress`, `download_timeout` | CLI `fetch` only: the file row has no download control, WeChat already downloads it, or the file did not arrive within 60 seconds of the press |
 | `cdn_download_disabled` | `download_from_cdn` ran while the CDN option is off (the default) |

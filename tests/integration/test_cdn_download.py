@@ -187,3 +187,15 @@ def test_the_payload_read_keeps_the_call_budget_and_the_busy_retry(tmp_path, mon
     result = service.cdn_download(ids["image"])
     assert len(seen) == 2 and all(deadline is not None for deadline in seen)
     assert requests == [(URL, len(JPEG) + 16)] and result["size"] == len(JPEG)
+
+
+def test_a_file_that_is_already_on_this_mac_stops_before_the_network(tmp_path, monkeypatch):
+    """The golden file original is on disk and matches its mapping, so the live check refuses the download."""
+    from tests.unit.test_cdn import file_xml
+    case, service, ids, requests = cdn_case(tmp_path, monkeypatch)
+    with Engine(case.config.account_root / "db_storage/message/message_0.db") as writer:
+        writer.run(f"UPDATE {TABLE} SET message_content='{file_xml().decode()}' WHERE local_id=4")
+    with pytest.raises(BridgeError) as caught:
+        service.cdn_download(ids["file"])
+    assert caught.value.code == "attachment_already_local" and requests == []
+    assert not (case.config.state_dir / cdn.DOWNLOAD_DIR).exists() or not any((case.config.state_dir / cdn.DOWNLOAD_DIR).iterdir())

@@ -7,7 +7,8 @@ exact phrase. No MCP tool, flag or environment variable turns it on.
 
 When it is on, one download does this:
 
-1. Reads the message XML of one image or file attachment from the local source.
+1. Reads the message XML of one image or file attachment from the local source,
+   and stops when the original is already on this Mac (the same check as `fetch`).
 2. Takes a download URL and an AES key from the XML. Only a field that already
    holds an absolute https URL is used; the bridge never builds a URL from an id.
 3. Checks the URL: https only, a host under ALLOWED_HOST_SUFFIXES, no IP literal,
@@ -571,15 +572,38 @@ def write_new_file(directory: Path, name: str, data: bytes) -> str:
 
 # --- One download -------------------------------------------------------------------------------------------
 
+def require_missing_original(config: Config, ref) -> None:
+    """Refuse a request for an original that is already on this Mac; the check reads no network.
+
+    The same live check as `fetch`: resolve_attachment reads the mapped file and verifies its size and
+    digest. Only a verified original (original_available, or one too large to hash) stops the call with
+    attachment_already_local. A thumbnail reference says nothing about its original, so it is refused with
+    unsupported_representation.
+    """
+    from .resolver import resolve_attachment
+    if ref.representation != "original":
+        raise BridgeError("unsupported_representation")
+    try:
+        with resolve_attachment(ref, config, decode=False) as result:
+            availability = result.availability
+    except BridgeError as error:
+        if error.code != "content_too_large":
+            raise
+        availability = "original_available"
+    if availability == "original_available":
+        raise BridgeError("attachment_already_local")
+
+
 def download(config: Config, attachment_id: str, *, source, output_dir: Path | None = None, fetcher=None) -> dict:
     """Download, decrypt, verify and save one attachment from the CDN; the result carries the warning.
 
     source(config, attachment_id) returns (AttachmentRef, decoded message payload bytes);
     ToolService.cdn_download passes LiveRepository.message_payload. Without output_dir the file goes to the private
     cdn-downloads folder of the state directory. An earlier download of the same id
-    stops the call before the network. Raises cdn_download_disabled first when the
-    option is off, then cdn_fields_missing, cdn_url_refused, cdn_output_refused,
-    cdn_output_exists, cdn_request_failed, cdn_too_large, cdn_decrypt_failed or
+    stops the call before the network, and so does an original that is already on this Mac.
+    Raises cdn_download_disabled first when the option is off, then cdn_fields_missing,
+    cdn_url_refused, cdn_output_refused, cdn_output_exists, unsupported_representation (a
+    thumbnail reference), attachment_already_local, cdn_request_failed, cdn_too_large, cdn_decrypt_failed or
     cdn_write_failed.
     """
     if not cdn_download_enabled(config):
@@ -600,6 +624,7 @@ def download(config: Config, attachment_id: str, *, source, output_dir: Path | N
     # The image extension is known only after decrypt, so any earlier download of this id stops the request.
     if any(directory.glob(glob_escape(ref.attachment_id) + ".*")):
         raise BridgeError("cdn_output_exists")
+    require_missing_original(config, ref)
     budget = MAX_CDN_BYTES if fields.expected_size is None else min(MAX_CDN_BYTES, fields.expected_size + 16)
     # Read the state again right before the network: a disable in between stops the request.
     if not cdn_download_enabled(config):
