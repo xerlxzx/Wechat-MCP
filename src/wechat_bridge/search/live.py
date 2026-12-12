@@ -33,7 +33,7 @@ import math
 import os
 import threading
 
-from ..adapters.identity import load_identity_key, stable_id
+from ..adapters.identity import StableIds, load_identity_key, stable_id
 from ..adapters.models import SourceRef
 from ..adapters.wechat_4_1 import ATTACHMENT_TYPE_SQL, MAX_TIME, MIN_TIME, NO_TIME, RAW_TYPE_SQL, TEXT_INDEX_DB, open_adapter
 from ..adapters.wechat_4_1 import MAX_NAME_CHARACTERS
@@ -580,14 +580,19 @@ class LiveRepository:
                     continue
             above = None if known in ('new', None) else known
             username = people['tables'].get(table) if kind == 'attachments' else None
+            derive = None  # the table's StableIds, made at its first row: the same IDs as message_id and _attachment_id
             for count, local_id in enumerate(adapter.local_ids(schema, table, above=above, where=where)):
                 if count % 2000 == 1999:
                     budget.check()
                 # IDs first, so a failure while deriving them leaves no half-indexed row behind.
                 if kind == 'ids':
-                    keys = [prefix(adapter.identities.message_id(SourceRef(account, schema.database_id, table, str(local_id))))]
+                    if derive is None:
+                        derive = adapter.identities.message_ids(schema.database_id, table)
+                    keys = [prefix(derive(str(local_id)))]
                 elif username is not None:
-                    keys = [prefix(self._attachment_id(account, rows.database_id, table, local_id, marker))
+                    if derive is None:
+                        derive = StableIds('attachment', (account, rows.database_id, table), 2, self._key)
+                    keys = [prefix(derive(str(local_id), marker))
                             for marker in ('missing', 'conflict', *resources.get((username, local_id), ()))]
                 else:
                     keys = []

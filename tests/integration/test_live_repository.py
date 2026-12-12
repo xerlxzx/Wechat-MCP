@@ -384,14 +384,27 @@ def test_attachment_index_progress_survives_call_timeouts_across_shards(tmp_path
         if kind == "attachment" and components[2:4] == (DIRECT_TABLE, "1"):
             raise BridgeError("call_timeout")
         return real(kind, components, key)
+    real_ids = live.StableIds
+
+    class TimeoutIds(real_ids):  # the index build derives the same IDs through StableIds
+        def __init__(self, kind, leading, trailing, key):
+            super().__init__(kind, leading, trailing, key)
+            self.named = kind, leading
+
+        def __call__(self, *rest):
+            if self.named[0] == "attachment" and (*self.named[1], *rest)[2:4] == (DIRECT_TABLE, "1"):
+                raise BridgeError("call_timeout")
+            return super().__call__(*rest)
     cold = LiveRepository(cfg, adapter_factory=factory)
     monkeypatch.setattr(live, "stable_id", timeout_in_second_shard)
+    monkeypatch.setattr(live, "StableIds", TimeoutIds)
     assert code(lambda: cold.list_attachments(limit=50)).code == "index_building"
     first = cold._caches["attachments:message/message_0.db"]
     pending = cold._caches["rebuild:attachments:message/message_1.db"]
     read = len(pending.local_of)
     assert read == 1 and len(pending.ids) == 3  # row 9: two markers and one resource ID
     monkeypatch.setattr(live, "stable_id", real)
+    monkeypatch.setattr(live, "StableIds", real_ids)
     result = cold.list_attachments(limit=50)
     assert without_times(result["items"]) == without_times(expected) and result["next_cursor"] is None
     # The second call went on with the same rows: shard 0 was not built again, shard 1 read only what was left.

@@ -29,6 +29,37 @@ def stable_id(kind: str, components: tuple[str, ...], identity_key: bytes) -> st
     return kind + "_" + hmac.new(identity_key, encoded, hashlib.sha256).hexdigest()
 
 
+class StableIds:
+    """stable_id(kind, (*leading, *rest), identity_key) for many `rest` of `trailing` components each.
+
+    HMAC is a stream, so the shared part (header, kind and leading components) is hashed once and each ID hashes
+    only its own components: the same IDs, and the same errors, as stable_id.
+    """
+    def __init__(self, kind: str, leading: tuple[str, ...], trailing: int, identity_key: bytes):
+        if not isinstance(identity_key, bytes) or len(identity_key) != 32:
+            raise BridgeError("invalid_identity_key")
+        if not isinstance(kind, str) or not re.fullmatch(r"[a-z_]{1,32}", kind):
+            raise BridgeError("invalid_identity_kind")
+        if not isinstance(leading, tuple) or not all(isinstance(c, str) for c in leading):
+            raise BridgeError("invalid_identity_components")
+        values = (kind, *leading)
+        encoded = b"wechat-bridge-id-v1\0" + (len(values) + trailing).to_bytes(4, "big")
+        for value in values:
+            data = value.encode("utf-8")
+            encoded += len(data).to_bytes(4, "big") + data
+        self._state = hmac.new(identity_key, encoded, hashlib.sha256)
+        self._trailing, self._prefix = trailing, kind + "_"
+
+    def __call__(self, *rest: str) -> str:
+        if len(rest) != self._trailing or not all(isinstance(c, str) for c in rest):
+            raise BridgeError("invalid_identity_components")
+        state = self._state.copy()
+        for value in rest:
+            data = value.encode("utf-8")
+            state.update(len(data).to_bytes(4, "big") + data)
+        return self._prefix + state.hexdigest()
+
+
 def load_identity_key(config: Config) -> bytes:
     """Return the 32-byte account secret, creating it once under the state lock; raises invalid_identity_key."""
     with state_lock(config):
@@ -88,6 +119,10 @@ class IdentityLookup:
     def message_id(self, source) -> str:
         """Message ID from the database incarnation, table and local row."""
         return stable_id("message", (source.account_id, source.database_id, source.table, source.local_id), self._key)
+
+    def message_ids(self, database_id: str, table: str) -> StableIds:
+        """message_id for many rows of one table: ids(local_id) equals message_id(SourceRef(account, database_id, table, local_id))."""
+        return StableIds("message", (self.account_id, database_id, table), 1, self._key)
 
     def add_sender(self, database_id: str, row_id: int, username: str) -> None:
         if type(row_id) is not int or not isinstance(username, str) or not username:
