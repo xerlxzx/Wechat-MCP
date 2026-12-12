@@ -332,12 +332,21 @@ def test_a_value_that_may_be_an_element_is_refused():
             readable(value)
 
 
+WALL_LIMIT = 5.0  # seconds a caller waits at most; far above the CPU limits, far below a quadratic run on 1 MiB
+
+
 def _elapsed(call):
-    # CPU time of this thread, not wall time: a loaded machine can pause the test for longer than the limit.
+    """CPU time of this thread for call(), after a separate wall-clock limit on the same call.
+
+    The tight limits compare CPU time: a loaded machine can pause the test for longer than they
+    are, and a pause is not work. The wall-clock limit keeps a bound on what a caller waits.
+    """
     import time
-    started = time.thread_time()
+    wall, cpu = time.perf_counter(), time.thread_time()
     call()
-    return time.thread_time() - started
+    cpu, wall = time.thread_time() - cpu, time.perf_counter() - wall
+    assert wall < WALL_LIMIT
+    return cpu
 
 
 @pytest.mark.parametrize("value", [
