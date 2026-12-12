@@ -22,9 +22,16 @@ def assert_recovered(plan, backend):
 @pytest.fixture
 def handlers():
     """The handlers before the test; the test checks that setup run put them back."""
-    before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
+    numbers = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+    original = {number: signal.getsignal(number) for number in numbers}
+    # A shell starts a background job with SIGINT ignored, and setup keeps an ignored signal ignored.
+    # Give each signal a live handler, so the test checks the same thing however pytest was started.
+    for number in numbers:
+        if original[number] is signal.SIG_IGN:
+            signal.signal(number, signal.default_int_handler if number == signal.SIGINT else signal.SIG_DFL)
+    before = {number: signal.getsignal(number) for number in numbers}
     yield before
-    for number, handler in before.items():
+    for number, handler in original.items():
         signal.signal(number, handler)
 
 
