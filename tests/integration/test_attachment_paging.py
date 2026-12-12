@@ -328,3 +328,24 @@ def test_a_timeout_after_every_table_is_open_is_call_timeout(tmp_path, monkeypat
         return real(self, *arguments)
     monkeypatch.setattr(live.LiveRepository, "_decode", late_timeout)
     assert code(lambda: getattr(cold, tool)(limit=50)).code == "call_timeout"
+
+
+@pytest.mark.parametrize("tool", ["list_attachments", "list_missing_attachments"])
+def test_heads_opened_before_an_error_are_kept_for_the_next_call(tmp_path, monkeypatch, tool):
+    from wechat_bridge.search import live
+    cfg, _ = tied_case(tmp_path, monkeypatch)
+    cold = live.LiveRepository(cfg, adapter_factory=factory)
+    real, calls = live.LiveRepository._decode, [0]
+
+    def failing_once(self, *arguments):
+        calls[0] += 1
+        if calls[0] == 1:
+            raise BridgeError("result_too_large")
+        return real(self, *arguments)
+    monkeypatch.setattr(live.LiveRepository, "_decode", failing_once)
+    error = code(lambda: getattr(cold, tool)(limit=50))  # its traceback keeps the call's frames alive
+    assert error.code == "result_too_large"
+    opened = opened_tables(monkeypatch)
+    getattr(cold, tool)(limit=50)
+    # The second shard's table holds no attachment: its kept head says so, and the next call does not open it.
+    assert ("message/message_1.db", TABLE) not in opened

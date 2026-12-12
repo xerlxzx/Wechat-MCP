@@ -1207,24 +1207,26 @@ class LiveRepository:
                 picked = []
                 heads = self._heads(adapter, tables, ATTACHMENT_TYPE_SQL)
                 groups = self._head_groups(adapter, tables, start, None, heads, type_sql=ATTACHMENT_TYPE_SQL)
-                for sort, group in groups:
-                    decoded = self._decode(adapter, people, [k[1:] for k in group])
-                    found = []
-                    for key in group:
-                        message = decoded.get(key[1:])
-                        if message is None:
-                            continue
-                        found += [(sort, ref) for ref in adapter.attachment_refs(message)
-                                  if wanted(ref) and not (last and sort == last[0] and ref.attachment_id <= last[1])]
-                    found.sort(key=lambda r: r[1].attachment_id)
-                    picked += found
-                    if len(picked) > limit:
-                        break
-                    # The resumed group itself is never a scan point, so every partial page moves forward.
-                    if budget.soft_expired() and sort != start:
-                        scan_point = [sort, AFTER_ATTACHMENTS]
-                        break
-                groups.close()
+                try:
+                    for sort, group in groups:
+                        decoded = self._decode(adapter, people, [k[1:] for k in group])
+                        found = []
+                        for key in group:
+                            message = decoded.get(key[1:])
+                            if message is None:
+                                continue
+                            found += [(sort, ref) for ref in adapter.attachment_refs(message)
+                                      if wanted(ref) and not (last and sort == last[0] and ref.attachment_id <= last[1])]
+                        found.sort(key=lambda r: r[1].attachment_id)
+                        picked += found
+                        if len(picked) > limit:
+                            break
+                        # The resumed group itself is never a scan point, so every partial page moves forward.
+                        if budget.soft_expired() and sort != start:
+                            scan_point = [sort, AFTER_ATTACHMENTS]
+                            break
+                finally:
+                    groups.close()  # saves the kept heads under the lock, also on an error
                 refs = [ref for _, ref in picked[:limit + 1]]
                 if len(picked) > limit:
                     scan_point, cursor_key = None, [picked[limit - 1][0], picked[limit - 1][1].attachment_id]
@@ -1262,27 +1264,29 @@ class LiveRepository:
             selected, scan_point = [], None
             heads = self._heads(adapter, tables, ATTACHMENT_TYPE_SQL)
             groups = self._head_groups(adapter, tables, start, None, heads, type_sql=ATTACHMENT_TYPE_SQL)
-            for sort, group in groups:
-                decoded = self._decode(adapter, people, [k[1:] for k in group])
-                refs = []
-                for key in group:
-                    message = decoded.get(key[1:])
-                    if message is None:
-                        continue
-                    for ref in adapter.attachment_refs(message):
-                        if (ref.representation == 'original' and attachment_availability(asdict(ref)) == 'not_local'
-                                and (kind is None or ref.kind == kind)
-                                and not (last and sort == last[0] and ref.attachment_id <= last[1])):
-                            refs.append((ref, message))
-                refs.sort(key=lambda r: r[0].attachment_id)
-                selected += [(sort, ref, message) for ref, message in refs]
-                if len(selected) > limit:
-                    break
-                # The resumed group itself is never a scan point, so every partial page moves forward.
-                if budget.soft_expired() and sort != start:
-                    scan_point = [sort, AFTER_ATTACHMENTS]
-                    break
-            groups.close()
+            try:
+                for sort, group in groups:
+                    decoded = self._decode(adapter, people, [k[1:] for k in group])
+                    refs = []
+                    for key in group:
+                        message = decoded.get(key[1:])
+                        if message is None:
+                            continue
+                        for ref in adapter.attachment_refs(message):
+                            if (ref.representation == 'original' and attachment_availability(asdict(ref)) == 'not_local'
+                                    and (kind is None or ref.kind == kind)
+                                    and not (last and sort == last[0] and ref.attachment_id <= last[1])):
+                                refs.append((ref, message))
+                    refs.sort(key=lambda r: r[0].attachment_id)
+                    selected += [(sort, ref, message) for ref, message in refs]
+                    if len(selected) > limit:
+                        break
+                    # The resumed group itself is never a scan point, so every partial page moves forward.
+                    if budget.soft_expired() and sort != start:
+                        scan_point = [sort, AFTER_ATTACHMENTS]
+                        break
+            finally:
+                groups.close()  # saves the kept heads under the lock, also on an error
             self._keep_hardlinks(adapter, hardlinks)
             items = []
             for _, ref, message in selected[:limit]:
