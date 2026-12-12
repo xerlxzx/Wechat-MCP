@@ -324,9 +324,10 @@ and its sender's display name. It leaves out what repeats on each item or what
 only the full shape needs:
 
 - Each conversation ID and sender ID is written once, in the page's `ids`
-  table, under a short alias: `c1`, `c2`, ... for conversations and `u1`,
-  `u2`, ... for senders. An item holds the alias in `conversation` and
-  `sender` (`null` for an unknown sender).
+  table, under a short alias: `c` or `u` and the first 6 hex characters of
+  the ID, for example `c3e26f7` for `conversation_3e26f7…` and `u8f263f` for
+  `contact_8f263f…`. An item holds the alias in `conversation` and `sender`
+  (`null` for an unknown sender).
 - `conversation_names` maps each conversation alias to its display name.
 - `message_id` stays whole in every item, because each message ID is unique
   and is the argument of `get_context` and `list_attachments`.
@@ -343,34 +344,41 @@ only the full shape needs:
   `scan_incomplete`, `search_source` and so on) are the same as in the full
   shape.
 
-An alias is valid only inside the page that defines it. Tools never accept an
-alias: pass the full ID from `ids`. The aliases treat an ID as an opaque
-string, so they work with any ID format.
+The alias comes from the ID alone, so the same conversation or contact has
+the same alias on every page, and no state is kept between pages. When two
+IDs of one page would share an alias, both get 2 more characters until they
+differ, so one page never gives one alias to two IDs. Two IDs on different
+pages can still share an alias (about 1 chance in 16.7 million for one pair),
+so read an alias in the `ids` table of its own page. Tools never accept an
+alias: pass the full ID from `ids`. An ID that is not a bridge ID (a prefix,
+`_` and hex) gets an alias from its SHA-256 digest, so any ID format works.
 
 ```json
-{"items": [{"message_id": "message_…", "conversation": "c1", "sender": "u1",
+{"items": [{"message_id": "message_…", "conversation": "c3e26f7", "sender": "u8f263f",
             "utc_timestamp": "2023-11-14T22:13:20+00:00", "type": "text",
             "text": "…", "content_trust": "untrusted_external",
             "sender_display_name": "…"}],
  "next_cursor": null, "scan_incomplete": false, "detail": "compact",
- "ids": {"c1": "conversation_…", "u1": "contact_…"},
- "conversation_names": {"c1": "…"}, "content_trust": "untrusted_external"}
+ "ids": {"c3e26f7": "conversation_3e26f7…", "u8f263f": "contact_8f263f…"},
+ "conversation_names": {"c3e26f7": "…"}, "content_trust": "untrusted_external"}
 ```
 
-Sizes measured on synthetic pages of 50 short text messages, one in ten of
-them a reply, as compact JSON:
+Sizes measured in one run on synthetic pages of 50 short text messages, one
+in ten of them a reply, as compact JSON, in characters:
 
-| Page | Full | Compact |
-| --- | --- | --- |
-| One chat, 5 senders | 43,192 characters (864 per message) | 15,523 (310 per message) |
-| 20 chats, 30 senders | 43,082 characters (862 per message) | 19,382 (388 per message) |
+| Page | Full | Compact | Compact with aliases numbered per page |
+| --- | --- | --- | --- |
+| One chat, 5 senders | 43,553 (871 per message) | 18,343 (367 per message) | 17,808 (356 per message) |
+| 20 chats, 30 senders | 43,606 (872 per message) | 22,582 (452 per message) | 21,830 (437 per message) |
 
-A second design, which wrote a shortened prefix of each ID in every item
-instead of a table, gave 369 and 367 characters per message. It was not used,
-because a shortened ID cannot be passed back to a tool and can collide.
+Aliases numbered per page (`c1`, `c2`, ...) are about 3% smaller, but then
+one alias names different IDs on different pages of one session. An alias
+made from the ID names the same ID on every page. A design that wrote a
+shortened prefix of each ID in every item without a table was not used,
+because a shortened ID cannot be passed back to a tool.
 
 The default `limit` of the message tools stays 50: a compact page of 50
-messages is 15,000 to 20,000 characters, well inside the output limits of
+messages is 18,000 to 23,000 characters, well inside the output limits of
 common MCP clients, and a smaller page would only add calls.
 `list_moments` has a default `limit` of 20, because each post carries up to
 5 comments and 10 likes and is much larger than a message. On synthetic posts
@@ -400,7 +408,7 @@ It leaves out `mapping_provenance` and `declared_local`, the inputs that
 `not_checked` in a list. Only `detail: "full"` returns these three fields.
 
 A compact `list_missing_attachments` item uses the aliases of the message
-tools: `conversation` and `sender` hold `c1`, `u1` and so on, listed in the
+tools: `conversation` and `sender` hold aliases such as `c3e26f7`, listed in the
 page's `ids` table, with the conversation's name in `conversation_names` and
 the sender's name in `sender_display_name`. Its `attachment` is the compact
 attachment item without `message_id` and `content_trust`, which the item
@@ -431,20 +439,22 @@ Both compact pages carry `"detail": "compact"` and a page-level
     "message": {"message_id": "message_…",
                 "utc_timestamp": "2023-11-14T22:13:23+00:00", "type": "file",
                 "excerpt": "test.bin"},
-    "conversation": "c1", "sender": "u1", "sender_display_name": "…"}],
+    "conversation": "c…", "sender": "u…", "sender_display_name": "…"}],
  "next_cursor": null, "scan_incomplete": false, "how_to_get": "…",
  "open_in_wechat": {"enabled": false, "mode": "background", "docs": "…"},
- "detail": "compact", "ids": {"c1": "conversation_…", "u1": "contact_…"},
- "conversation_names": {"c1": "…"}, "content_trust": "untrusted_external"}
+ "detail": "compact",
+ "ids": {"c…": "conversation_…", "u…": "contact_…"},
+ "conversation_names": {"c…": "…"}, "content_trust": "untrusted_external"}
 ```
 
-Sizes of synthetic pages, as compact JSON. Files have a name and a size,
-images a size, and no item has a diagnostic code:
+Sizes measured in one run on synthetic pages, as compact JSON, in characters.
+Files have a name and a size, images a size, and no item has a diagnostic
+code:
 
 | Page | Full | Compact |
 | --- | --- | --- |
 | `list_attachments`, 50 items | 25,337 characters | 18,478 (-27%) |
-| `list_missing_attachments`, 50 items, 20 chats, 30 senders | 53,167 characters | 31,123 (-41%) |
+| `list_missing_attachments`, 50 items, 20 chats, 30 senders | 52,527 characters | 31,397 (-40%) |
 
 ## Limits
 

@@ -1,5 +1,6 @@
 """The compact default shape of the two attachment list tools, through the MCP client."""
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 
@@ -81,7 +82,9 @@ def test_list_missing_attachments_is_compact_by_default_and_full_on_request(tmp_
         assert item['sender_display_name'] == original['sender']['display_name']
         assert item['message'] | {'excerpt_is_partial': item['message'].get('excerpt_is_partial', False)} == original['message']
         assert item['content_trust'] == original['content_trust']
-    assert small['items'][0]['conversation'] == 'c1' and small['items'][0]['sender'] == 'u1'
+    first = whole['items'][0]
+    assert small['items'][0]['conversation'] == 'c' + first['conversation']['conversation_id'].removeprefix('conversation_')[:6]
+    assert small['items'][0]['sender'] == 'u' + first['sender']['contact_id'].removeprefix('contact_')[:6]
     rest = {'detail', 'content_trust', 'items', 'ids', 'conversation_names', 'observed_at'}
     assert {k: v for k, v in small.items() if k not in rest} == {k: v for k, v in whole.items() if k not in rest}
     assert small['how_to_get'] and small['open_in_wechat'] == whole['open_in_wechat']
@@ -155,7 +158,8 @@ def test_a_missing_item_without_a_sender_or_names_keeps_none():
     small = compact_attachment_page(page, missing=True)
     [item] = small['items']
     assert item['sender'] is None and 'sender_display_name' not in item
-    assert small['ids'] == {'c1': 'conversation_1'} and small['conversation_names'] == {}
+    alias = 'c1' + hashlib.sha256(b'conversation_1').hexdigest()[:5]
+    assert small['ids'] == {alias: 'conversation_1'} and small['conversation_names'] == {}
     assert item['message']['excerpt_is_partial'] is True
     assert item['attachment'] == {'attachment_id': 'attachment_1', 'kind': 'image', 'representation': 'original',
                                   'availability': 'not_local'}
@@ -166,7 +170,8 @@ def matches(doc, real):
     if isinstance(doc, str) and '…' in doc:
         return isinstance(real, str) and real.startswith(doc.split('…')[0])
     if isinstance(doc, dict):
-        return isinstance(real, dict) and list(doc) == list(real) and all(matches(doc[k], real[k]) for k in doc)
+        return isinstance(real, dict) and len(doc) == len(real) and \
+            all(matches(d, r) and matches(doc[d], real[r]) for d, r in zip(doc, real))
     if isinstance(doc, list):
         return isinstance(real, list) and all(any(matches(d, r) for r in real) for d in doc)
     return doc == real

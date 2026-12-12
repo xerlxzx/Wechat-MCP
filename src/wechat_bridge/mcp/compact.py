@@ -2,9 +2,9 @@
 
 A compact page keeps every message and its text, and drops what repeats or what only the full shape needs:
 
-* Each conversation ID and sender ID is written once, in the page's `ids` table, under a short alias
-  (`c1`, `c2`, ... for conversations, `u1`, `u2`, ... for senders). Items carry the alias. An alias is
-  valid only inside the page that defines it: tools take the full ID from `ids`, never the alias.
+* Each conversation ID and sender ID is written once, in the page's `ids` table, under a short alias made
+  from the ID itself (`c` or `u` and the first hex characters of the ID). Items carry the alias. The same ID
+  has the same alias on every page; tools take the full ID from `ids`, never the alias.
 * Message IDs stay whole in every item, because each one is unique and is the argument of get_context and
   list_attachments.
 * The per-item `source` block, `source_timestamp`, `timestamp_unit`, `source_type` and the reply's own
@@ -13,7 +13,7 @@ A compact page keeps every message and its text, and drops what repeats or what 
   its `conversation_names` map holds display names, which are untrusted external text.
 * `parse_status`, `diagnostic_codes` and `member_text` appear only when they differ from their usual values.
 
-The aliases treat an ID as an opaque string, so any ID format works.
+An ID that is not a bridge ID gets an alias from its SHA-256 digest, so any ID format works.
 
 Attachment lists (list_attachments, list_missing_attachments) use the same `detail` argument and rules:
 
@@ -29,6 +29,8 @@ Attachment lists (list_attachments, list_missing_attachments) use the same `deta
   true. The conversation kind is left out; `detail: "full"` and list_conversations give it.
 """
 
+import hashlib
+
 from ..search.query import CONTENT_TRUST
 
 DETAILS = ('compact', 'full')
@@ -39,22 +41,48 @@ _DROPPED = frozenset({'source', 'source_timestamp', 'timestamp_unit', 'source_ty
 _REPLY_KEPT = ('target_message_id', 'quoted_text', 'quoted_sender', 'resolution_status')
 
 
+ALIAS_DIGITS = 6
+_HEX = frozenset('0123456789abcdef')
+
+
+def _alias_key(value):
+    """The characters an alias is cut from: the hex part of a bridge ID, then a digest that makes any ID unique."""
+    head, _, tail = value.rpartition('_')
+    digest = hashlib.sha256(value.encode()).hexdigest()
+    return (tail + digest) if head and tail and set(tail) <= _HEX else digest
+
+
 class _Aliases:
-    """Short per-page names for long IDs; the same ID always gets the same alias inside one page."""
-    def __init__(self):
+    """Short names for long IDs, derived from the ID itself: the same ID gets the same alias on every page.
+
+    An alias is the prefix letter plus the first ALIAS_DIGITS characters of the ID's hex part. When two IDs of one
+    page would share an alias, both get 2 more characters until they differ, so one page never gives one alias to two
+    IDs. No state is kept between pages.
+    """
+    def __init__(self, values):
         self.ids, self.conversation_names = {}, {}
-        self._by_id, self._counts = {}, {'c': 0, 'u': 0}
+        self._names = {}
+        for prefix, found in values.items():
+            keys = {v: _alias_key(v) for v in dict.fromkeys(found) if v is not None}
+            length = dict.fromkeys(keys, ALIAS_DIGITS)
+            while True:
+                groups = {}
+                for value, key in keys.items():
+                    groups.setdefault(key[:length[value]], []).append(value)
+                clashes = [group for group in groups.values() if len(group) > 1]
+                if not clashes:
+                    break
+                for group in clashes:
+                    for value in group:
+                        length[value] += 2
+            self._names |= {(prefix, v): prefix + keys[v][:length[v]] for v in keys}
 
     def alias(self, prefix, value):
         if value is None:
             return None
-        key = (prefix, value)
-        if key not in self._by_id:
-            self._counts[prefix] += 1
-            name = f'{prefix}{self._counts[prefix]}'
-            self._by_id[key] = name
-            self.ids[name] = value
-        return self._by_id[key]
+        name = self._names[(prefix, value)]
+        self.ids.setdefault(name, value)
+        return name
 
 
 def _reply(reply):
@@ -89,7 +117,8 @@ def compact_page(page):
     """A message page (items, and get_context's `message`) in the compact shape; other keys stay as they are."""
     if not isinstance(page, dict) or not isinstance(page.get('items'), list):
         return page
-    aliases = _Aliases()
+    every = page['items'] + ([page['message']] if isinstance(page.get('message'), dict) else [])
+    aliases = _Aliases({'c': [i.get('conversation_id') for i in every], 'u': [i.get('sender_id') for i in every]})
     result = {k: v for k, v in page.items() if k not in ('items', 'message')}
     result['items'] = [compact_message(item, aliases) for item in page['items']]
     if isinstance(page.get('message'), dict):
@@ -140,7 +169,9 @@ def compact_attachment_page(page, missing=False):
     """A list_attachments or list_missing_attachments page in the compact shape; other keys stay as they are."""
     if not isinstance(page, dict) or not isinstance(page.get('items'), list):
         return page
-    aliases = _Aliases()
+    every = page['items'] if missing else []
+    aliases = _Aliases({'c': [(i.get('conversation') or {}).get('conversation_id') for i in every],
+                        'u': [(i.get('sender') or {}).get('contact_id') for i in every]})
     items = [_missing_item(item, aliases) if missing else compact_attachment(item) for item in page['items']]
     result = {k: items if k == 'items' else v for k, v in page.items()}
     result['detail'] = 'compact'
