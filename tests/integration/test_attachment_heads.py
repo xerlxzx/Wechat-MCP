@@ -210,7 +210,7 @@ def test_a_failed_checksum_statement_drops_the_head_and_never_fails_the_call(tmp
     real = ReadTransaction.keys
 
     def failing_keys(self, sql, *arguments, **keywords):
-        if "v * v" in sql and (failing == "every checksum statement" or " UNION ALL " in sql):
+        if "v * v" in sql and (failing == "every checksum statement" or "SELECT 1 AS i," in sql):
             raise BridgeError(error)
         return real(self, sql, *arguments, **keywords)
     monkeypatch.setattr(ReadTransaction, "keys", failing_keys)

@@ -86,9 +86,10 @@ TIME_VALID = f"(typeof(create_time)='integer' AND create_time BETWEEN {MIN_TIME}
 NO_TIME = -(1 << 63)
 NEWEST_ROWS_TABLES = 200  # tables per newest_rows read transaction
 NEWEST_COLUMNS = ("local_id", "create_time", "local_type", "sort_seq")  # of a newest_rows value
-# attachment_sums: every row of ATTACHMENT_TYPE_SQL has a local_type in these ranges (3 and 49, or a bit above the
-# low 32 set), so an index that starts with local_type reads them without the other rows.
-ATTACHMENT_TYPE_RANGES = "(local_type IN (3,49) OR local_type>=4294967296 OR local_type<0)"
+# attachment_sums: every row of ATTACHMENT_TYPE_SQL has a local_type in one of these ranges (3 and 49, or a bit above
+# the low 32 set), so an index that starts with local_type reads them without the other rows. They do not overlap, so
+# each is read by its own SELECT: one OR of them makes SQLite keep every rowid it read to remove repeats.
+ATTACHMENT_TYPE_RANGES = ("local_type IN (3,49)", "local_type>=4294967296", "local_type<0")
 SUM_MODULUS = 2147483629  # a prime below 2**31: each row adds less than twice it, so no sum overflows
 SUM_SQL_CHARS = 60000  # characters of one attachment_sums statement; the reader takes up to 65536
 # A table whose newest local_id is below this is read whole for its checksum, create_time included: about 0.3 us a
@@ -991,7 +992,6 @@ class Wechat41Adapter:
         call_timeout is raised.
         """
         m = SUM_MODULUS
-        ranges = ATTACHMENT_TYPE_RANGES + " AND " if type_sql == ATTACHMENT_TYPE_SQL else ""
         found = {}
         names = list(newest)
         with self._open(schema.relative_path) as reader:
@@ -1010,8 +1010,10 @@ class Wechat41Adapter:
                                      f" + coalesce({self._sort_seq(schema, name)},0) % {m}")
                             if kind == "table":
                                 mixed += f" + (coalesce(create_time,0) % {m}) * 1000033"
-                            part = (f"SELECT {number} AS i,sum(v * v % {m} + {m}) AS s FROM (SELECT ({mixed}) % {m} AS v "
-                                    f"FROM {schema.quote_table(name)} WHERE {ranges if kind == 'index' else ''}({type_sql}))")
+                            ranges = ATTACHMENT_TYPE_RANGES if kind == "index" and type_sql == ATTACHMENT_TYPE_SQL else ("1",)
+                            rows_of = " UNION ALL ".join(f"SELECT ({mixed}) % {m} AS v FROM {schema.quote_table(name)} "
+                                                         f"WHERE {r} AND ({type_sql})" for r in ranges)
+                            part = f"SELECT {number} AS i,sum(v * v % {m} + {m}) AS s FROM ({rows_of})"
                         # One statement holds as many tables as fit in SUM_SQL_CHARS.
                         if parts and (name is None or size + len(part) > SUM_SQL_CHARS):
                             try:
