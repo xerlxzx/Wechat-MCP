@@ -382,17 +382,20 @@ def test_a_reopen_keeps_the_connections_of_unchanged_files(tmp_path, monkeypatch
     cfg, _ = live_case(tmp_path, monkeypatch)
     kept = LiveRepository(cfg, adapter_factory=counting([]))
     snapshot(kept)
-    adapter, real, opened = kept._adapter, wechat_4_1.open_source, []
+    adapter, real, used = kept._adapter, wechat_4_1.read_schema, []
+    before = list(adapter._readers.values())
 
-    def open_counted(db, *args, **kwargs):
-        opened.append(db.relative_path)
-        return real(db, *args, **kwargs)
-    monkeypatch.setattr(wechat_4_1, "open_source", open_counted)
+    def read_recorded(reader, *args, **kwargs):  # the open reads each connection's schema once
+        used.append(reader)
+        return real(reader, *args, **kwargs)
+    monkeypatch.setattr(wechat_4_1, "read_schema", read_recorded)
     change(cfg)
     kept.list_contacts()
     assert kept._adapter is not adapter and not adapter._readers  # the old adapter closed what it kept
-    assert set(opened) & required_paths(cfg) == files
-    monkeypatch.setattr(wechat_4_1, "open_source", real)
+    # A connection that is not one of the old adapter's was opened again, wherever the open happened.
+    opened = {reader.db.relative_path for reader in used if all(reader is not old for old in before)}
+    assert opened & required_paths(cfg) == files
+    monkeypatch.setattr(wechat_4_1, "read_schema", real)
     assert_fresh(kept, cfg)
     kept.close()
 

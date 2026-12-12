@@ -193,13 +193,16 @@ def use_verification_cache(cache: VerificationCache):
         _verification_cache.reset(token)
 
 
-def verify_keys(inventory: Inventory, candidates: KeyManifest, config: Config) -> Coverage:
+def verify_keys(inventory: Inventory, candidates: KeyManifest, config: Config, *, keep: dict | None = None) -> Coverage:
     """Open each discovered database read-only with its candidate key and record a status.
 
     A reader failure maps to a status (source_busy and query_timeout map to busy); only
     BridgeError is caught, so other errors propagate. call_timeout always propagates.
     Inside use_verification_cache, a file whose salt, inode, size and mtime match an earlier
     success with the same key is not opened again; a failure drops that path's entries.
+    With keep (a dict), a reader opened for a database that ends verified stays open in keep[relative_path]
+    instead of being closed, so the caller reads through it without opening the file again; the caller closes
+    every reader left in keep, also when this function raises.
     """
     cache = _verification_cache.get()
     entries = {entry.identity: entry for entry in candidates.entries}
@@ -210,14 +213,19 @@ def verify_keys(inventory: Inventory, candidates: KeyManifest, config: Config) -
         if candidate is not None:
             file_key = cache.file_key(db, config) if cache is not None else None
             try:
+                opened = None
                 if file_key is None or not cache.hit(file_key, candidate):
-                    with open_source(db, candidate.raw_key, config=config, profile=candidate.profile):
-                        pass
+                    opened = open_source(db, candidate.raw_key, config=config, profile=candidate.profile)
                     if file_key is not None:
                         cache.put(file_key, candidate)
                 # Same path and salt but another ID: the registry rotated this
                 # incarnation. It stays unready until publication restores the key's ID.
                 status = "verified" if candidate.database_id == db.database_id else "replaced"
+                if opened is not None:
+                    if keep is not None and status == "verified":
+                        keep[db.relative_path] = opened
+                    else:
+                        opened.close()
                 verified.append(replace(candidate, verified_at=now_utc()))
             except BridgeError as error:
                 if cache is not None:

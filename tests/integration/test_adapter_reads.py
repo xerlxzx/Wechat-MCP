@@ -98,17 +98,20 @@ def test_empty_message_table_still_records_an_observation(tmp_path):
 
 
 def counting_open(monkeypatch):
+    """Every reader opened, by the key check or by the adapter."""
     from wechat_bridge.adapters import wechat_4_1
+    from wechat_bridge.source import keys
     opened, readers = Counter(), []
-    real = wechat_4_1.open_source
+    for module in (keys, wechat_4_1):
+        real = module.open_source
 
-    def wrapper(db, *args, **kwargs):
-        reader = real(db, *args, **kwargs)
-        opened[db.relative_path] += 1
-        readers.append(reader)
-        return reader
+        def wrapper(db, *args, real=real, **kwargs):
+            reader = real(db, *args, **kwargs)
+            opened[db.relative_path] += 1
+            readers.append(reader)
+            return reader
 
-    monkeypatch.setattr(wechat_4_1, "open_source", wrapper)
+        monkeypatch.setattr(module, "open_source", wrapper)
     return opened, readers
 
 

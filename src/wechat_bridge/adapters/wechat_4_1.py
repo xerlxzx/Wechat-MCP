@@ -300,22 +300,25 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
     path = config.state_dir / "keys.json"
     if not path.exists():
         raise BridgeError("setup_required")
-    coverage = verify_keys(inventory, load_manifest(path), config)
-    # A locked required database is transient: report it before coverage, never as a key problem.
-    if any(item.required and item.status == "busy" for item in coverage.databases):
-        raise BridgeError("source_busy")
-    if not coverage.ready and not skip_unreadable_shards:
-        raise BridgeError("key_coverage_incomplete")
-    skipped = _unreadable_shards(inventory, coverage)
-    owners = {d.database_id: d.relative_path for d in inventory.databases}
-    entries = {e.database_id: e for e in coverage.verified_entries if owners.get(e.database_id) == e.relative_path}
-    # Each required database opens once: the reader that reads its schema stays open for the adapter's reads.
-    readers, schemas, saved = {}, [], _SavedSchemas(config)
+    # Each required database opens once: the reader that verifies its key reads its schema and stays open for
+    # the adapter's reads (verified). Readers in verified that the adapter does not take are closed below.
+    readers, verified = {}, {}
     try:
+        coverage = verify_keys(inventory, load_manifest(path), config, keep=verified)
+        # A locked required database is transient: report it before coverage, never as a key problem.
+        if any(item.required and item.status == "busy" for item in coverage.databases):
+            raise BridgeError("source_busy")
+        if not coverage.ready and not skip_unreadable_shards:
+            raise BridgeError("key_coverage_incomplete")
+        skipped = _unreadable_shards(inventory, coverage)
+        owners = {d.database_id: d.relative_path for d in inventory.databases}
+        entries = {e.database_id: e for e in coverage.verified_entries if owners.get(e.database_id) == e.relative_path}
+        schemas, saved = [], _SavedSchemas(config)
         for db in inventory.databases:
             if db.required and db.relative_path not in skipped:
                 entry = entries[db.database_id]
-                reader = _take_reader(reuse, db, entry) or open_source(db, entry.raw_key, config=config, profile=entry.profile)
+                reader = (_take_reader(reuse, db, entry) or verified.pop(db.relative_path, None)
+                          or open_source(db, entry.raw_key, config=config, profile=entry.profile))
                 readers[db.relative_path] = reader
                 schemas.append(read_schema(reader, saved=saved))
         adapter = select_adapter(build, tuple(schemas), provisional_version=provisional_version)
@@ -351,6 +354,8 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
     except BaseException:
         _close_readers(readers)
         raise
+    finally:
+        _close_readers(verified)
     adapter._readers.update(readers)
     adapter.schema_versions.update((s.relative_path, s.schema_version) for s in schemas)
     adapter._signature = signature
