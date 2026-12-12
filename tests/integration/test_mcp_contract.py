@@ -5,7 +5,7 @@ import pytest
 from mcp import Client
 
 from tests.integration.test_mcp_service import service_case
-from tests.support.errors import tool_error, tool_error_text
+from tests.support.errors import tool_error
 
 ZERO = '0' * 64
 
@@ -43,8 +43,11 @@ def call(tmp_path, calls, monkeypatch=None):
 ])
 def test_out_of_bound_or_ill_typed_arguments_are_invalid_arguments_without_echo(tmp_path, name, arguments):
     (is_error, structured, text), = call(tmp_path, [(name, arguments)])
-    assert is_error and structured == tool_error('invalid_arguments', 'fix_request')
-    assert text == tool_error_text('invalid_arguments', 'fix_request')
+    # Written out by hand, so a change of the wire text fails here and not only in error_help.
+    message = ("An argument is unknown, has the wrong type or is out of range, or an ID is not a full ID. "
+               "A page alias such as c1 or u1 is not an ID: take the full ID from the page's ids table.")
+    assert is_error and structured == {'error': 'invalid_arguments', 'next_action': 'fix_request', 'message': message, 'fix_command': None}
+    assert text == '{"error":"invalid_arguments","next_action":"fix_request","message":"' + message + '","fix_command":null}'
 
 
 def test_missing_records_and_bad_cursors_use_stable_error_codes(tmp_path):

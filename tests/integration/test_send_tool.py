@@ -13,7 +13,7 @@ from tests.integration.test_mcp_service import service_case
 from tests.unit.test_send import Fake
 from wechat_bridge.core.config import write_private_json
 from wechat_bridge.send.recipient import Recipient
-from tests.support.errors import tool_error, tool_error_text
+from tests.support.errors import tool_error
 
 
 @pytest.fixture

@@ -101,6 +101,17 @@ def test_an_unknown_detail_is_invalid_arguments_without_echo(tmp_path):
     assert 'everything' not in result.content[0].text
 
 
+def test_a_page_alias_passed_as_an_id_is_refused_with_a_hint(tmp_path):
+    async def scenario(client):
+        compact = (await client.call_tool('get_messages', {'conversation_id': await group_id(client)})).structured_content
+        alias = compact['items'][0]['conversation']
+        return alias, await client.call_tool('get_messages', {'conversation_id': alias})
+    alias, result = run(tmp_path, scenario)
+    assert alias == 'c1'
+    assert result.is_error and result.structured_content == tool_error('invalid_arguments', 'fix_request')
+    assert 'page alias' in result.structured_content['message'] and 'ids table' in result.structured_content['message']
+
+
 def test_aliases_treat_any_id_string_as_opaque():
     ids = ['m:4f/9#1', 'c:room@chatroom', 'u:alice', 'u:bob']
     page = {'items': [

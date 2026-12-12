@@ -9,7 +9,7 @@ from tests.integration.test_live_repository import live_case, pages
 from tests.support import moments as fixture
 from tests.support.moments import AUTHOR, BASE, FRIEND, SECRETS, add_moments
 from wechat_bridge.core.errors import BridgeError
-from tests.support.errors import tool_error, tool_error_text
+from tests.support.errors import tool_error
 
 ZERO = "0" * 64
 

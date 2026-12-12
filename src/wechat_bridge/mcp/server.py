@@ -333,7 +333,7 @@ def create_server(config, *, state_dir=None, enable_send=False, send_driver=None
                         order: Annotated[str, _d('desc (default): newest first. asc: oldest first.')] = 'desc',
                         limit: Annotated[RecordLimit, LIMIT] = DEFAULT_RECORDS, cursor: Annotated[str | None, CURSOR] = None,
                         detail: Annotated[Detail, DETAIL] = 'compact') -> CallToolResult:
-        """Messages of every conversation from start (required, ISO-8601 with timezone) to an optional end, newest first, or oldest first with order='asc'. Each message carries sender_display_name and conversation_display_name. A page with scan_incomplete true is partial: call again with its next_cursor."""
+        """Messages of every conversation from start (required, ISO-8601 with timezone) to an optional end, newest first, or oldest first with order='asc'. Each message carries sender_display_name; the conversation name is in the page's conversation_names (compact) or in each message's conversation_display_name (full). A page with scan_incomplete true is partial: call again with its next_cursor."""
         return _invoke(lambda: shape(service.queries.recent_messages(start, end=end, type=type, sender_id=sender_id, order=order,
                        limit=limit, cursor=cursor), detail))
 

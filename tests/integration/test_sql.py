@@ -10,7 +10,7 @@ from tests.support.encrypted import Engine
 from tests.support.schemas import account_case, CHAT, TABLE
 from wechat_bridge.core.errors import BridgeError
 from wechat_bridge.core.next_action import for_error
-from tests.support.errors import tool_error, tool_error_text
+from tests.support.errors import tool_error
 
 INSERT = f"INSERT INTO {TABLE}(local_id,server_id,local_type,real_sender_id,create_time,message_content,WCDB_CT_message_content,packed_info_data) VALUES"
 CHANGES = {

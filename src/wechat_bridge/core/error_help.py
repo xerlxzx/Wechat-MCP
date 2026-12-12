@@ -32,7 +32,8 @@ ACTION_COMMANDS = {
 }
 
 CODE_MESSAGES = {
-    "invalid_arguments": "This tool does not take one of the given arguments, or an argument has the wrong type.",
+    "invalid_arguments": ("An argument is unknown, has the wrong type or is out of range, or an ID is not a full ID. "
+                          "A page alias such as c1 or u1 is not an ID: take the full ID from the page's ids table."),
     "invalid_time_range": "start and end must be ISO-8601 times with a timezone, for example 2026-01-31T09:00:00+08:00.",
     "invalid_timestamp": "A time must be ISO-8601 with a timezone, for example 2026-01-31T09:00:00+08:00.",
     "invalid_limit": "limit must be a whole number from 1 to 200.",

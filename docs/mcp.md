@@ -41,7 +41,8 @@ registration keeps working.
 `serve` starts even when setup is incomplete, for example before `discover`
 has created `config.json`. The client then connects and lists the same
 tools. `status` returns `isError` with the blocking code, its `next_action`,
-`"ready_for_local_queries": false` and the `environment` from `doctor`. Every
+`"ready_for_local_queries": false`, the `message` and `fix_command` of the code
+(see [Errors and trust](#errors-and-trust)) and the `environment` from `doctor`. Every
 other tool returns `{"error": "<code>", "next_action": "<action>", "message": "...", "fix_command": ...}`
 (see [Errors and trust](#errors-and-trust)). The
 server reads `config.json` again on each call, so the tools work as soon as
@@ -113,7 +114,7 @@ what it does, its accepted values and its default. The schema leaves out the
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `ignored_new_tables` (on an unlisted build, the number of new tables in each database that the schema check ignored; `{}` otherwise; see [compatibility](compatibility.md)), `legacy_archive_present` (an archive file from v0.2.0 exists) with `legacy_archive_hint` only then, environment, saved key count, latest live proof status, limits, supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`: `enabled` is `true` only while `send_message` is listed and the `enable-send` switch is still on; `serve_flag` says whether `serve` got `--enable-send`, and `turned_on` whether the switch is on), whether the `sql` tool is registered (`sql.enabled`), and `read_only`. `read_only` is `false` while `send_message` or `download_from_cdn` is registered, and `read_only_exceptions` lists each one (`cdn_download`, `send`); it is `[]` otherwise. The legacy archive never sets `next_action`, because it can hold messages that WeChat no longer has |
+| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `ignored_new_tables` (on an unlisted build, the number of new tables in each database that the schema check ignored; `{}` otherwise; see [compatibility](compatibility.md)), `legacy_archive_present` (an archive file from v0.2.0 exists) with `legacy_archive_hint` only then, environment, saved key count, latest live proof status, limits (`default_records`, `moments_default_records`, `maximum_records` and the other bounds in [Limits](#limits)), supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`: `enabled` is `true` only while `send_message` is listed and the `enable-send` switch is still on; `serve_flag` says whether `serve` got `--enable-send`, and `turned_on` whether the switch is on), whether the `sql` tool is registered (`sql.enabled`), and `read_only`. `read_only` is `false` while `send_message` or `download_from_cdn` is registered, and `read_only_exceptions` lists each one (`cdn_download`, `send`); it is `[]` otherwise. The legacy archive never sets `next_action`, because it can hold messages that WeChat no longer has |
 | `list_conversations` | `query`, `kind` (`direct`\|`group`), `unread_only` (`false`), `sort` (`name`\|`recent`), `limit`, `cursor` | Conversations, each with `unread_count` and `last_timestamp`. See [Unread counts and recency](#unread-counts-and-recency) |
 | `list_contacts` | `query`, `limit`, `cursor` | Contacts; duplicate names keep distinct IDs |
 | `get_group` | `conversation_id`, `limit`, `cursor` | Group metadata and locally observed membership (not a historical roster) |
@@ -320,7 +321,8 @@ only the full shape needs:
   and is the argument of `get_context` and `list_attachments`.
 - The per-item `source` block, `source_timestamp`, `timestamp_unit` and
   `source_type` are left out. A reply keeps `target_message_id`,
-  `quoted_text`, `quoted_sender` and `resolution_status`.
+  `quoted_text`, `quoted_sender` and `resolution_status`. A message that is
+  not a reply has no `reply` key.
 - `parse_status`, `diagnostic_codes` and `member_text` appear only when they
   differ from `ok`, `[]` and `false`.
 - Each item keeps `"content_trust": "untrusted_external"`.
