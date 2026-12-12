@@ -23,6 +23,8 @@ def alpha_case(tmp_path, monkeypatch, *, index=True):
     return cfg, repository
 
 
+TABLES = 2  # text-index content tables that hold rows in the live case
+
 NEWEST_FIRST = ["ALPHA four", "alpha three", "alpha two", "alpha one"]
 
 
@@ -188,8 +190,10 @@ def test_ranked_search_continues_its_candidate_scan_across_calls(tmp_path, monke
                 break
             except BridgeError as error:
                 assert error.code == "index_building" and calls <= rows
-    # Each cut call kept one row and fetched one more that it did not use; no kept row was read again.
-    assert rows > 2 and calls == rows and sum(reads) == rows + calls - 1
+    # Each cut call kept one row and fetched one more that it did not use. A resumed call also reads back
+    # the last row it kept in each table, to see that the table was not rewritten below it: no other kept
+    # row is read again.
+    assert rows > 2 and calls == rows and rows + calls - 1 <= sum(reads) <= rows + calls - 1 + TABLES * (calls - 1)
     assert first["search_source"] == "text_index"
     # Later pages rank from the kept candidates and read no index row again.
     del reads[:]
@@ -224,7 +228,8 @@ def test_a_cut_candidate_scan_ends_with_index_building_and_reads_only_new_rows_l
           " FROM (SELECT * FROM message_fts_v4_0_content UNION ALL SELECT * FROM message_fts_v4_1_content) WHERE c0='alpha one'")
     del reads[:]
     result = repository.search_messages("alpha", limit=10)
-    assert [i["excerpt"] for i in result["items"]] == ["alpha"] + RANKED and reads == [1]
+    # The new row, and the last row kept of each content table that the scan has read.
+    assert [i["excerpt"] for i in result["items"]] == ["alpha"] + RANKED and reads == [1 + TABLES]
     assert rows > 1
 
 
