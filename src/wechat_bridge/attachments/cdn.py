@@ -20,13 +20,14 @@ When it is on, one download does this:
    limits, and one total limit covers DNS, connect, TLS, headers and body.
 6. Decrypts with AES-128-ECB and PKCS7 padding, then checks the size and MD5 from
    the XML when they are present.
-7. Writes the result to a temporary 0600 file in the same folder, syncs it, then links it
-   to its final name. It never overwrites and refuses symlinks.
+7. Writes the result to a temporary 0600 file in the same folder, marks it with
+   com.apple.quarantine, syncs it, then links it to its final name. It never overwrites and refuses symlinks.
 
 No result carries the URL, the host, the key or exception text.
 """
 import base64
 import binascii
+import errno
 from dataclasses import dataclass, field
 import hashlib
 import http.client
@@ -61,6 +62,10 @@ MAX_CDN_BYTES = 67108864
 MAX_URL_CHARACTERS = 4096
 USER_AGENT = "wechat-bridge"
 TEMPORARY_PREFIX = ".cdn-partial-"
+QUARANTINE_ATTRIBUTE = "com.apple.quarantine"
+# flags;download time in hex;agent. 0081 is the flag value macOS itself uses for a file that arrives from
+# another machine and is not yet approved by the person; Gatekeeper checks such a file before it runs.
+QUARANTINE_FORMAT = "0081;{:08x};wechat-bridge;"
 
 WARNING = ("DANGER: experimental CDN download. It was never tested on a real WeChat account and may not work. "
            "It sends requests from this Mac to Tencent servers, which may break the WeChat terms of use and "
@@ -530,14 +535,40 @@ def _image_extension(data: bytes) -> str:
     return "bin"
 
 
+_fsetxattr = None
+
+
+def set_quarantine(fd: int, *, now=time.time) -> None:
+    """Mark an open file as downloaded from the network (com.apple.quarantine); raises OSError on failure.
+
+    Uses fsetxattr on the descriptor, so the mark lands on the file that was written, never on a path.
+    """
+    global _fsetxattr
+    if sys.platform != "darwin":
+        raise OSError(errno.ENOTSUP, "quarantine needs macOS")
+    if _fsetxattr is None:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        function = libc.fsetxattr
+        function.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32,
+                             ctypes.c_int)
+        function.restype = ctypes.c_int
+        _fsetxattr = function
+    value = QUARANTINE_FORMAT.format(int(now())).encode("ascii")
+    if _fsetxattr(fd, QUARANTINE_ATTRIBUTE.encode("ascii"), value, len(value), 0, 0) != 0:
+        import ctypes
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
 def write_new_file(directory: Path, name: str, data: bytes) -> str:
     """Write data as a new 0600 file in an existing directory; never overwrite, never follow a symlink.
 
-    The bytes go to a new hidden temporary file in the same directory (O_EXCL, O_NOFOLLOW), which is
-    synced and then hard-linked to name. link refuses an existing name, a symlink included, so a file
+    The bytes go to a new hidden temporary file in the same directory (O_EXCL, O_NOFOLLOW), which gets
+    the com.apple.quarantine mark, is synced and is then hard-linked to name. link refuses an existing name, a symlink included, so a file
     at name is either complete or absent. The temporary name is removed in every case. Raises
     cdn_output_refused (the folder or a parent is a symlink, or it is not a folder), cdn_output_exists
-    (a file with that name exists) or cdn_write_failed (also on a volume without hard links).
+    (a file with that name exists) or cdn_write_failed (also on a volume without hard links or extended attributes).
     """
     if "/" in name or name in ("", ".", "..") or name.startswith(TEMPORARY_PREFIX):
         raise BridgeError("cdn_output_refused")
@@ -561,6 +592,7 @@ def write_new_file(directory: Path, name: str, data: bytes) -> str:
             view = memoryview(data)
             while view:
                 view = view[os.write(fd, view):]
+            set_quarantine(fd)
             os.fsync(fd)
             os.close(fd); fd = None
             try:

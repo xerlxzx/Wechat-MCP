@@ -778,8 +778,10 @@ after `enable-cdn-download`. The CLI needs no restart.
    MD5 from the XML when they are present. A mismatch writes nothing.
 7. It writes the file as a new 0600 file named `<attachment_id>.<extension>`.
    The bytes first go to a hidden temporary file in the same folder, which is
-   synced to disk and then linked to the final name, so the final name never
-   holds a partial file. The folder must support hard links; on a volume
+   marked with `com.apple.quarantine` (as a browser download is), synced to
+   disk and then linked to the final name, so the final name never holds a
+   partial or unmarked file. A volume that cannot hold the mark fails with
+   `cdn_write_failed`. The folder must support hard links; on a volume
    without them (for example exFAT) the write fails with `cdn_write_failed`.
    The MCP tool writes to the private `cdn-downloads` folder in the state
    directory. The CLI writes there too, or to an existing folder named with

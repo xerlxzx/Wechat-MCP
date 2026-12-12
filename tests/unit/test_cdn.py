@@ -793,3 +793,44 @@ def test_every_cdn_code_has_a_next_action_and_none_is_retry():
     assert codes <= set(ERROR_ACTIONS)
     assert all(ERROR_ACTIONS[c] in ("ask_user", "stop_and_report", "fix_request") for c in codes)
     assert ERROR_ACTIONS["cdn_download_disabled"] == "ask_user"
+
+
+# --- Quarantine ----------------------------------------------------------------------------------------------
+
+def quarantine_of(path):
+    """Read the mark through the system xattr tool, a path independent of the code under test."""
+    import subprocess
+    done = subprocess.run(["/usr/bin/xattr", "-p", cdn.QUARANTINE_ATTRIBUTE, str(path)], capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def test_each_download_carries_the_quarantine_mark(config):
+    import re
+    import time
+    enable(config)
+    before = int(time.time())
+    xml = image_xml(md5=hashlib.md5(JPEG).hexdigest(), length=len(JPEG))
+    result = cdn.download(config, ATTACHMENT, source=source_for(xml), fetcher=Fetcher(encrypt(JPEG)))
+    mark = quarantine_of(config.state_dir / cdn.DOWNLOAD_DIR / result["file_name"])
+    assert mark is not None and re.fullmatch(r"0081;[0-9a-f]{8};wechat-bridge;", mark)
+    assert before <= int(mark.split(";")[1], 16) <= int(time.time())
+    assert URL not in mark and HOST not in mark
+
+
+def test_a_file_that_cannot_be_marked_is_not_written(tmp_path, monkeypatch):
+    def refused(fd, **kwargs):
+        raise OSError(45, "Operation not supported")
+    monkeypatch.setattr(cdn, "set_quarantine", refused)
+    assert code_of(lambda: cdn.write_new_file(tmp_path, "a.jpg", JPEG)) == "cdn_write_failed"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_mark_is_set_through_the_descriptor(tmp_path):
+    path = tmp_path / "plain"
+    path.write_bytes(b"x")
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        cdn.set_quarantine(fd, now=lambda: 0x12345678)
+    finally:
+        os.close(fd)
+    assert quarantine_of(path) == "0081;12345678;wechat-bridge;"
