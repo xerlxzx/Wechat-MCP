@@ -16,7 +16,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   and a 0.3 cursor that holds such an ID returns `cursor_expired`. Read the
   IDs again after the upgrade.
 - `list_attachments` lists the newest message first, then attachment ID. A
-  later page reads only the message tables near its place. On the synthetic
+  later page reads only the message tables near its place. Messages with the
+  same time can come in another order in `recent_messages` and search
+  results, because the order of equal times follows the new IDs. On the synthetic
   account the first page took 1.8 s instead of 5.0 s, a lookup by attachment
   ID 0.35 s instead of 4.9 s, and 40 pages 3.9 s instead of 8.2 s.
 - On a large account, any page of `list_attachments` without `message_id`
@@ -122,6 +124,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 ### Fixed
 
 - An image without a valid time no longer makes attachment lists fail.
+- Paging through `list_attachments` no longer lists some attachments twice.
+  On the synthetic test account, 0.3.2 listed 993 of about 180,000
+  attachments twice.
 
 ## [0.3.2] - 2026-12-12
 
