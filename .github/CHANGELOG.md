@@ -28,7 +28,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   leave the kept tables as they are. A call that runs out of time after it
   read every table it needed returns `call_timeout`. When a database changes
   between pages in a way its file size and time do not show, the call returns
-  `source_changed`, which the server retries.
+  `source_changed`, which the server retries. As with the 0.3 index, a kept
+  table does not see an older row that WeChat changes in place, or a new row
+  stored below the newest one, until the table is read again.
 - Known limit: a `list_attachments` or `list_missing_attachments` page that
   must read one message table of more than about 12 million rows can return
   `query_timeout` on every call. `get_messages` on such a chat already fails
