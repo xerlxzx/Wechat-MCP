@@ -16,9 +16,12 @@ def heads_case(tmp_path, monkeypatch, path):
     with an old time as its newest row (7). local_ids 4 and 5 stay free below the newest row.
 
     path "index" gives each message table the indexes of WeChat 4.x message tables and sort_seq = create_time*1000,
-    so its heads are checked by index; path "table" keeps the golden tables, which have neither.
+    and checks tables of any size by index; path "table" keeps the golden tables, which have neither.
     """
+    from wechat_bridge.adapters import wechat_4_1
     cfg, repository = live_case(tmp_path, monkeypatch)
+    if path == "index":
+        monkeypatch.setattr(wechat_4_1, "SUM_TABLE_ROWS", 0)
     write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES"
           f"(3,2003,3,1,1600000000,{IMAGE},0),(6,2006,1,1,1700000950,'late text',0),(7,2007,1,1,1600000001,'old text',0)")
     if path == "index":
@@ -50,6 +53,27 @@ def fresh(cfg, **arguments):
 def test_the_fixture_reads_the_checksum_of_its_path(tmp_path, monkeypatch, path):
     _, repository = heads_case(tmp_path, monkeypatch, path)
     assert set(kinds(repository).values()) == {path}
+
+
+def test_a_table_below_the_size_limit_is_read_whole_also_with_an_index(tmp_path, monkeypatch):
+    from wechat_bridge.adapters import wechat_4_1
+    _, repository = heads_case(tmp_path, monkeypatch, "index")
+    monkeypatch.setattr(wechat_4_1, "SUM_TABLE_ROWS", 8)  # the direct table's newest local_id is 7
+    found = kinds(repository)
+    assert found[("message/message_0.db", DIRECT_TABLE)] == "table"
+    assert found[("message/message_0.db", TABLE)] == "table"
+    monkeypatch.setattr(wechat_4_1, "SUM_TABLE_ROWS", 7)
+    assert kinds(repository)[("message/message_0.db", DIRECT_TABLE)] == "index"
+
+
+def test_a_newest_row_whose_sort_seq_does_not_follow_create_time_gives_the_table_checksum(tmp_path, monkeypatch):
+    cfg, repository = heads_case(tmp_path, monkeypatch, "index")
+    write(cfg, "message/message_0.db",
+          f"INSERT INTO {DIRECT_TABLE}({COLUMNS}, sort_seq) VALUES(8,2008,1,1,1600000002,'new',0,1600000002000+1000)")
+    assert kinds(repository)[("message/message_0.db", DIRECT_TABLE)] == "table"
+    repository.list_attachments(limit=1)
+    write(cfg, "message/message_0.db", f"UPDATE {DIRECT_TABLE} SET create_time=1700000999 WHERE local_id=3")
+    assert without_times(repository.list_attachments(limit=1)) == without_times(fresh(cfg, limit=1))
 
 
 CHANGES = {
@@ -123,9 +147,10 @@ def test_a_partial_expression_or_narrower_index_gives_the_table_checksum(tmp_pat
 def test_the_checksum_of_extreme_values_does_not_overflow_and_sees_a_change(tmp_path, monkeypatch, path):
     cfg, repository = heads_case(tmp_path, monkeypatch, path)
     top = (1 << 63) - 1
+    # Image types with a bit above the low 32 set, one of them negative, and the largest and smallest integers.
     write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}, sort_seq) VALUES"
           f"(5,{top},{(1 << 62) | 3},1,{(1 << 62) // 1000},{IMAGE},0,{(1 << 62) // 1000 * 1000}),"
-          f"(4,-{top},-{top},1,-{top},{IMAGE},0,-{top})")
+          f"(4,-{top},{3 - (1 << 32)},1,-{top},{IMAGE},0,-{top})")
 
     def checksum():
         with repository._source() as adapter:
@@ -134,5 +159,26 @@ def test_the_checksum_of_extreme_values_does_not_overflow_and_sees_a_change(tmp_
             return adapter.attachment_sums(schema, newest, ATTACHMENT_TYPE_SQL)[DIRECT_TABLE]
     before = checksum()
     assert before[0] == path
-    write(cfg, "message/message_0.db", f"UPDATE {DIRECT_TABLE} SET sort_seq=sort_seq-1000 WHERE local_id=5")
-    assert checksum() != before
+    for local_id in (5, 4):
+        write(cfg, "message/message_0.db", f"UPDATE {DIRECT_TABLE} SET sort_seq=sort_seq+1000 WHERE local_id={local_id}")
+        assert checksum() not in (before, None)
+        before = checksum()
+
+
+def test_a_checksum_read_cut_at_a_first_open_keeps_no_head_without_its_checksum(tmp_path, monkeypatch):
+    from wechat_bridge.adapters.wechat_4_1 import Wechat41Adapter
+    from wechat_bridge.core.errors import BridgeError
+    cfg, repository = heads_case(tmp_path, monkeypatch, "table")
+    real, calls = Wechat41Adapter.attachment_sums, [0]
+
+    def cut_once(self, *arguments, **keywords):
+        calls[0] += 1
+        if calls[0] == 1:
+            raise BridgeError("call_timeout")  # the call deadline during the first checksum read
+        return real(self, *arguments, **keywords)
+    monkeypatch.setattr(Wechat41Adapter, "attachment_sums", cut_once)
+    with pytest.raises(BridgeError):
+        repository.list_attachments(limit=1)
+    repository.list_attachments(limit=1)
+    write(cfg, "message/message_0.db", CHANGES["a newest image below the newest row"])
+    assert without_times(repository.list_attachments(limit=1)) == without_times(fresh(cfg, limit=1))
