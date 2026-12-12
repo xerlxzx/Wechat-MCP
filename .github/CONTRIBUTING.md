@@ -21,12 +21,15 @@ By contributing you license your contribution under the project's MIT license ([
 
 ```sh
 uv sync --locked
-uv run pytest -q                                    # full suite; must pass with 0 skips (see below)
+uv run pytest -q -n auto                            # full suite on all cores; must pass with 0 skips (see below)
 WECHAT_BRIDGE_LLDB_TESTS=1 uv run pytest -q -m lldb # opt-in LLDB tests
 uv run pytest tests/unit/test_keys.py -q            # one file
 uv run pytest tests/integration/test_mcp.py::NAME   # one test
 uv build                                            # wheel, when packaging changes
 ```
+
+`-n auto` runs the suite on all CPU cores with `pytest-xdist`. Leave it out
+for one file or one test: the worker start-up then costs more than it saves.
 
 The only allowed skips are the tests marked `lldb`. They start Apple LLDB
 against a small test program that the test builds, so they need Xcode command
@@ -165,7 +168,7 @@ that includes private material is not acceptable.
 ### Pull request checklist
 
 - [ ] Branch name and commit messages follow the conventions above
-- [ ] `uv run pytest -q` passes with 0 skips after the last change (tests marked `lldb` excepted)
+- [ ] `uv run pytest -q -n auto` passes with 0 skips after the last change (tests marked `lldb` excepted)
 - [ ] If `setup/` changed, `WECHAT_BRIDGE_LLDB_TESTS=1 uv run pytest -q -m lldb` passes
 - [ ] New behavior and bug fixes have tests; bug fixes include a failing-first regression
 - [ ] Tests use synthetic fixtures only; no real identifiers, keys, content or paths anywhere in the diff

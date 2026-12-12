@@ -6,6 +6,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## [Unreleased]
 
+### Changed
+
+- The development dependencies include `pytest-xdist` (MIT), so the full
+  suite can run on all CPU cores with `uv run pytest -q -n auto`. On an
+  8-core Mac this cut a full run from about 110 to about 35 seconds.
+
 ## [0.3.1] - 2026-12-12
 
 This release makes the live reader work with WeChat 4.2.1. It is still
