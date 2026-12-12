@@ -794,12 +794,16 @@ after `enable-cdn-download`. The CLI needs no restart.
 6. It decrypts with AES-128-ECB and PKCS7 padding, then checks the size and
    MD5 from the XML when they are present. A mismatch writes nothing.
 7. It writes the file as a new 0600 file named `<attachment_id>.<extension>`.
-   The bytes first go to a hidden temporary file in the same folder, which is
-   marked with `com.apple.quarantine` (as a browser download is), synced to
-   disk and then linked to the final name, so the final name never holds a
-   partial or unmarked file. A volume that cannot hold the mark fails with
-   `cdn_write_failed`. The folder must support hard links; on a volume
-   without them (for example exFAT) the write fails with `cdn_write_failed`.
+   The bytes first go to a hidden temporary file (`.cdn-partial-*.part`) in
+   the same folder, which is marked with `com.apple.quarantine` (as a browser
+   download is), synced to disk and then linked to the final name, so the
+   final name never holds a partial file. On a volume without hard links (for
+   example exFAT), the bridge creates the final name as a new file, sets the
+   mark, then copies the synced bytes into it. A crash during that copy can
+   leave a partial file at the final name. On a volume that cannot hold the
+   mark, the file is written without it and the result says
+   `"quarantine": false`; any other failure to set the mark writes nothing
+   (`cdn_write_failed`).
    The MCP tool writes to the private `cdn-downloads` folder in the state
    directory. The CLI writes there too, or to an existing folder named with
    `--output`. It never overwrites a file and refuses a symlinked folder or
@@ -809,7 +813,10 @@ after `enable-cdn-download`. The CLI needs no restart.
 The result holds `status`, `attachment_id`, `message_id`, `kind`, `folder`
 (`state_cdn_downloads` or `output`), `file_name`, `size`, `sha256`,
 `verification_basis` (`md5_and_size`, `md5`, `size` or `padding_only`),
-`tested` (always `false`) and `warning`. Every result and every error of this
+`quarantine` (`true` when the file has the `com.apple.quarantine` mark),
+`tested` (always `false`) and `warning`. Treat a file with `quarantine` `false`
+with extra care: macOS does not check it, or an app that is extracted from it,
+before it opens. Every result and every error of this
 tool carries `warning`. No result holds the URL, the host, the key or a path.
 `status` reports the switch as `cdn_download` (`enabled`, `tested`, `warning`).
 

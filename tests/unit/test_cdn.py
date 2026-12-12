@@ -3,6 +3,7 @@
 No test reaches the network. An autouse fixture makes DNS and socket connects fail,
 so a missed mock fails the test instead of sending a request.
 """
+import errno
 import hashlib
 import io
 import json
@@ -634,7 +635,7 @@ def test_download_writes_a_new_private_file_and_never_overwrites(config):
     assert result == {"status": "downloaded", "attachment_id": ATTACHMENT, "message_id": MESSAGE, "kind": "image",
                       "folder": "state_cdn_downloads", "file_name": path.name, "size": len(JPEG),
                       "sha256": hashlib.sha256(JPEG).hexdigest(), "verification_basis": "md5_and_size",
-                      "tested": False, "warning": cdn.WARNING}
+                      "quarantine": True, "tested": False, "warning": cdn.WARNING}
     assert URL not in json.dumps(result) and KEY.hex() not in json.dumps(result)
     again = Fetcher(encrypt(b"\xff\xd8\xff other"))
     assert code_of(lambda: cdn.download(config, ATTACHMENT, source=source_for(image_xml()), fetcher=again)) == "cdn_output_exists"
@@ -706,10 +707,50 @@ def test_a_file_that_appears_before_the_link_is_kept(tmp_path, monkeypatch):
     assert seen[0].st_size == len(JPEG) and stat.S_IMODE(seen[0].st_mode) == 0o600
 
 
-def test_a_volume_without_hard_links_fails_closed(tmp_path, monkeypatch):
+@pytest.mark.parametrize("code", [errno.ENOTSUP, errno.EPERM, errno.EXDEV])
+def test_a_volume_without_hard_links_gets_a_copy(tmp_path, monkeypatch, code):
     def unsupported(*args, **kwargs):
-        raise OSError(45, "Operation not supported")
+        raise OSError(code, "no hard links here")
     monkeypatch.setattr(os, "link", unsupported)
+    assert cdn.write_download(tmp_path, "a.jpg", JPEG) == ("a.jpg", True)
+    path = tmp_path / "a.jpg"
+    assert [p.name for p in tmp_path.iterdir()] == ["a.jpg"] and path.read_bytes() == JPEG
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600 and quarantine_of(path).endswith(";wechat-bridge;")
+
+
+def test_the_copy_fallback_never_overwrites_or_follows_a_symlink(tmp_path, monkeypatch):
+    def unsupported(*args, **kwargs):
+        raise OSError(errno.ENOTSUP, "no hard links here")
+    monkeypatch.setattr(os, "link", unsupported)
+    victim = tmp_path / "victim"
+    victim.write_bytes(b"keep")
+    (tmp_path / "a.jpg").symlink_to(victim)
+    (tmp_path / "b.jpg").write_bytes(b"other")
+    assert code_of(lambda: cdn.write_new_file(tmp_path, "a.jpg", JPEG)) == "cdn_output_exists"
+    assert code_of(lambda: cdn.write_new_file(tmp_path, "b.jpg", JPEG)) == "cdn_output_exists"
+    assert victim.read_bytes() == b"keep" and (tmp_path / "b.jpg").read_bytes() == b"other"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a.jpg", "b.jpg", "victim"]
+
+
+def test_a_failed_copy_removes_only_its_own_file(tmp_path, monkeypatch):
+    def unsupported(*args, **kwargs):
+        raise OSError(errno.ENOTSUP, "no hard links here")
+    real_pread = os.pread
+
+    def broken(fd, size, offset):
+        if offset > 0:
+            raise OSError(errno.EIO, "disk gone")
+        return real_pread(fd, 4, offset)
+    monkeypatch.setattr(os, "link", unsupported)
+    monkeypatch.setattr(os, "pread", broken)
+    assert code_of(lambda: cdn.write_new_file(tmp_path, "a.jpg", JPEG)) == "cdn_write_failed"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_another_link_error_still_fails_closed(tmp_path, monkeypatch):
+    def broken(*args, **kwargs):
+        raise OSError(errno.EIO, "disk gone")
+    monkeypatch.setattr(os, "link", broken)
     assert code_of(lambda: cdn.write_new_file(tmp_path, "a.jpg", JPEG)) == "cdn_write_failed"
     assert list(tmp_path.iterdir()) == []
 
@@ -828,9 +869,22 @@ def test_each_download_carries_the_quarantine_mark(config):
     assert URL not in mark and HOST not in mark
 
 
-def test_a_file_that_cannot_be_marked_is_not_written(tmp_path, monkeypatch):
+@pytest.mark.parametrize("code", [errno.ENOTSUP, errno.EOPNOTSUPP])
+def test_a_volume_without_extended_attributes_gets_an_unmarked_file_and_says_so(config, tmp_path, monkeypatch, code):
+    def unsupported(fd, **kwargs):
+        raise OSError(code, "no extended attributes here")
+    monkeypatch.setattr(cdn, "set_quarantine", unsupported)
+    enable(config)
+    xml = image_xml(md5=hashlib.md5(JPEG).hexdigest(), length=len(JPEG))
+    result = cdn.download(config, ATTACHMENT, source=source_for(xml), fetcher=Fetcher(encrypt(JPEG)), output_dir=tmp_path)
+    assert result["quarantine"] is False and (tmp_path / result["file_name"]).read_bytes() == JPEG
+    assert quarantine_of(tmp_path / result["file_name"]) is None
+
+
+@pytest.mark.parametrize("code", [errno.EIO, errno.EACCES, errno.ENOSPC])
+def test_any_other_mark_failure_writes_nothing(tmp_path, monkeypatch, code):
     def refused(fd, **kwargs):
-        raise OSError(45, "Operation not supported")
+        raise OSError(code, "mark failed")
     monkeypatch.setattr(cdn, "set_quarantine", refused)
     assert code_of(lambda: cdn.write_new_file(tmp_path, "a.jpg", JPEG)) == "cdn_write_failed"
     assert list(tmp_path.iterdir()) == []

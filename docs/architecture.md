@@ -112,7 +112,7 @@ Private state lives outside the repository, by default in
 | `image-material.json` | Optional explicit image-key candidates; when absent, material is derived from known app-data locations |
 | `ui-automation.json` | Optional `{"version": 1, "enabled": true\|false, "mode": "background"\|"focus"\|"offspace"}` switch for the `reveal` helper; absent or unreadable means off, and a missing mode means `background` |
 | `cdn-download.json` | Optional `{"version": 1, "enabled": true\|false}` switch for the experimental CDN download; only `enable-cdn-download` in a terminal writes `true`; absent or unreadable means off |
-| `cdn-downloads/` | Files that the CDN download wrote, each a new 0600 file named `<attachment_id>.<extension>` |
+| `cdn-downloads/` | Files that the CDN download wrote, each a new 0600 file named `<attachment_id>.<extension>` with the `com.apple.quarantine` mark |
 | `adapter-schemas.json` | Schema observation, written only when the observed shapes change |
 | `send/send-log.jsonl`, `send/blocked.json`, `send/send.lock` | Send attempts and results (keyed text digests, never text), chats blocked after an unconfirmed send, and the send lock; only when sending is used |
 | `send-helper/` | The compiled send helper, a copy of its Swift source and a record of the binary's SHA-256 |

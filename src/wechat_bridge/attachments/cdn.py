@@ -21,7 +21,8 @@ When it is on, one download does this:
 6. Decrypts with AES-128-ECB and PKCS7 padding, then checks the size and MD5 from
    the XML when they are present.
 7. Writes the result to a temporary 0600 file in the same folder, marks it with
-   com.apple.quarantine, syncs it, then links it to its final name. It never overwrites and refuses symlinks.
+   com.apple.quarantine, syncs it, then links it to its final name (or copies it
+   to a new name on a volume without hard links). It never overwrites and refuses symlinks.
 
 No result carries the URL, the host, the key or exception text.
 """
@@ -562,14 +563,72 @@ def set_quarantine(fd: int, *, now=time.time) -> None:
         raise OSError(code, os.strerror(code))
 
 
-def write_new_file(directory: Path, name: str, data: bytes) -> str:
-    """Write data as a new 0600 file in an existing directory; never overwrite, never follow a symlink.
+# Errors that mean "this volume cannot do it", not "something is wrong": a missing hard link or extended
+# attribute support (FAT, exFAT, some network shares). Any other error still fails the write.
+_UNSUPPORTED = frozenset({errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.EXDEV, errno.EMLINK, errno.ENOSYS})
 
-    The bytes go to a new hidden temporary file in the same directory (O_EXCL, O_NOFOLLOW), which gets
-    the com.apple.quarantine mark, is synced and is then hard-linked to name. link refuses an existing name, a symlink included, so a file
-    at name is either complete or absent. The temporary name is removed in every case. Raises
-    cdn_output_refused (the folder or a parent is a symlink, or it is not a folder), cdn_output_exists
-    (a file with that name exists) or cdn_write_failed (also on a volume without hard links or extended attributes).
+
+def _mark(fd: int) -> bool:
+    """Set the quarantine mark; False when the volume cannot hold extended attributes, OSError otherwise."""
+    try:
+        set_quarantine(fd)
+    except OSError as error:
+        if error.errno in (errno.ENOTSUP, errno.EOPNOTSUPP):
+            return False
+        raise
+    return True
+
+
+def _copy_to_new_name(source: int, folder: int, name: str, size: int) -> bool:
+    """Fallback for a volume without hard links: create name with O_EXCL and copy the synced temporary file.
+
+    Returns whether the quarantine mark was set. The mark is set before the first byte, so the name never
+    holds data without it when the volume supports it. On a failure after the create, the new file is removed
+    only when it is still the file that this call created. Raises cdn_output_exists or OSError.
+    """
+    try:
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=folder)
+    except FileExistsError:
+        raise BridgeError("cdn_output_exists") from None
+    created = os.fstat(fd)
+    try:
+        os.fchmod(fd, 0o600)
+        marked = _mark(fd)
+        offset = 0
+        while offset < size:
+            chunk = os.pread(source, min(1048576, size - offset), offset)
+            if not chunk:
+                raise OSError(errno.EIO, "short read")
+            view = memoryview(chunk)
+            while view:
+                view = view[os.write(fd, view):]
+            offset += len(chunk)
+        os.fsync(fd)
+    except BaseException:
+        try:
+            now = os.stat(name, dir_fd=folder, follow_symlinks=False)
+            if (now.st_dev, now.st_ino) == (created.st_dev, created.st_ino):
+                os.unlink(name, dir_fd=folder)
+        except OSError:
+            pass
+        raise
+    finally:
+        os.close(fd)
+    return marked
+
+
+def write_download(directory: Path, name: str, data: bytes) -> tuple[str, bool]:
+    """Write data as a new 0600 file in an existing directory; return (name, quarantine mark set).
+
+    Never overwrites and never follows a symlink. The bytes go to a new hidden temporary file in the same
+    directory (O_EXCL, O_NOFOLLOW), which gets the com.apple.quarantine mark, is synced and is then
+    hard-linked to name; link refuses an existing name, a symlink included, so the file at name is complete or
+    absent. On a volume without hard links, name is created with O_EXCL and the synced bytes are copied into
+    it; a crash during that copy can leave a partial file at name. On a volume without extended attributes
+    the file is written without the mark and the second value is False. The temporary name is removed in
+    every case.
+    Raises cdn_output_refused (the folder or a parent is a symlink, or it is not a folder),
+    cdn_output_exists (a file with that name exists) or cdn_write_failed.
     """
     if "/" in name or name in ("", ".", "..") or name.startswith(TEMPORARY_PREFIX):
         raise BridgeError("cdn_output_refused")
@@ -581,32 +640,39 @@ def write_new_file(directory: Path, name: str, data: bytes) -> str:
     try:
         # A hidden name outside the "<attachment_id>.*" pattern: a leftover never blocks a later download.
         temporary = TEMPORARY_PREFIX + secrets.token_hex(16) + ".part"
+        fd = None
         try:
-            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
-                         dir_fd=folder)
-        except OSError:
-            raise BridgeError("cdn_write_failed") from None
-        try:
+            try:
+                fd = os.open(temporary, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
+                             dir_fd=folder)
+            except OSError:
+                raise BridgeError("cdn_write_failed") from None
             os.fchmod(fd, 0o600)
             if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise OSError
+                raise OSError(errno.EINVAL, "not a regular file")
             view = memoryview(data)
             while view:
                 view = view[os.write(fd, view):]
-            set_quarantine(fd)
+            marked = _mark(fd)
             os.fsync(fd)
-            # Clear fd first: a close that raises must not be followed by a second close in finally.
-            done, fd = fd, None
-            os.close(done)
             try:
                 os.link(temporary, name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
             except FileExistsError:
                 raise BridgeError("cdn_output_exists") from None
+            except OSError as error:
+                if error.errno not in _UNSUPPORTED:
+                    raise
+                marked = _copy_to_new_name(fd, folder, name, len(data))
         except OSError:
             raise BridgeError("cdn_write_failed") from None
         finally:
             if fd is not None:
-                os.close(fd)
+                # Clear fd first: a close that raises must not be followed by a second close.
+                done, fd = fd, None
+                try:
+                    os.close(done)
+                except OSError:
+                    pass
             try:
                 os.unlink(temporary, dir_fd=folder)
             except OSError:
@@ -617,7 +683,12 @@ def write_new_file(directory: Path, name: str, data: bytes) -> str:
             pass
     finally:
         os.close(folder)
-    return name
+    return name, marked
+
+
+def write_new_file(directory: Path, name: str, data: bytes) -> str:
+    """write_download without the quarantine flag: return the name of the new file."""
+    return write_download(directory, name, data)[0]
 
 
 # --- One download -------------------------------------------------------------------------------------------
@@ -686,8 +757,8 @@ def download(config: Config, attachment_id: str, *, source, output_dir: Path | N
     plain = decrypt(encrypted, fields.key)
     basis = verify(plain, fields)
     extension = _image_extension(plain) if ref.kind == "image" else fields.extension or "bin"
-    name = write_new_file(directory, f"{ref.attachment_id}.{extension}", plain)
+    name, marked = write_download(directory, f"{ref.attachment_id}.{extension}", plain)
     return {"status": "downloaded", "attachment_id": ref.attachment_id, "message_id": ref.message_id,
             "kind": ref.kind, "folder": folder, "file_name": name, "size": len(plain),
             "sha256": hashlib.sha256(plain).hexdigest(), "verification_basis": basis,
-            "tested": False, "warning": WARNING}
+            "quarantine": marked, "tested": False, "warning": WARNING}
