@@ -221,6 +221,84 @@ def test_deadline_covers_the_whole_call(account, monkeypatch):
         run(account, endless + " WHERE (SELECT 1 FROM {msg} LIMIT 1)", conversation_id=conversation(account))
 
 
+# One engine step of each function runs for tens of seconds on these values; the progress deadline never fires.
+STALLS = (
+    "SELECT instr(printf('%.*c', 2000000, 'a'), printf('%.*c', 1000000, 'a') || 'b') AS n",
+    "SELECT length(replace(printf('%.*c', 2000000, 'a'), printf('%.*c', 1000000, 'a') || 'b', 'x')) AS n",
+    "SELECT length(trim(printf('%.*c', 200000, 'a'), printf('%.*c', 200000, 'b') || 'a')) AS n",
+    "SELECT length(rtrim(printf('%.*c', 200000, 'a'), printf('%.*c', 200000, 'b') || 'a')) AS n",
+    "SELECT printf('%.*c', 1048576, 'a') LIKE '%' || printf('%.*c', 49000, 'a') || 'b' AS n",
+    "SELECT printf('%.*c', 1048576, 'a') GLOB '*' || printf('%.*c', 49000, 'a') || 'b' AS n",
+)
+
+
+@pytest.mark.parametrize("query", STALLS)
+def test_one_long_engine_step_still_ends_at_the_deadline(account, monkeypatch, query):
+    import time
+    from wechat_bridge.adapters import sql
+    monkeypatch.setattr(sql, "DEADLINE_SECONDS", 0.5)
+    start = time.monotonic()
+    with pytest.raises(BridgeError, match="sql_timeout"):
+        run(account, query, database="contact/contact.db")
+    assert time.monotonic() - start < 0.5 + sql.KILL_GRACE_SECONDS + 1.0
+
+
+def test_the_call_deadline_kills_a_long_step_with_call_timeout(account):
+    import time
+    from wechat_bridge.core.budget import call_budget
+    from wechat_bridge.search.live import LiveRepository
+    repository = LiveRepository(account)
+    start = time.monotonic()
+    with call_budget(0.5), pytest.raises(BridgeError, match="call_timeout"):
+        repository.sql(STALLS[0], database="contact/contact.db")
+    assert time.monotonic() - start < 2.0
+
+
+def test_a_statement_past_the_heap_limit_stops_without_binding_the_server_process(account):
+    import ctypes
+    from wechat_bridge.source.native import load_native
+    sort = ("SELECT count(*) AS n FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<2000000) "
+            "SELECT x, printf('%.*c', 300, 'a') || x AS p FROM c ORDER BY p)")
+    with pytest.raises(BridgeError, match="sql_result_too_large") as caught:
+        run(account, sort, database="contact/contact.db")
+    assert caught.value.native_code == 7
+    # The heap limit is process-wide, so only the child sets it; the server's own readers stay unbounded.
+    lib = load_native(account.sqlcipher_library)
+    lib.sqlite3_hard_heap_limit64.argtypes = [ctypes.c_int64]
+    lib.sqlite3_hard_heap_limit64.restype = ctypes.c_int64
+    assert lib.sqlite3_hard_heap_limit64(-1) == 0
+
+
+def test_keys_reach_the_child_over_a_pipe_only(account, monkeypatch):
+    import subprocess
+    from wechat_bridge.adapters import sql
+    seen = []
+    real = subprocess.Popen
+    def spy(args, **kwargs):
+        seen.append((args, kwargs.get("env")))
+        return real(args, **kwargs)
+    monkeypatch.setattr(sql.subprocess, "Popen", spy)
+    assert run(account, "SELECT 1 AS n", database="contact/contact.db")["results"][0]["rows"] == [{"n": 1}]
+    (args, env), = seen
+    from tests.support.encrypted import KEY
+    assert KEY.hex() not in " ".join(args) and KEY.hex().upper() not in " ".join(args) and env is None
+
+
+def test_a_child_that_dies_gives_internal_error(account, monkeypatch):
+    from wechat_bridge.adapters import sql
+    monkeypatch.setattr(sql, "_CHILD_CODE", "import sys; sys.exit(3)")
+    with pytest.raises(BridgeError, match="internal_error"):
+        run(account, "SELECT 1 AS n", database="contact/contact.db")
+
+
+def test_a_one_mib_message_cell_is_read_whole(tmp_path):
+    big = INSERT + "(9,19,1,1,1700000003,printf('%.*c', 1048576, 'x'),0,randomblob(65536))"
+    cfg = account_case(tmp_path, changes={"message/message_0.db": big})
+    rows = run(cfg, "SELECT message_content, packed_info_data FROM {msg}", conversation_id=conversation(cfg), raw=True)
+    row, = rows["results"][0]["rows"]
+    assert len(row["message_content"]) == 1048576 and len(row["packed_info_data"]["hex"]) == 131072
+
+
 def test_invalid_utf8_text_has_its_own_code_and_raw_cast_reads_it(account):
     with pytest.raises(BridgeError, match="sql_text_encoding_invalid"):
         run(account, "SELECT body FROM note", database="contact/contact.db")

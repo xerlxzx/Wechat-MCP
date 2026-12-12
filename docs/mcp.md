@@ -605,7 +605,11 @@ functions such as `like`, `instr`, `replace`, `printf`, `group_concat`,
 `SQL_FUNCTIONS` in `src/wechat_bridge/adapters/sql.py`.
 
 One call has one budget for all its databases: 200 rows, 8 MiB of text and
-binary data, and 5 seconds. No single value can be longer than 8 MiB. The MCP
+binary data, and 5 seconds. No single value can be longer than 8 MiB. The
+statements run in a separate process. The server stops that process when the
+5 seconds are spent, also when one function such as `instr`, `trim` or `like`
+runs for a long time on long values. That process also has a 256 MiB SQLite
+memory limit, for example for a sort of many generated rows. The MCP
 reply also has its 1 MiB cap (`content_too_large`), and hex doubles the size
 of a binary value. Add `LIMIT`, select fewer columns, or use the `sql` CLI
 command for a larger result.
@@ -630,7 +634,7 @@ Each refusal has its own code, and each code has `next_action` `fix_request`:
 | `sql_duplicate_column` | Two result columns have the same name; give one an alias with `AS` |
 | `sql_text_encoding_invalid` | A text value is not valid UTF-8; select `CAST(column AS BLOB)` with `raw: true` |
 | `sql_too_many_rows` | More than 200 rows in the call |
-| `sql_result_too_large` | More than 8 MiB in the call, or one value longer than 8 MiB |
+| `sql_result_too_large` | More than 8 MiB in the call, one value longer than 8 MiB, or a statement that needs more than 256 MiB of SQLite memory |
 | `sql_timeout` | The call took more than 5 seconds |
 
 A busy or replaced database returns the same codes as other source reads, for

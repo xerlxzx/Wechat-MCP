@@ -11,21 +11,39 @@ call and one error code for each kind of refusal. Rows are raw source values:
 usernames, WeChat IDs and paths are not mapped to opaque IDs. The default filter
 only removes noise (binary values and WCDB compression flags); it is not a privacy
 guard, and raw=True turns it off.
+
+The statements run in a child process that the server kills at the deadline. The
+progress deadline only fires between steps of the SQLite engine, and one step of
+a function such as instr, replace, trim, like or glob on long values can take
+minutes. A kill ends such a step. The child also sets a SQLite heap limit, which
+is process-wide: in the server process it would bind every other reader too.
 """
 import ctypes as C
+import marshal
 import math
+from pathlib import Path
 import re
 import sqlite3 as constants
+import subprocess
+import sys
 import time
 
+from ..core import budget
+from ..core.config import Config
 from ..core.errors import BridgeError
-from ..source.discovery import MESSAGE_SHARD, REQUIRED
+from ..source.discovery import MESSAGE_SHARD, REQUIRED, SourceDb
+from ..source.native import load_native
 from ..source.reader import FUNCTIONS, SourceReader, open_source  # noqa: F401  (open_source kept for patching)
 
 MAX_ROWS = 200
 MAX_BYTES = 8 * 1024 * 1024
 DEADLINE_SECONDS = 5.0
 MAX_QUERY_LENGTH = 65536
+# The child process gets this long past the deadline to report its own timeout before it is killed.
+KILL_GRACE_SECONDS = 0.25
+# SQLite heap limit of the child process: a sort or DISTINCT of many generated rows stops here.
+HEAP_LIMIT = 256 * 1024 * 1024
+SQLITE_NOMEM = 7
 PLACEHOLDER = "{msg}"
 # Optional databases that are never targets, even if a later version makes them required.
 EXCLUDED_DATABASES = frozenset(("sns/sns.db", "message/message_fts.db"))
@@ -138,7 +156,7 @@ def _classify(error, denials):
         return "sql_write_denied"
     if error.code == "duplicate_column":
         return "sql_duplicate_column"
-    if error.native_code is not None and error.native_code & 255 == SQLITE_TOOBIG:
+    if error.native_code is not None and error.native_code & 255 in (SQLITE_TOOBIG, SQLITE_NOMEM):
         return "sql_result_too_large"
     return _READER_CODES.get(error.code, error.code)
 
@@ -197,28 +215,45 @@ def run_sql(adapter, query, *, database=None, conversation_id=None, raw=False):
     """Run one read-only statement on one database, or once per shard of one conversation.
 
     With conversation_id each {msg} becomes that shard's quoted message table. The
-    whole call shares one budget: 200 rows, 8 MiB of text and blob data, 5 s.
+    whole call shares one budget: 200 rows, 8 MiB of text and blob data, 5 s. The
+    statements run in a child process (_run_child), killed once the time is spent.
     Raises a sql_* code, conversation_not_found, or a reader code such as source_busy.
     """
     if type(raw) is not bool:
         raise BridgeError("invalid_arguments")
     targets = _targets(adapter, query, database, conversation_id)
     deadline = time.monotonic() + DEADLINE_SECONDS
-    results, rows_left, bytes_left = [], MAX_ROWS, MAX_BYTES
-    for relative, table, statement in targets:
+    jobs = []
+    for relative, _, statement in targets:
+        db = adapter._dbs[relative]
+        entry = adapter._keys[db.database_id]
+        jobs.append({"db": _db_fields(db), "key": entry.raw_key, "profile": entry.profile, "statement": statement})
+    rows = _run_child(adapter.config, jobs, deadline) if jobs else []
+    return {"raw": raw, "results": [_shape(relative, table, found, raw)
+                                     for (relative, table, _), found in zip(targets, rows)]}
+
+
+def _db_fields(db):
+    return {"account_id": db.account_id, "relative_path": db.relative_path, "database_id": db.database_id,
+            "salt_hex": db.salt_hex, "file_identity": tuple(db.file_identity), "wal_present": db.wal_present,
+            "required": db.required, "replaced": db.replaced}
+
+
+def _run_jobs(config, jobs, deadline):
+    """The rows of each job, run in order inside one budget; raises the sql_* code of the first failure."""
+    found, rows_left, bytes_left = [], MAX_ROWS, MAX_BYTES
+    for job in jobs:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise BridgeError("sql_timeout")
-        db = adapter._dbs[relative]
-        entry = adapter._keys[db.database_id]
-        if entry.profile != "sqlcipher4":
+        if job["profile"] != "sqlcipher4":
             raise BridgeError("invalid_cipher_configuration")
-        reader = SqlReader(db, entry.raw_key, adapter.config, entry.profile)
+        reader = SqlReader(SourceDb(**job["db"]), job["key"], config, job["profile"])
         try:
             reader.query_timeout = remaining
             try:
                 with reader.transaction() as tx:
-                    rows = tx.query(statement, max_rows=max(rows_left, 1))
+                    rows = tx.query(job["statement"], max_rows=max(rows_left, 1))
             except BridgeError as error:
                 raise BridgeError(_classify(error, reader.denials), native_code=error.native_code) from None
         finally:
@@ -229,6 +264,74 @@ def run_sql(adapter, query, *, database=None, conversation_id=None, raw=False):
         if bytes_left < 0:
             raise BridgeError("sql_result_too_large")
         rows_left -= len(rows)
-        results.append(_shape(relative, table, rows, raw))
-    return {"raw": raw, "results": results}
+        found.append(rows)
+    return found
 
+
+# The child runs the package this module was loaded from, with no site or environment changes to its path.
+_PACKAGE_ROOT = str(Path(__file__).resolve().parents[2])
+_CHILD_CODE = "import sys; sys.path.insert(0, sys.argv[1]); from wechat_bridge.adapters.sql import _child_main; _child_main()"
+
+
+def _run_child(config, jobs, deadline):
+    """Run _run_jobs in a child process; kill it once the sql deadline or the call deadline has passed.
+
+    The request (raw keys included) goes over a pipe, never in arguments or the environment.
+    Raises the child's code, sql_timeout or call_timeout after a kill, or internal_error.
+    """
+    call_deadline = budget.deadline()
+    call_bound = call_deadline is not None and call_deadline < deadline
+    end = call_deadline if call_bound else deadline
+    timeout_code = "call_timeout" if call_bound else "sql_timeout"
+    if time.monotonic() >= end:
+        raise BridgeError(timeout_code)
+    child = subprocess.Popen([sys.executable, "-I", "-B", "-c", _CHILD_CODE, _PACKAGE_ROOT],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             close_fds=True)
+    try:
+        # time.monotonic is one clock for every process on macOS, so the child keeps the same deadlines.
+        request = {"library": str(config.sqlcipher_library), "state_dir": str(config.state_dir),
+                   "account_root": str(config.account_root), "jobs": jobs, "deadline": deadline,
+                   "call_deadline": call_deadline}
+        try:
+            output, _ = child.communicate(marshal.dumps(request),
+                                          timeout=max(end - time.monotonic(), 0) + KILL_GRACE_SECONDS)
+        except subprocess.TimeoutExpired:
+            raise BridgeError(timeout_code) from None
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+    try:
+        reply = marshal.loads(output)
+    except (EOFError, ValueError, TypeError):
+        raise BridgeError("internal_error") from None
+    if not isinstance(reply, dict):
+        raise BridgeError("internal_error")
+    if "error" in reply:
+        raise BridgeError(reply["error"], native_code=reply.get("native"))
+    return reply["rows"]
+
+
+def _child_main():
+    """Child process entry: read one request from stdin, write rows or one error code to stdout."""
+    request = marshal.loads(sys.stdin.buffer.read())
+    try:
+        config = Config(Path(request["state_dir"]), Path(request["account_root"]), Path(request["library"]))
+        lib = load_native(config.sqlcipher_library)
+        lib.sqlite3_hard_heap_limit64.argtypes = [C.c_int64]
+        lib.sqlite3_hard_heap_limit64.restype = C.c_int64
+        lib.sqlite3_hard_heap_limit64(HEAP_LIMIT)
+        if request["call_deadline"] is None:
+            reply = {"rows": _run_jobs(config, request["jobs"], request["deadline"])}
+        else:
+            with budget.call_budget(request["call_deadline"] - time.monotonic()):
+                reply = {"rows": _run_jobs(config, request["jobs"], request["deadline"])}
+    except BridgeError as error:
+        reply = {"error": error.code, "native": error.native_code}
+    except MemoryError:
+        reply = {"error": "sql_result_too_large", "native": None}
+    except BaseException:
+        reply = {"error": "internal_error", "native": None}
+    sys.stdout.buffer.write(marshal.dumps(reply))
+    sys.stdout.buffer.flush()
