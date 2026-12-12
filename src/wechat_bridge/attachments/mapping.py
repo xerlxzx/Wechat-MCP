@@ -7,7 +7,6 @@ import hashlib
 import os
 import re
 
-from ..adapters.identity import stable_id
 from ..adapters.wechat_4_1 import sorted_int64
 from ..adapters.wire import parse_fields
 from ..core.clock import now_utc
