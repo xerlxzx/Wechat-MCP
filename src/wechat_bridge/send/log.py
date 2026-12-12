@@ -153,7 +153,8 @@ class SendLog:
         """Raise refused_conversation_blocked, throttled or duplicate_send.
 
         Attempts count, resolved or not, so an unknown outcome cannot be retried around; an attempt whose
-        result says nothing was pressed (refused_*) no longer counts toward the hourly cap or the duplicate window.
+        result says nothing was pressed (refused_*) no longer counts toward the duplicate window; its "refused" record
+        still counts toward the hourly cap, as does every other "refused" record.
         """
         if conversation_id in self.blocks():
             raise BridgeError("refused_conversation_blocked")
@@ -172,7 +173,9 @@ class SendLog:
                 attempts.append(r)
             elif r.get("event") == "result" and str(r.get("state", "")).startswith("refused") and key in latest:
                 attempts.remove(latest.pop(key))
-        if sum(1 for r in attempts if now - r["time"] < 3600) >= MAX_PER_HOUR:
+        # A refusal after WeChat was brought to the front counts too: it moved the mouse and could mark a chat read.
+        refusals = [r for r in rows if r.get("event") == "refused"]
+        if sum(1 for r in attempts + refusals if now - r["time"] < 3600) >= MAX_PER_HOUR:
             raise BridgeError("throttled")
         if any(r["conversation_id"] == conversation_id and r["text_hmac"] == marker and now - r["time"] < DUPLICATE_SECONDS
                for r in attempts):

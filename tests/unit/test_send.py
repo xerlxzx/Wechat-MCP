@@ -330,3 +330,25 @@ def test_damaged_blocks_file_refuses(tmp_path):
     log.blocks_path.write_text('{"version": 1, "conversations": {"x": {"state": "odd"}}}'); log.blocks_path.chmod(0o600)
     assert code(lambda: sender.send(CONV, 'Alice', 'hi')) == 'send_log_unavailable'
     assert driver.calls == []
+
+
+def test_a_refusal_after_activate_is_logged_and_counts_toward_the_hourly_cap(tmp_path):
+    driver = Fake()
+    def boom(pid, name, kind): raise UiError('chat_not_in_list')
+    driver.open_chat = boom
+    sender, driver, log, now = build(tmp_path, driver)
+    assert code(lambda: sender.send(CONV, 'Alice', 'hi')) == 'refused_chat_not_in_list'
+    assert [e['event'] for e in events(log)] == ['refused']
+    for _ in range(MAX_PER_HOUR - 1):
+        now[0] += 5
+        assert code(lambda: sender.send(CONV, 'Alice', 'hi')) == 'refused_chat_not_in_list'
+    assert len(events(log)) == MAX_PER_HOUR
+    now[0] += 5
+    assert code(lambda: sender.send(CONV, 'Alice', 'hi')) == 'throttled'
+    assert driver.calls.count('activate') == MAX_PER_HOUR
+
+
+def test_a_refusal_before_activate_is_not_logged(tmp_path):
+    sender, driver, log, _ = build(tmp_path, Fake(trusted=False))
+    assert code(lambda: sender.send(CONV, 'Alice', 'hi')) == 'refused_no_accessibility'
+    assert events(log) == []

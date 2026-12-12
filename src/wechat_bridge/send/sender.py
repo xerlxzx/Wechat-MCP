@@ -140,24 +140,31 @@ class Sender:
 
     def _send_locked(self, conversation_id, name, kind, text):
         driver = self.driver
+        activated = False
         try:
             if not driver.trusted():
                 raise BridgeError("refused_no_accessibility")
             pid = driver.wechat_pid()
             self.check_account(pid)
+            activated = True
             driver.activate(pid)
             driver.open_chat(pid, name, kind)
         except UiError as error:
+            if activated:
+                self._note_refused(conversation_id)   # WeChat came to the front; the refusal counts toward the cap
             raise BridgeError(ui_refusal(error.code)) from None
         try:
             return self._after_open(conversation_id, pid, name, kind, text)
         except BridgeError as error:
             if error.code.startswith("refused_"):
-                try:
-                    self.log.refused(conversation_id)   # opening the chat already touched WeChat (it marks the chat read)
-                except BridgeError:
-                    pass
+                self._note_refused(conversation_id)   # opening the chat already touched WeChat (it marks the chat read)
             raise
+
+    def _note_refused(self, conversation_id):
+        try:
+            self.log.refused(conversation_id)
+        except BridgeError:
+            pass   # The refusal itself still reaches the caller.
 
     def _lift(self, conversation_id):
         try:
