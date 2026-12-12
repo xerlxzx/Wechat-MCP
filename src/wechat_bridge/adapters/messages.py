@@ -245,11 +245,6 @@ def system_notice(data: bytes) -> tuple[str, bool]:
     raise BridgeError("unsupported_system_type")
 
 
-def system_text(data: bytes) -> str:
-    """Readable text of an XML system notice; see system_notice."""
-    return system_notice(data)[0]
-
-
 def pat_text(title: str | None) -> str:
     """One line of pat text from the appmsg title, which WeChat renders and a member can extend with a pat suffix.
 
@@ -291,11 +286,6 @@ def notice_parts(text: str, kind: str, username: str | None, shard_usernames=())
     if ENVELOPE.search(body):
         raise BridgeError("unsupported_system_prefix")
     return readable(body), True
-
-
-def notice_text(text: str, kind: str, username: str | None, shard_usernames=()) -> str:
-    """Readable one-line text of a local_type 10000 notice body; see notice_parts."""
-    return notice_parts(text, kind, username, shard_usernames)[0]
 
 
 def decode_message(row, source, identities) -> Message:
