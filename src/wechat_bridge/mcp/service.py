@@ -198,7 +198,7 @@ class ToolService:
             live, unreadable = self._run(self.repository.source_status)
             source_error = reason = None
         except BridgeError as error:
-            live, source_error, reason = {'ready_for_local_queries': False}, error.code, error.reason
+            live, source_error, reason = {'ready_for_local_queries': False, 'ignored_new_tables': {}}, error.code, error.reason
             unreadable = None
         # A missing keys.json reads as invalid_private_state; the action uses the same stat as the CLI.
         action_key_error = saved_key_error(self.config.state_dir) or key_error

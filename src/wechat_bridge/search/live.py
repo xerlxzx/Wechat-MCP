@@ -1407,6 +1407,7 @@ class LiveRepository:
             return {'ready_for_local_queries': True, 'account_id': adapter.inventory.account_id,
                     'adapter_version': adapter.version, 'adapter_status': adapter.parse_status,
                     'wechat_version': getattr(adapter, 'wechat_version', None),
+                    'ignored_new_tables': dict(getattr(adapter, 'ignored_new_tables', {})),
                     'text_index_status': adapter.bind_text_index(),
                     'moments_status': feed.status(adapter),
                     'key_coverage': adapter.coverage.public_dict(),

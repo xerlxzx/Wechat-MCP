@@ -387,3 +387,127 @@ def test_a_partial_open_leaves_the_recorded_baseline_alone(tmp_path, monkeypatch
     with open_adapter(cfg, build="270102", skip_unreadable_shards=True) as adapter:
         assert adapter.unreadable_shard_count == 1
     assert (cfg.state_dir / "adapter-schemas.json").read_bytes() == before
+
+
+RED_TIPS = "CREATE TABLE SessionRedTipsTable(id INTEGER PRIMARY KEY, username TEXT, tips BLOB)"
+
+
+def recorded_tables(cfg, relative):
+    record = read_private_json(cfg.state_dir / "adapter-schemas.json")
+    return {t["name"] for s in record["schemas"] if s["relative_path"] == relative for t in s["tables"]}
+
+
+def add_red_tips(cfg, relative="session/session.db"):
+    with Engine(source(cfg, relative)) as writer:
+        writer.run(RED_TIPS)
+
+
+def test_a_new_table_the_bridge_never_reads_in_session_db_is_ignored_and_reported_at_every_open(tmp_path, monkeypatch):
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = baseline_case(tmp_path)
+    add_red_tips(cfg)
+    installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
+    recorded = []
+    for _ in range(2):
+        adapter = open_adapter(cfg)
+        assert adapter.build == UNKNOWN_BUILD and adapter.ignored_new_tables == {"session/session.db": 1}
+        # Kept out of the saved record, so versions without this rule still refuse the table.
+        assert "SessionRedTipsTable" not in recorded_tables(cfg, "session/session.db")
+        assert "SessionTable" in recorded_tables(cfg, "session/session.db")
+        recorded.append((cfg.state_dir / "adapter-schemas.json").read_bytes())
+    assert recorded[0] == recorded[1]
+
+
+@pytest.mark.parametrize("relative", ["contact/contact.db", "hardlink/hardlink.db", "message/message_resource.db",
+                                      "message/message_0.db"])
+def test_the_same_table_in_another_database_is_still_refused(tmp_path, monkeypatch, relative):
+    cfg = baseline_case(tmp_path)
+    before = (cfg.state_dir / "adapter-schemas.json").read_bytes()
+    add_red_tips(cfg, relative)
+    assert _reason(cfg, monkeypatch, tmp_path) == "new_table"
+    assert (cfg.state_dir / "adapter-schemas.json").read_bytes() == before
+
+
+@pytest.mark.parametrize("relative,sql", [
+    ("message/message_0.db", "CREATE TABLE ChatLog(id INTEGER PRIMARY KEY, body TEXT)"),
+    ("message/message_resource.db", "CREATE TABLE ResourceLog(id INTEGER PRIMARY KEY, body TEXT)"),
+    ("session/session.db", "CREATE TABLE MsgArchive(local_id INTEGER PRIMARY KEY, message_content TEXT)"),
+    ("session/session.db", "CREATE TABLE Msg_0123456789abcdef0123456789abcdef(local_id INTEGER PRIMARY KEY)"),
+    ("session/session.db", "CREATE TABLE SessionTable2(username TEXT PRIMARY KEY)"),
+    ("session/session.db", "CREATE TABLE SessionTable_v2(username TEXT PRIMARY KEY)"),
+    ("contact/contact.db", "CREATE TABLE contact_v2(id INTEGER PRIMARY KEY, username TEXT)"),
+    ("contact/contact.db", "CREATE TABLE contact_label(id INTEGER PRIMARY KEY, name TEXT)"),
+    ("hardlink/hardlink.db", "CREATE TABLE file_hardlink_info_v5(md5 TEXT PRIMARY KEY)"),
+])
+def test_a_new_table_that_could_hold_read_data_is_still_refused(tmp_path, monkeypatch, relative, sql):
+    cfg = baseline_case(tmp_path)
+    before = (cfg.state_dir / "adapter-schemas.json").read_bytes()
+    with Engine(source(cfg, relative)) as writer:
+        writer.run(sql)
+    assert _reason(cfg, monkeypatch, tmp_path) == "new_table"
+    assert (cfg.state_dir / "adapter-schemas.json").read_bytes() == before
+
+
+def test_an_ignored_table_does_not_hide_another_new_table(tmp_path, monkeypatch):
+    cfg = baseline_case(tmp_path)
+    add_red_tips(cfg)
+    with Engine(source(cfg, "message/message_0.db")) as writer:
+        writer.run("CREATE TABLE ChatLog(id INTEGER PRIMARY KEY, body TEXT)")
+    assert _reason(cfg, monkeypatch, tmp_path) == "new_table"
+
+
+def test_an_ignored_table_does_not_hide_a_changed_interpreted_table(tmp_path, monkeypatch):
+    cfg = baseline_case(tmp_path)
+    before = (cfg.state_dir / "adapter-schemas.json").read_bytes()
+    add_red_tips(cfg)
+    with Engine(source(cfg, "contact/contact.db")) as writer:
+        writer.run("ALTER TABLE contact ADD COLUMN alias TEXT")
+    assert _reason(cfg, monkeypatch, tmp_path) == "schema_changed"
+    assert (cfg.state_dir / "adapter-schemas.json").read_bytes() == before
+
+
+def test_an_ignored_table_does_not_replace_a_missing_baseline(tmp_path, monkeypatch):
+    cfg = account_case(tmp_path)
+    add_red_tips(cfg)
+    assert _reason(cfg, monkeypatch, tmp_path) == "no_baseline"
+
+
+def test_a_listed_build_reports_no_ignored_table_and_records_every_table(tmp_path):
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = baseline_case(tmp_path)
+    add_red_tips(cfg)
+    assert open_adapter(cfg, build="270102").ignored_new_tables == {}
+    assert "SessionRedTipsTable" in recorded_tables(cfg, "session/session.db")
+
+
+def test_a_table_recorded_by_a_listed_build_is_no_longer_reported(tmp_path, monkeypatch):
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = baseline_case(tmp_path)
+    add_red_tips(cfg)
+    open_adapter(cfg, build="270102")
+    installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
+    assert open_adapter(cfg).ignored_new_tables == {}
+
+
+def test_status_reports_the_ignored_tables(tmp_path, monkeypatch):
+    from wechat_bridge.mcp.service import ToolService
+    cfg = baseline_case(tmp_path)
+    installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
+    status = ToolService(cfg).status()
+    assert status["source_error"] is None and status["ignored_new_tables"] == {}
+    add_red_tips(cfg)
+    status = ToolService(cfg).status()
+    assert status["source_error"] is None and status["ready_for_local_queries"] is True
+    assert status["adapter_version"].endswith("+provisional")
+    assert status["ignored_new_tables"] == {"session/session.db": 1}
+    assert "SessionRedTipsTable" not in repr(status)
+
+
+def test_status_reports_no_ignored_tables_when_the_source_is_refused(tmp_path, monkeypatch):
+    from wechat_bridge.mcp.service import ToolService
+    cfg = baseline_case(tmp_path)
+    add_red_tips(cfg, "contact/contact.db")
+    installed_build(monkeypatch, tmp_path, UNKNOWN_BUILD, UNKNOWN_VERSION)
+    status = ToolService(cfg).status()
+    assert (status["source_error"], status["source_error_reason"]) == ("unsupported_build", "new_table")
+    assert status["ignored_new_tables"] == {}

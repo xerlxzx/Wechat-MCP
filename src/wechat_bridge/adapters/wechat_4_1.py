@@ -52,6 +52,12 @@ INTERPRETED_TABLES = {"contact/contact.db": frozenset(("contact", "chat_room", "
                       "message/message_resource.db": frozenset(("ChatName2Id", "MessageResourceInfo", "MessageResourceDetail")),
                       "hardlink/hardlink.db": frozenset(("dir2id", "file_hardlink_info_v4", "image_hardlink_info_v4")),
                       "message/message_<n>.db": frozenset(("Name2Id", "Msg_<hash>"))}
+# On the provisional path, a new table in session.db is ignored when the bridge never reads it: WeChat 4.2.1
+# (build 270604) added SessionRedTipsTable without moving the data the bridge reads. A new table in any other
+# required database, a table named like a message table or like SessionTable, and any change to an interpreted
+# table still refuse. An ignored table stays out of the saved schema record, so later provisional opens find
+# and report it again (until a listed build records it), and versions without this rule still refuse it.
+IGNORABLE_TABLE_DATABASES = frozenset(("session/session.db",))
 CONTACT = {"id": "INTEGER", "username": "TEXT", "nick_name": "TEXT", "remark": "TEXT"}
 ROOM = {"id": "INTEGER", "username": "TEXT", "owner": "TEXT", "ext_buffer": "BLOB"}
 MEMBER = {"room_id": "INTEGER", "member_id": "INTEGER"}
@@ -206,6 +212,16 @@ def _schema_signature(schemas) -> set:
     return shapes
 
 
+def _ignorable(entry: str) -> bool:
+    """True for a signature entry that names a table the bridge never reads, in a database that holds no messages."""
+    value = json.loads(entry)
+    if not (len(value) == 3 and value[0] == "table" and value[1] in IGNORABLE_TABLE_DATABASES):
+        return False
+    name = value[2].lower()
+    stems = {re.sub(r"_?v?[0-9]+$", "", table.lower()) for table in INTERPRETED_TABLES[value[1]]}
+    return not name.startswith("msg") and not any(name.startswith(stem) for stem in stems)
+
+
 def _recorded_signature(config: Config) -> set:
     """Schema signature from the last successful open; raises unsupported_build if absent, unreadable or malformed."""
     path = config.state_dir / "adapter-schemas.json"
@@ -278,8 +294,11 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
         if db.required and db.relative_path not in skipped:
             schemas.append(_schema(db, entries[db.database_id], config))
     adapter = select_adapter(build, tuple(schemas), provisional_version=provisional_version)
+    ignored = set()
     if provisional_version is not None:
         unknown = _schema_signature([s.private_dict() for s in schemas]) - recorded
+        ignored = {tuple(json.loads(entry)[1:]) for entry in unknown if _ignorable(entry)}
+        unknown = {entry for entry in unknown if not _ignorable(entry)}
         if unknown:
             new_table = any(json.loads(entry)[0] == "table" for entry in unknown)
             raise BridgeError("unsupported_build", reason="new_table" if new_table else "schema_changed")
@@ -288,9 +307,17 @@ def _open_adapter(config: Config, build: str, *, provisional_version: str | None
     adapter._dbs = {d.relative_path: d for d in inventory.databases if d.required and d.relative_path not in skipped}
     adapter.skipped_shards, adapter.unreadable_shard_count = skipped, len(skipped)
     adapter.identities = IdentityLookup(inventory.account_id, load_identity_key(config))
+    # Counts only: a table name could be derived from private data.
+    adapter.ignored_new_tables = {path: sum(1 for p, _ in ignored if p == path) for path in sorted({p for p, _ in ignored})}
     if not skipped:
         # A partial open is never the baseline for provisional builds.
-        _record_schemas(config, {"version": 1, "adapter_version": adapter.version, "schemas": [s.private_dict() for s in schemas]})
+        records = []
+        for schema in schemas:
+            record = schema.private_dict()
+            if any(path == record["relative_path"] for path, _ in ignored):
+                record["tables"] = [t for t in record["tables"] if (record["relative_path"], t["name"]) not in ignored]
+            records.append(record)
+        _record_schemas(config, {"version": 1, "adapter_version": adapter.version, "schemas": records})
     return adapter
 
 
@@ -372,6 +399,8 @@ class Wechat41Adapter:
     # Message shards without a verified key, left out of every read of this adapter (see _unreadable_shards).
     skipped_shards = frozenset()
     unreadable_shard_count = 0
+    # Tables ignored on the provisional path (IGNORABLE_TABLE_DATABASES), counted for each database; never names.
+    ignored_new_tables = {}
 
     def __init__(self, build, schemas):
         self.build = build
