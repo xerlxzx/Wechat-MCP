@@ -1,7 +1,7 @@
 """list_attachments pages newest message first, then attachment ID, with cursors that hold across pages and deadlines."""
 import pytest
 
-from tests.integration.test_live_repository import COLUMNS, live_case, pages, without_times, write
+from tests.integration.test_live_repository import COLUMNS, code, live_case, pages, without_times, write
 from tests.support.golden import DIRECT_TABLE
 from tests.support.schemas import TABLE
 from wechat_bridge.search.cursor import binding, decode_live_cursor
@@ -115,3 +115,25 @@ def test_the_attachments_of_one_message_page_in_attachment_id_order(tmp_path, mo
         items, _ = pages(repository.list_attachments, message_id, limit=1)
         assert [i["attachment_id"] for i in items] == sorted(by_message[message_id])
 
+
+ATTACHMENTS = {"message_id": None, "kind": None, "representation": None, "availability": None, "query": ""}
+
+
+@pytest.mark.parametrize("last", [["attachment_" + "a" * 64], ["attachment_" + "0" * 16 + "f" * 48],
+                                  [1700000000, "attachment_" + "a" * 64]])
+def test_a_cursor_of_an_older_version_is_cursor_expired(tmp_path, monkeypatch, last):
+    from wechat_bridge.search.cursor import encode_live_cursor
+    _, repository = tied_case(tmp_path, monkeypatch)
+    token = encode_live_cursor(repository._key, binding("attachments", ATTACHMENTS, 50), last)
+    assert code(lambda: repository.list_attachments(limit=50, cursor=token)).code == "cursor_expired"
+    token = encode_live_cursor(repository._key, binding("missing_attachments", {"conversation_id": None, "kind": None}, 50), last)
+    assert code(lambda: repository.list_missing_attachments(limit=50, cursor=token)).code == "cursor_expired"
+
+
+@pytest.mark.parametrize("last", [[1700000000], ["x", "attachment_g"], [1.5, "attachment_g"], [True, "attachment_g"],
+                                  [1700000000, 5]])
+def test_a_cursor_of_another_shape_is_invalid_cursor(tmp_path, monkeypatch, last):
+    from wechat_bridge.search.cursor import encode_live_cursor
+    _, repository = tied_case(tmp_path, monkeypatch)
+    token = encode_live_cursor(repository._key, binding("attachments", ATTACHMENTS, 50), last)
+    assert code(lambda: repository.list_attachments(limit=50, cursor=token)).code == "invalid_cursor"

@@ -28,6 +28,7 @@ from itertools import groupby
 import json
 import math
 import os
+import re
 import threading
 
 from ..adapters.identity import database_prefix, load_identity_key
@@ -188,6 +189,8 @@ def _budget(items):
 MAX_RECENT_KEYS = 20000
 # Sorts after every attachment ID ('g' is not a hex digit): a scan point past all attachments of one message time.
 AFTER_ATTACHMENTS = 'attachment_g'
+# A message or attachment ID of v0.3 or earlier, as a cursor of that version holds it.
+OLD_ROW_ID = re.compile(r'(message|attachment)_[0-9a-f]{64}')
 # Session activity of a conversation without a SessionTable row: no unread count, no time, sorts last.
 NO_ACTIVITY = (None, None, NO_TIME, ())
 
@@ -416,7 +419,17 @@ class LiveRepository:
                 'scan_incomplete': scan_incomplete} | extra
 
     def _cursor(self, cursor, bound):
-        return decode_live_cursor(cursor, self._key, bound) if cursor is not None else None
+        """The keyset position of a cursor; raises invalid_cursor, or cursor_expired for a cursor of v0.3 or earlier.
+
+        A v0.3 cursor verifies under the same key and binding but holds a 64-hex message or attachment ID, which no
+        longer orders against self-locating IDs, so paging starts again.
+        """
+        if cursor is None:
+            return None
+        last = decode_live_cursor(cursor, self._key, bound)
+        if any(isinstance(value, str) and OLD_ROW_ID.fullmatch(value) for value in last):
+            raise BridgeError('cursor_expired')
+        return last
 
     def _token(self, bound, last):
         return encode_live_cursor(self._key, bound, last)
@@ -1019,6 +1032,11 @@ class LiveRepository:
         bound = binding('attachments', {'message_id': message_id, 'kind': kind, 'representation': representation,
                                         'availability': availability, 'query': ''}, limit)
         last = self._cursor(cursor, bound)
+        if last is not None and not (
+                [type(v) for v in last] == [str] and message_id is not None
+                or [type(v) for v in last] == [int, str] and message_id is None
+                and (last[1] == AFTER_ATTACHMENTS or last[1].startswith('attachment_'))):
+            raise BridgeError('invalid_cursor')
 
         def wanted(ref):
             return ((kind is None or ref.kind == kind) and (representation is None or ref.representation == representation)
