@@ -228,8 +228,12 @@ def test_the_status_tool_reports_the_plan_to_recover(tmp_path):
 
 
 DRIVER = """
-import sys, time
+import signal, sys, time
 from pathlib import Path
+# A parent that ignores a signal (nohup, a background job) passes that on, and setup keeps an ignored signal
+# ignored. Give both signals their default action, so the test checks the same thing however pytest was started.
+for number in (signal.SIGTERM, signal.SIGHUP):
+    signal.signal(number, signal.SIG_DFL)
 from tests.unit.test_setup import prepared
 from wechat_bridge.core.config import write_private_json
 from wechat_bridge.setup.capture import run_capture
