@@ -759,8 +759,9 @@ class LiveRepository:
                             # Before the keys, so a row written in between makes the next check open it again.
                             unread = [t for t in unknown_tables[schema.relative_path] if t not in newest]
                             rows = adapter.newest_rows(schema, unread)
-                            newest.update(rows)
-                            heads[schema.relative_path][2].update(adapter.attachment_sums(schema, rows, filters.get('type_sql')))
+                            sums = adapter.attachment_sums(schema, rows, filters.get('type_sql'))
+                            newest.update(rows)  # only with its checksum, so no kept head lacks one after an error
+                            heads[schema.relative_path][2].update(sums)
                     found = iter(adapter.message_keys(schema, table, descending=True, start=start, senders=senders, **filters))
                     following = next(found, None)
                     opened[index], emitted[index] = found, []
