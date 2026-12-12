@@ -182,3 +182,59 @@ def test_a_checksum_read_cut_at_a_first_open_keeps_no_head_without_its_checksum(
     repository.list_attachments(limit=1)
     write(cfg, "message/message_0.db", CHANGES["a newest image below the newest row"])
     assert without_times(repository.list_attachments(limit=1)) == without_times(fresh(cfg, limit=1))
+
+
+@pytest.mark.parametrize("path", ["index", "table"])
+def test_large_negative_null_text_and_real_values_give_the_page_of_a_fresh_read(tmp_path, monkeypatch, path):
+    cfg, repository = heads_case(tmp_path, monkeypatch, path)
+    near = (1 << 61, (1 << 63) - 1, -5, "NULL", "'damaged'", 1.5)
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}, sort_seq) VALUES"
+          + ",".join(f"({100 + i},{2100 + i},3,1,{1600000010 + i},{IMAGE},0,{v})" for i, v in enumerate(near))
+          + f",(106,2106,'x',1,1600000020,'text type',0,1600000020000),(107,2107,3,1,'later',{IMAGE},0,NULL)"
+          + f",(200,2200,1,1,1600000030,'newest',0,1600000030000)")
+    for limit in (1, 50):
+        assert without_times(repository.list_attachments(limit=limit)) == without_times(fresh(cfg, limit=limit))
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}, sort_seq) VALUES"
+          f"(50,2050,3,1,1700000900,{IMAGE},0,1700000900000)")
+    assert DIRECT_TABLE not in kept_tables(repository)["message/message_0.db"]
+    for limit in (1, 50):
+        assert without_times(repository.list_attachments(limit=limit)) == without_times(fresh(cfg, limit=limit))
+
+
+@pytest.mark.parametrize("failing", ["every checksum statement", "statements of several tables"])
+@pytest.mark.parametrize("error", ["source_query_failed", "query_timeout"])
+def test_a_failed_checksum_statement_drops_the_head_and_never_fails_the_call(tmp_path, monkeypatch, failing, error):
+    from wechat_bridge.core.errors import BridgeError
+    from wechat_bridge.source.reader import ReadTransaction
+    cfg, repository = heads_case(tmp_path, monkeypatch, "index")
+    real = ReadTransaction.keys
+
+    def failing_keys(self, sql, *arguments, **keywords):
+        if "v * v" in sql and (failing == "every checksum statement" or " UNION ALL " in sql):
+            raise BridgeError(error)
+        return real(self, sql, *arguments, **keywords)
+    monkeypatch.setattr(ReadTransaction, "keys", failing_keys)
+    for limit in (1, 50):
+        assert without_times(repository.list_attachments(limit=limit)) == without_times(fresh(cfg, limit=limit))
+    write(cfg, "message/message_0.db", CHANGES["a newest image below the newest row"]
+          + f";UPDATE {DIRECT_TABLE} SET sort_seq=create_time*1000 WHERE local_id=4")
+    for limit in (1, 50):
+        assert without_times(repository.list_attachments(limit=limit)) == without_times(fresh(cfg, limit=limit))
+    # Read one table at a time, the checksums still keep the head of the table that did not change.
+    write(cfg, "message/message_0.db", f"INSERT INTO {TABLE}({COLUMNS}, sort_seq) VALUES(90,2090,1,1,1700000990,'new',0,1700000990000)")
+    kept = kept_tables(repository)["message/message_0.db"]
+    assert (TABLE in kept) is (failing != "every checksum statement")
+
+
+def test_a_call_reads_the_checksum_of_a_failing_table_once(tmp_path, monkeypatch):
+    from wechat_bridge.adapters.wechat_4_1 import Wechat41Adapter
+    cfg, repository = heads_case(tmp_path, monkeypatch, "index")
+    expected = fresh(cfg, limit=50)
+    real, reads = Wechat41Adapter.attachment_sums, []
+
+    def nothing_for_the_direct_table(self, schema, newest, type_sql):
+        reads.append(sorted(newest))
+        return {t: v for t, v in real(self, schema, newest, type_sql).items() if t != DIRECT_TABLE}
+    monkeypatch.setattr(Wechat41Adapter, "attachment_sums", nothing_for_the_direct_table)
+    assert without_times(repository.list_attachments(limit=50)) == without_times(expected)
+    assert sum(DIRECT_TABLE in r for r in reads) == 1
