@@ -85,6 +85,18 @@ TIME_VALID = f"(typeof(create_time)='integer' AND create_time BETWEEN {MIN_TIME}
 # assigned in Python to rows of the separate invalid-time stream, never written in SQL.
 NO_TIME = -(1 << 63)
 NEWEST_ROWS_TABLES = 200  # tables per newest_rows read transaction
+NEWEST_COLUMNS = ("local_id", "create_time", "local_type", "sort_seq")  # of a newest_rows value
+# attachment_sums: every row of ATTACHMENT_TYPE_SQL has a local_type in these ranges (3 and 49, or a bit above the
+# low 32 set), so an index that starts with local_type reads them without the other rows.
+ATTACHMENT_TYPE_RANGES = "(local_type IN (3,49) OR local_type>=4294967296 OR local_type<0)"
+SUM_MODULUS = 2147483629  # a prime below 2**31: each row adds less than twice it, so no sum overflows
+SUM_SQL_CHARS = 60000  # characters of one attachment_sums statement; the reader takes up to 65536
+# The CREATE INDEX text of an index on plain columns, and one of its columns (group 1 quoted, group 2 bare);
+# a partial index or one on an expression does not match.
+_IDENTIFIER = r'(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_]*)'
+INDEX_SQL = re.compile(rf'\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?{_IDENTIFIER}\s+ON\s+{_IDENTIFIER}'
+                       r'\s*\(([^()]*)\)\s*', re.I)
+INDEX_COLUMN = re.compile(r'\s*(?:"((?:[^"]|"")+)"|([A-Za-z_][A-Za-z0-9_]*))(?:\s+(?:ASC|DESC))?\s*', re.I)
 KEY_RUN_LIMITS = (200, 2000)  # keys of the first statement of a kept key run, and of each statement that extends it
 # A run extends with KEY_RUN_LIMITS[1] keys only when its last statement took less than this share of the reader's
 # statement limit; a slower table extends by KEY_RUN_LIMITS[0], as each batch read before, so a table whose
@@ -926,7 +938,8 @@ class Wechat41Adapter:
         return cached[1]
 
     def newest_rows(self, schema, tables):
-        """{table: (local_id, create_time, local_type) of its row with the largest local_id, or None when it is empty}.
+        """{table: (local_id, create_time, local_type, sort_seq) of its row with the largest local_id, or None when it
+        is empty}; sort_seq is None in a table without that column.
 
         Each statement stops at the first row of one table's rowid order; one read transaction holds
         NEWEST_ROWS_TABLES of them.
@@ -937,13 +950,92 @@ class Wechat41Adapter:
             for offset in range(0, len(names), NEWEST_ROWS_TABLES):
                 with reader.transaction() as tx:
                     for name in names[offset:offset + NEWEST_ROWS_TABLES]:
-                        rows = tx.query("SELECT local_id,create_time,local_type FROM " + schema.quote_table(name)
-                                        + " ORDER BY local_id DESC LIMIT 1", max_rows=1)
+                        rows = tx.query("SELECT local_id,create_time,local_type," + self._sort_seq(schema, name)
+                                        + " AS sort_seq FROM " + schema.quote_table(name) + " ORDER BY local_id DESC LIMIT 1",
+                                        max_rows=1)
                         if rows and type(rows[0]["local_id"]) is not int:
                             raise BridgeError("source_identity_invalid")
-                        found[name] = (rows[0]["local_id"], rows[0]["create_time"], rows[0]["local_type"]) if rows else None
+                        found[name] = tuple(rows[0][c] for c in NEWEST_COLUMNS) if rows else None
                     self.observations[schema.database_id] = now_utc()
         return found
+
+    @staticmethod
+    def _sort_seq(schema, table):
+        """sort_seq, or NULL for a table without that column."""
+        return "sort_seq" if any(name == "sort_seq" for name, _ in schema.table(table).columns) else "NULL"
+
+    def attachment_sums(self, schema, newest, type_sql):
+        """{table: (kind, checksum)} for each table of newest ({table: its newest_rows value}): a checksum of the
+        rows of type_sql that changes when such a row is added, removed or changes its local_id, local_type or
+        sort_seq, so a kept attachment head can tell an in-place write from an append.
+
+        kind "index" mixes those three columns, which an index on local_type and sort_seq holds, so SQLite reads
+        that index without the table. It is used when the table has such an index and its newest row has
+        create_time*1000 <= sort_seq < create_time*1000 + 1000, as WeChat 4.x message tables keep it; a write that
+        changes only create_time is then not seen. Any other table is read whole with create_time too (kind
+        "table"). The value does not depend on the plan, so a dropped index only makes the read slower. Each row
+        adds SUM_MODULUS plus a square of its mixed columns modulo SUM_MODULUS, so a row counts even when its value
+        is 0, two changes rarely cancel and no sum overflows. One read transaction holds NEWEST_ROWS_TABLES tables,
+        and one statement as many as fit in SUM_SQL_CHARS; its two integer columns are read as keys (one prepare).
+        """
+        m = SUM_MODULUS
+        ranges = ATTACHMENT_TYPE_RANGES + " AND " if type_sql == ATTACHMENT_TYPE_SQL else ""
+        found = {}
+        names = list(newest)
+        with self._open(schema.relative_path) as reader:
+            for offset in range(0, len(names), NEWEST_ROWS_TABLES):
+                with reader.transaction() as tx:
+                    indexed = self._sum_tables(tx, schema)
+                    batch, parts, kinds, size = names[offset:offset + NEWEST_ROWS_TABLES], [], {}, 0
+                    for number, name in enumerate(batch + [None]):
+                        if name is not None:
+                            row = newest[name]
+                            kinds[number] = kind = "index" if (
+                                name in indexed and row is not None and type(row[1]) is int and type(row[3]) is int
+                                and row[1] * 1000 <= row[3] < row[1] * 1000 + 1000) else "table"
+                            # Each column is cut to below 2**31 first, so the sum of the four stays below 2**53.
+                            mixed = (f"(local_id % {m}) * 1000003 + (coalesce(local_type,0) % {m}) * 999983"
+                                     f" + coalesce({self._sort_seq(schema, name)},0) % {m}")
+                            if kind == "table":
+                                mixed += f" + (coalesce(create_time,0) % {m}) * 1000033"
+                            part = (f"SELECT {number} AS i,sum(v * v % {m} + {m}) AS s FROM (SELECT ({mixed}) % {m} AS v "
+                                    f"FROM {schema.quote_table(name)} WHERE {ranges if kind == 'index' else ''}({type_sql}))")
+                        # One statement holds as many tables as fit in SUM_SQL_CHARS.
+                        if parts and (name is None or size + len(part) > SUM_SQL_CHARS):
+                            for i, checksum in tx.keys(" UNION ALL ".join(parts), max_rows=len(parts)):
+                                found[batch[i]] = (kinds[i], checksum)
+                            parts, size = [], 0
+                        if name is not None:
+                            parts.append(part)
+                            size += len(part) + 11
+                    self.observations[schema.database_id] = now_utc()
+        return found
+
+    _sum_cache = {}  # (database_id, schema_version) -> _sum_tables; shared, as an adapter can be opened per call
+
+    def _sum_tables(self, tx, schema):
+        """The tables of schema's database that have an index whose key columns are plain columns that hold
+        local_type and sort_seq. Read from the CREATE INDEX text in sqlite_schema; an index that is partial, on an
+        expression or written in another form is left out. Kept per schema_version."""
+        version = tx.query("PRAGMA schema_version", max_rows=1)[0]["schema_version"]
+        key = (schema.database_id, version)
+        cache = Wechat41Adapter._sum_cache
+        if key not in cache:
+            found, after = set(), 0
+            while rows := tx.query("SELECT rowid AS r,tbl_name,sql FROM sqlite_schema WHERE type='index' AND rowid>? "
+                                   "AND instr(sql,'local_type') AND instr(sql,'sort_seq') ORDER BY rowid LIMIT 200",
+                                   (after,), max_rows=200):
+                after = rows[-1]["r"]
+                for row in rows:
+                    match = INDEX_SQL.fullmatch(row["sql"] or "")
+                    columns = [INDEX_COLUMN.fullmatch(c) for c in match.group(1).split(",")] if match else [None]
+                    names = {c.group(2) or c.group(1).replace('""', '"') for c in columns if c is not None}
+                    if None not in columns and {"local_type", "sort_seq"} <= names:
+                        found.add(row["tbl_name"])
+            if len(cache) >= 64:
+                cache.clear()
+            cache[key] = frozenset(found)
+        return cache[key]
 
     def appended_only(self, schema, table, newest, type_sql):
         """True when the row that newest (a newest_rows value) names still holds those values and no row above it
@@ -951,8 +1043,9 @@ class Wechat41Adapter:
         quoted = schema.quote_table(table)
         with self._open(schema.relative_path) as reader, reader.transaction() as tx:
             if newest is not None:
-                rows = tx.query("SELECT local_id,create_time,local_type FROM " + quoted + " WHERE local_id=?", (newest[0],), max_rows=1)
-                if not rows or (rows[0]["local_id"], rows[0]["create_time"], rows[0]["local_type"]) != tuple(newest):
+                rows = tx.query("SELECT local_id,create_time,local_type," + self._sort_seq(schema, table) + " AS sort_seq FROM "
+                                + quoted + " WHERE local_id=?", (newest[0],), max_rows=1)
+                if not rows or tuple(rows[0][c] for c in NEWEST_COLUMNS) != tuple(newest):
                     return False
             since, values = ("local_id>? AND ", (newest[0],)) if newest is not None else ("", ())
             above = tx.query("SELECT 1 AS hit FROM " + quoted + " WHERE " + since + "(" + type_sql + ") LIMIT 1", values, max_rows=1)
