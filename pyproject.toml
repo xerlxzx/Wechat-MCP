@@ -38,3 +38,20 @@ markers = ["lldb: starts Apple LLDB against a test executable; runs only with WE
 "third_party/licenses/acmerfight-toolkit.txt" = "wechat_bridge/_licenses/acmerfight-toolkit.txt"
 "third_party/licenses/ethanyzhang-wechat-mcp.txt" = "wechat_bridge/_licenses/ethanyzhang-wechat-mcp.txt"
 "THIRD_PARTY_NOTICES.md" = "wechat_bridge/_licenses/THIRD_PARTY_NOTICES.md"
+
+[tool.hatch.build.targets.sdist]
+only-include = [
+    ".github",
+    ".python-version",
+    "docs",
+    "scripts",
+    "src",
+    "tests",
+    "third_party",
+    "LICENSE",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md",
+    "pyproject.toml",
+    "uv.lock",
+]
+exclude = ["docs/research"]
