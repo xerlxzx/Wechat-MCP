@@ -38,6 +38,21 @@ def test_a_first_open_opens_each_required_database_once(tmp_path, monkeypatch):
     assert all(not reader.ptr for _, reader in opened)
 
 
+def test_the_key_check_keeps_only_readers_of_verified_required_databases(tmp_path, monkeypatch):
+    from wechat_bridge.source.discovery import discover
+    cfg, _ = live_case(tmp_path, monkeypatch)
+    inventory = discover(cfg)
+    kept = {}
+    coverage = keys.verify_keys(inventory, keys.load_manifest(cfg.state_dir / "keys.json"), cfg, keep=kept)
+    try:
+        verified = {db.relative_path for db, item in zip(inventory.databases, coverage.databases) if item.status == "verified"}
+        assert set(kept) == {db.relative_path for db in inventory.databases if db.required} & verified
+        assert kept and all(reader.ptr for reader in kept.values())
+    finally:
+        for reader in kept.values():
+            reader.close()
+
+
 def test_a_failed_open_closes_the_readers_that_verified_keys(tmp_path, monkeypatch):
     cfg, _ = live_case(tmp_path, monkeypatch)
     opened = count_opens(monkeypatch)

@@ -200,7 +200,7 @@ def verify_keys(inventory: Inventory, candidates: KeyManifest, config: Config, *
     BridgeError is caught, so other errors propagate. call_timeout always propagates.
     Inside use_verification_cache, a file whose salt, inode, size and mtime match an earlier
     success with the same key is not opened again; a failure drops that path's entries.
-    With keep (a dict), a reader opened for a database that ends verified stays open in keep[relative_path]
+    With keep (a dict), a reader opened for a required database that ends verified stays open in keep[relative_path]
     instead of being closed, so the caller reads through it without opening the file again; the caller closes
     every reader left in keep, also when this function raises.
     """
@@ -216,13 +216,17 @@ def verify_keys(inventory: Inventory, candidates: KeyManifest, config: Config, *
                 opened = None
                 if file_key is None or not cache.hit(file_key, candidate):
                     opened = open_source(db, candidate.raw_key, config=config, profile=candidate.profile)
-                    if file_key is not None:
-                        cache.put(file_key, candidate)
+                    try:
+                        if file_key is not None:
+                            cache.put(file_key, candidate)
+                    except BaseException:
+                        opened.close()
+                        raise
                 # Same path and salt but another ID: the registry rotated this
                 # incarnation. It stays unready until publication restores the key's ID.
                 status = "verified" if candidate.database_id == db.database_id else "replaced"
                 if opened is not None:
-                    if keep is not None and status == "verified":
+                    if keep is not None and status == "verified" and db.required:
                         keep[db.relative_path] = opened
                     else:
                         opened.close()
