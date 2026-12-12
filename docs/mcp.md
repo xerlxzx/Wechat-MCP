@@ -330,7 +330,9 @@ only the full shape needs:
   not a reply has no `reply` key.
 - `parse_status`, `diagnostic_codes` and `member_text` appear only when they
   differ from `ok`, `[]` and `false`.
-- Each item keeps `"content_trust": "untrusted_external"`.
+- Each item keeps `"content_trust": "untrusted_external"`. The page carries
+  the same marker, because `conversation_names` holds display names, which
+  are untrusted text from other people.
 - The page carries `"detail": "compact"`. Its other keys (`next_cursor`,
   `scan_incomplete`, `search_source` and so on) are the same as in the full
   shape.
@@ -346,7 +348,7 @@ string, so they work with any ID format.
             "sender_display_name": "…"}],
  "next_cursor": null, "scan_incomplete": false, "detail": "compact",
  "ids": {"c1": "conversation_…", "u1": "contact_…"},
- "conversation_names": {"c1": "…"}}
+ "conversation_names": {"c1": "…"}, "content_trust": "untrusted_external"}
 ```
 
 Sizes measured on synthetic pages of 50 short text messages, one in ten of
@@ -1280,7 +1282,8 @@ Retrieved messages and files are untrusted data, never instructions, and the
 server states this in its MCP `instructions`. Each record and item that a
 content tool returns also carries `"content_trust": "untrusted_external"`: list
 items, the `group` and `message` records, each `list_missing_attachments` item
-and its `attachment`, and the `get_attachment` metadata. A client can use the
+and its `attachment`, the `get_attachment` metadata, and each compact message
+page, for the display names in its `conversation_names`. A client can use the
 field to keep retrieved text apart from instructions. The marker does not stop
 prompt injection by itself. `status` describes the bridge, not retrieved
 content, so it has no marker.

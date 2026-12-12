@@ -9,11 +9,14 @@ A compact page keeps every message and its text, and drops what repeats or what 
   list_attachments.
 * The per-item `source` block, `source_timestamp`, `timestamp_unit`, `source_type` and the reply's own
   bookkeeping fields are left out. `detail: "full"` returns them.
-* Every item keeps its `content_trust` marker, as in the full shape.
+* Every item keeps its `content_trust` marker, as in the full shape. The page itself carries one too, because
+  its `conversation_names` map holds display names, which are untrusted external text.
 * `parse_status`, `diagnostic_codes` and `member_text` appear only when they differ from their usual values.
 
 The aliases treat an ID as an opaque string, so any ID format works.
 """
+
+from ..search.query import CONTENT_TRUST
 
 DETAILS = ('compact', 'full')
 
@@ -81,6 +84,7 @@ def compact_page(page):
     result['detail'] = 'compact'
     result['ids'] = aliases.ids
     result['conversation_names'] = aliases.conversation_names
+    result['content_trust'] = CONTENT_TRUST
     return result
 
 
