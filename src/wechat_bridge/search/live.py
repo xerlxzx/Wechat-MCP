@@ -22,13 +22,14 @@ scan point.
 from array import array
 from bisect import bisect_left, bisect_right
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, fields
 import hashlib
 import inspect
 import hmac
 import heapq
 from itertools import groupby
 import json
+import math
 import os
 import threading
 
@@ -107,9 +108,58 @@ def file_signature(adapter, relatives):
     return tuple(parts)
 
 
+class _NotPlain(Exception):
+    """A value that _plain does not copy exactly; the caller takes the JSON round trip instead."""
+
+
+_FIELDS = {}
+
+
+def _plain(value, records):
+    """The JSON round trip of value for the types it is exact for: str, int, bool, None, finite float, list,
+    tuple, dict with str keys and (records=True) dataclass instances, which asdict would turn into dicts.
+    Anything else raises _NotPlain."""
+    kind = type(value)
+    if kind is str or kind is int or kind is bool or value is None:
+        return value
+    if kind is float:
+        if value != value or value in (math.inf, -math.inf):
+            raise _NotPlain
+        return value
+    if kind is list or kind is tuple:
+        return [_plain(item, records) for item in value]
+    if kind is dict:
+        copy = {}
+        for key, item in value.items():
+            if type(key) is not str:
+                raise _NotPlain
+            copy[key] = _plain(item, records)
+        return copy
+    if records and hasattr(kind, '__dataclass_fields__'):
+        names = _FIELDS.get(kind)
+        if names is None:
+            names = _FIELDS[kind] = tuple(f.name for f in fields(kind))
+        return {name: _plain(getattr(value, name), records) for name in names}
+    raise _NotPlain
+
+
 def plain(record):
-    """The record as JSON carries it (tuples become lists), so in-process results equal the wire."""
-    return json.loads(json.dumps(record, ensure_ascii=False))
+    """The record as JSON carries it (tuples become lists), so in-process results equal the wire.
+
+    Copied directly when every value is a JSON type; anything else takes the JSON round trip, as before.
+    """
+    try:
+        return _plain(record, False)
+    except _NotPlain:
+        return json.loads(json.dumps(record, ensure_ascii=False))
+
+
+def plain_record(instance):
+    """plain(asdict(instance)) for a dataclass instance, without the deep copy of asdict and the JSON round trip."""
+    try:
+        return _plain(instance, True)
+    except _NotPlain:
+        return plain(asdict(instance))
 
 
 def table_of(username):
@@ -383,7 +433,7 @@ class LiveRepository:
             contacts, names = [], {}
             for contact in adapter.contacts():
                 names[contact.source_username] = contact.display_name
-                record = plain(asdict(contact))
+                record = plain_record(contact)
                 record['search_text'] = normalize(' '.join(record.get(f) or '' for f in ('display_name', 'nickname', 'remark')))
                 contacts.append(record)
             adapter._room_index = adapter._room_ids = None
@@ -412,7 +462,7 @@ class LiveRepository:
             conversations = list(adapter.conversations())
             records = []
             for conversation in conversations:
-                record = plain(asdict(conversation))
+                record = plain_record(conversation)
                 record['search_text'] = normalize(record.get('display_name') or '')
                 records.append(record)
             records.sort(key=lambda r: r['conversation_id'])
@@ -783,7 +833,7 @@ class LiveRepository:
                 raise BridgeError('group_not_found')
             members = []
             if group['membership_status'] == 'recorded':
-                members = [plain(asdict(m)) for m in adapter.memberships(conversation_id)]
+                members = [plain_record(m) for m in adapter.memberships(conversation_id)]
                 self._keep_members(adapter)
             # Keyset on the member's contact ID, so a member who leaves between pages shifts nobody else.
             # Members without a contact come last, in source order.
