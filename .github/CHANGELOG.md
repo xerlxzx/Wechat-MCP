@@ -163,9 +163,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   The `sql` tool keeps the cell path.
 - `send_message` and `wechat-bridge reveal` close their database connections
   after the one read they need, before the Accessibility steps run.
-- The source distribution lists its content explicitly, so a local file in
-  the checkout cannot enter it. `scripts/check_sdist.py` builds it and fails
-  when it holds a file that git does not track.
+- The source distribution lists its content explicitly, and both packages
+  exclude key, identity, database and `.env` file names, also in a checkout
+  where the build does not read `.gitignore`. `scripts/check_sdist.py` builds
+  the source distribution and the wheel and fails when one of them holds a
+  file that git does not track.
 
 ### Fixed
 

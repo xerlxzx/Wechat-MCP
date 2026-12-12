@@ -34,6 +34,9 @@ testpaths = ["tests"]
 addopts = "-ra"
 markers = ["lldb: starts Apple LLDB against a test executable; runs only with WECHAT_BRIDGE_LLDB_TESTS=1"]
 
+[tool.hatch.build.targets.wheel]
+exclude = ["keys*.json", "identity*.json", "captured*.json", "candidates*.json", ".env*", "*.db", "*.db-wal", "*.db-shm", "*.sqlite*"]
+
 [tool.hatch.build.targets.wheel.force-include]
 "third_party/licenses/acmerfight-toolkit.txt" = "wechat_bridge/_licenses/acmerfight-toolkit.txt"
 "third_party/licenses/ethanyzhang-wechat-mcp.txt" = "wechat_bridge/_licenses/ethanyzhang-wechat-mcp.txt"
@@ -54,4 +57,5 @@ only-include = [
     "pyproject.toml",
     "uv.lock",
 ]
-exclude = ["docs/research"]
+# Private files stay out even where the build does not read .gitignore, such as a git worktree.
+exclude = ["docs/research", "keys*.json", "identity*.json", "captured*.json", "candidates*.json", ".env*", "*.db", "*.db-wal", "*.db-shm", "*.sqlite*"]

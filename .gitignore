@@ -10,6 +10,9 @@ dist/
 .private/
 .runtime/
 keys*.json
+identity*.json
+captured*.json
+candidates*.json
 *.db
 *.db-wal
 *.db-shm

@@ -25,14 +25,15 @@ uv run pytest -q -n auto                            # full suite on all cores; m
 WECHAT_BRIDGE_LLDB_TESTS=1 uv run pytest -q -m lldb # opt-in LLDB tests
 uv run pytest tests/unit/test_keys.py -q            # one file
 uv run pytest tests/integration/test_mcp.py::NAME   # one test
-uv run python scripts/check_sdist.py                # builds the sdist; fails on untracked files
+uv run python scripts/check_sdist.py                # builds the packages; fails on untracked files
 ```
 
 `-n auto` runs the suite on all CPU cores with `pytest-xdist`. Leave it out
 for one file or one test: the worker start-up then costs more than it saves.
 
 Run `scripts/check_sdist.py` when packaging changes. It builds the source
-distribution and fails if the archive holds a file that git does not track.
+distribution and the wheel and fails if one of them holds a file that git
+does not track.
 
 The only allowed skips are the tests marked `lldb`. They start Apple LLDB
 against a small test program that the test builds, so they need Xcode command
