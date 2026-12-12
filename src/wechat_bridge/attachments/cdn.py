@@ -63,8 +63,9 @@ MAX_URL_CHARACTERS = 4096
 USER_AGENT = "wechat-bridge"
 TEMPORARY_PREFIX = ".cdn-partial-"
 QUARANTINE_ATTRIBUTE = "com.apple.quarantine"
-# flags;download time in hex;agent. 0081 is the flag value macOS itself uses for a file that arrives from
-# another machine and is not yet approved by the person; Gatekeeper checks such a file before it runs.
+# flags;download time in hex;agent. 0081 is the value that macOS itself writes when an app sets the
+# quarantine properties with type LSQuarantineTypeOtherDownload; NSURL reads this value back with the
+# agent name and the time. Apple does not document the flag bits.
 QUARANTINE_FORMAT = "0081;{:08x};wechat-bridge;"
 
 WARNING = ("DANGER: experimental CDN download. It was never tested on a real WeChat account and may not work. "
@@ -594,7 +595,9 @@ def write_new_file(directory: Path, name: str, data: bytes) -> str:
                 view = view[os.write(fd, view):]
             set_quarantine(fd)
             os.fsync(fd)
-            os.close(fd); fd = None
+            # Clear fd first: a close that raises must not be followed by a second close in finally.
+            done, fd = fd, None
+            os.close(done)
             try:
                 os.link(temporary, name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
             except FileExistsError:

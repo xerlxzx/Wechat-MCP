@@ -11,6 +11,7 @@ import functools
 import hashlib
 import socket
 import ssl
+import stat
 import threading
 
 import pytest
@@ -19,7 +20,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from tests.unit.test_cdn import ATTACHMENT, HOST, KEY, PUBLIC, URL, encrypt, enable, image_xml, source_for
+from tests.unit.test_cdn import ATTACHMENT, HOST, PUBLIC, encrypt, enable, image_xml, quarantine_of, source_for
 from wechat_bridge.attachments import cdn
 from wechat_bridge.core.errors import BridgeError
 
@@ -194,6 +195,8 @@ def test_full_path_over_real_tls(config, tmp_path, serve):
                           fetcher=fetcher_for(server, server.client_context(tmp_path), dialled))
     path = config.state_dir / cdn.DOWNLOAD_DIR / result["file_name"]
     assert path.read_bytes() == JPEG and result["verification_basis"] == "md5_and_size"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600 and path.stat().st_nlink == 1
+    assert quarantine_of(path).startswith("0081;") and quarantine_of(path).endswith(";wechat-bridge;")
     assert result["sha256"] == hashlib.sha256(JPEG).hexdigest() and downloads(config) == [path.name]
     assert dialled == [((PUBLIC, 443), cdn.CONNECT_TIMEOUT)] and server.errors == []
     request = server.requests[0]
