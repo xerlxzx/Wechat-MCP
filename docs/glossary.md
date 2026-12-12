@@ -70,8 +70,11 @@ same. See [mcp.md](mcp.md#ids).
 
 **Self-locating ID.** A message or attachment ID that holds the database,
 table and row it names, encrypted with AES-SIV under a key derived from the
-identity secret. A lookup reads that one row, so no ID index is built. IDs of
-this form started in v0.4.0. An older 64-hex message or attachment ID returns
+identity secret. A lookup reads that one row, so no ID index is built. Its
+length shows only the size class of the row ID and, for an attachment, the
+kind of marker and the length of a short text marker (up to 16 bytes); it
+holds no raw WeChat identifier in readable form. IDs of this form started in
+v0.4.0. An older 64-hex message or attachment ID returns
 `invalid_id` with the reason `id_from_older_version`. See [mcp.md](mcp.md#ids).
 
 **Plan.** A one-hour setup record under `setup/<plan-id>/` that names the app

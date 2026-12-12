@@ -1157,6 +1157,18 @@ another account, or an ID with one changed character, returns
 `message_not_found` or `attachment_not_found`. Equal rows always give equal
 IDs. Contact and conversation IDs are keyed digests of the WeChat username.
 
+The encryption hides the content of an ID but not its length, and the length
+is not fixed. A message ID holds 4 bytes for the database, 16 for the table,
+the row ID in 1 to 10 bytes (a varint, so small row IDs are short) and a
+16-byte tag: 74 to 92 hex characters. So the length tells the size class of the
+row ID (for example below 64, below 8,192 or below about a million), never its
+value. An attachment ID adds its marker: 1 byte for a missing or conflicting
+resource or one without detail, 2 to 10 bytes for a numeric resource ID (its
+size class again), 1 plus up to 16 bytes for a short text marker (its length),
+or 17 bytes for a longer one (a digest). So an attachment ID is 76 to 126 hex
+characters. No length reveals a database, table, row value,
+resource ID or any WeChat username or other raw WeChat identifier.
+
 A search scan on a large account can take longer than one call. The call
 then returns `index_building` and keeps what it read. Repeat the same call
 until it returns a result; each call continues the scan. The first page of
