@@ -336,7 +336,8 @@ def test_attachments_across_shards_resolve_on_a_cold_process_within_a_small_budg
     expected, _ = pages(repository.list_attachments, limit=50)
     assert len(expected) > 2
     cold = LiveRepository(cfg, adapter_factory=factory)
-    assert without_times(cold.list_attachments(limit=50)["items"]) == without_times(expected)
+    result = cold.list_attachments(limit=50)
+    assert without_times(result["items"]) == without_times(expected) and result["next_cursor"] is None
     # Each attachment ID names its row, so a cold process resolves it in one call within a small budget.
     call = budget_per_call(monkeypatch, 3)
     other = LiveRepository(cfg, adapter_factory=factory)
@@ -344,7 +345,7 @@ def test_attachments_across_shards_resolve_on_a_cold_process_within_a_small_budg
         assert call(lambda: other.attachment_ref(item["attachment_id"])).attachment_id == item["attachment_id"]
 
 
-def test_attachments_of_a_table_mapped_later_are_listed_without_a_rebuild(tmp_path, monkeypatch):
+def test_attachments_of_a_table_mapped_later_are_listed(tmp_path, monkeypatch):
     from tests.support.schemas import TABLE as ROOM_TABLE
     _, repository = live_case(tmp_path, monkeypatch)
     expected, _ = pages(repository.list_attachments, limit=50)

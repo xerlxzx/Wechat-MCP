@@ -106,20 +106,23 @@ def test_a_lookup_by_id_on_a_cold_process_needs_no_build(tmp_path, monkeypatch):
     assert result["message"]["message_id"] == newest
 
 
-def test_a_timeout_after_a_completed_lookup_stays_call_timeout(tmp_path, monkeypatch):
-    # A busy chat adds a row before each call. The lookup reads its row; a later timeout in the same call has
-    # nothing to continue, so it must not tell the caller to repeat the call.
-    cfg, repository = live_case(tmp_path, monkeypatch)
-    direct = conversation(repository, "direct")
-    newest = repository.get_messages(direct)["items"][-1]["message_id"]
-    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES(3,2003,1,1,1700000900,'Fresh',0)")
-    real = Wechat41Adapter.messages_at
+def test_a_timeout_after_a_completed_search_scan_stays_call_timeout(tmp_path, monkeypatch):
+    # A busy chat adds a row before each call. The candidate scan reads it and completes; a later timeout in the
+    # same call has nothing to continue, so it must not tell the caller to repeat the call.
+    cfg, repository = alpha_case(tmp_path, monkeypatch)
+    repository.search_messages("alpha")
+    write(cfg, "message/message_0.db", f"INSERT INTO {DIRECT_TABLE}({COLUMNS}) VALUES(8,2008,1,1,1700001500,'alpha five',0)")
+    sync_text_index(cfg)
+    real, completed = LiveRepository._scan_above, []
 
     def then_timeout(self, *args):
-        assert real(self, *args) and repository._building is None
+        found = real(self, *args)
+        assert found is not None and self._building is None and self._progress is self._call
+        completed.append(1)
         raise BridgeError("call_timeout")
-    monkeypatch.setattr(Wechat41Adapter, "messages_at", then_timeout)
-    assert code(lambda: repository.get_context(newest)).code == "call_timeout"
+    monkeypatch.setattr(LiveRepository, "_scan_above", then_timeout)
+    assert code(lambda: repository.search_messages("alpha")).code == "call_timeout"
+    assert completed
 
 
 def test_a_growing_scan_drops_older_scans_to_keep_the_candidate_bound(tmp_path, monkeypatch):
