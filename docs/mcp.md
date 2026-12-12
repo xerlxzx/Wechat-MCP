@@ -1184,7 +1184,8 @@ these reads can take longer than one call, so any page of these two tools can
 return `index_building`. The call keeps the tables it read, and the next call
 with the same arguments reads only the rest.
 `index_building` maps to `call_again`, and it can come several times in a
-row. A call that kept nothing returns `call_timeout`. The CLI commands
+row. A call that kept nothing, or that ran out of time after its reads were
+complete, returns `call_timeout`. The CLI commands
 `search`, `sql`, `reveal`, `fetch` and `cdn-download` repeat their reads
 themselves, in one process, for at most 30 calls or about 60 seconds.
 

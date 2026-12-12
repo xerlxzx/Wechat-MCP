@@ -664,9 +664,10 @@ class LiveRepository:
         stat signature stays the same. When only its size or time changed (a write), each table is checked
         instead: a head stays when the row that newest names is unchanged and no row above it is of type_sql,
         which an append of other messages leaves true. Any other table loses its head and opens again. A
-        replaced file (another database ID or inode) loses every head. An in-place change of the time or type
-        of an older row is not seen; a scan that reaches such a table finds a key above its head
-        (source_changed in _head_groups).
+        replaced file (another database ID or inode) loses every head. Not seen: an in-place change that
+        raises the time of an older row or makes it an attachment type, and a new row with a local_id below the
+        newest one. A scan that reaches such a table finds a key above its head (source_changed in
+        _head_groups); a page that stops before it can leave that row out until the head is dropped.
         """
         kept = self._caches.setdefault('attachment_heads', {})
         shards = {}
