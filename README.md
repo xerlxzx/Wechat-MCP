@@ -120,8 +120,8 @@ result of each step in one line.
 5. STOP and ask me for explicit confirmation before you do anything else
    here. Tell me this: "Key capture makes a copy of WeChat.app, signs the
    copy with a local signature, runs that copy under Apple's debugger to read
-   the database keys, then closes the copy and reopens WeChat. It takes up to
-   240 seconds. WeChat must be quit first, and WeChat may ask me to confirm
+   the database keys, then closes the copy and reopens WeChat. Capture runs for
+   up to 150 seconds, and the whole step stops within 240 seconds. WeChat must be quit first, and WeChat may ask me to confirm
    sign-in on my phone. The installed WeChat is not modified. Setup also saves
    a master secret in master_secrets.json (mode 0600). It opens databases that
    WeChat creates later. Deleting that file stops this, and keys.json keeps
@@ -298,7 +298,7 @@ first, then:
    ```
 
 3. A second WeChat window opens within a few seconds. If it asks, sign in or
-   confirm on your phone. Setup finishes within about 240 seconds, closes that
+   confirm on your phone. Capture runs for up to 150 seconds, and setup stops within 240 seconds. Setup closes that
    window, and reopens your normal WeChat if it was open before.
 
 You should see `{"status": "verified", "recovery_status": "recovered"}`.
@@ -406,8 +406,8 @@ archive left over from v0.2.0 doesn't change `next_action`; see
 
 ### Upgrading from v0.2.0
 
-Starting with v0.3.0, the tools read WeChat's databases on each call, and the
-archive is gone. Message, contact, conversation and attachment IDs stay the
+Starting with v0.3.0, the tools read WeChat's databases on each call and no
+longer use the archive. Message, contact, conversation and attachment IDs stay the
 same. A `next_cursor` from v0.2.0 returns `cursor_expired`, so start that
 listing again without a cursor. The commands `archive-refresh`,
 `archive-status`, `archive-watch` and `search-index` now print
@@ -452,8 +452,9 @@ Everything runs on your Mac. The program has no cloud connection and opens no
 network port; your assistant talks to it through a local pipe. The one
 exception is the experimental CDN download below, which is off by default.
 
-The bridge never writes to WeChat's databases. It opens them read-only, even
-when sending is on. What else it can do depends on what you turn on. With
+The bridge never changes the content of WeChat's databases. It opens them
+read-only, even when sending is on. A read-only open can still make SQLite
+create or update the `-wal` and `-shm` companion files beside a database. What else it can do depends on what you turn on. With
 sending on, it can send text messages through the WeChat app (see
 [Send messages (optional)](#send-messages-optional)). With the CDN download
 on, it can fetch a file from Tencent's CDN into the bridge's own private
@@ -466,7 +467,10 @@ described below.
 
 Your assistant sees whatever it retrieves. Anything it reads goes to the model
 behind it, and a message could contain text that tries to give the assistant
-instructions. The bridge labels every result as data, but what your assistant
+instructions. Records that hold retrieved message or file content carry a
+`content_trust` label, and the server instructions tell the client to treat
+that content as data. The `sql` rows, `status` and error replies carry no
+label. A label helps only a client that acts on it, and what your assistant
 does next is still up to you.
 
 Keys, and any archive from an earlier version, live in one private folder,
@@ -549,7 +553,7 @@ change macOS security settings, and doesn't put any key on a command line or
 in a log. macOS may ask you to allow access to WeChat's app data; allow it.
 
 Be clear on what this means: you're running a modified copy of WeChat under a
-debugger, for up to 150 seconds, against your real account data folder. That
+debugger, for up to 150 seconds of capture (the whole step stops within 240 seconds), against your real account data folder. That
 copy is a full WeChat client. Like any WeChat client, it can write to that
 folder and can sync with WeChat's servers.
 

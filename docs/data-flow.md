@@ -8,7 +8,7 @@ direction, see [architecture.md](architecture.md).
 ## Overview
 
 ```
- WeChat data folder (never written)             private <state-dir> (owner-only)
+ WeChat data folder (.db unchanged)             private <state-dir> (owner-only)
  ------------------------------------           -----------------------------------
  db_storage/**/*.db, *.db-wal, *.db-shm         keys.json   identity.json   inventory.json
         |                                              |            |             |
@@ -85,9 +85,10 @@ into a second store. Up to v0.2.0 an import step filled a private archive;
   SQLCipher merges the WAL; the bridge never merges pages itself.
 - **Bounds:** 2 s busy timeout, 5 s query deadline, at most 200 rows and 8 MiB
   per query (`result_too_large`).
-- **Read-only guarantee:** source files are opened read-only, and SQLite may
-  coordinate through the `-shm` file, which is not a write to database
-  content. Writable SQLCipher engines exist only under `tests/support/`.
+- **Read-only guarantee:** source files are opened read-only. A read-only
+  open can still create or update the `-wal` and `-shm` companion files and the
+  read marks in `-shm`; the `.db` files never change. Writable SQLCipher
+  engines exist only under `tests/support/`.
 
 ### 4. Adapt
 

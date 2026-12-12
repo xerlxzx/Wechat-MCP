@@ -149,8 +149,8 @@ holder leaves no stale lock.
   control statements are exempt so a rollback always runs. A locked database
   is `source_busy`, and so is a call that waits for another call of the server
   until its own budget ends.
-  SQLite may coordinate through the `-shm` file (shared-memory coordination,
-  not a write to database content).
+  A read-only open can create or update the `-wal` and `-shm` companion files
+  and the read marks in `-shm`; the `.db` files never change.
   Per-database observation times; no atomic account-wide snapshot is claimed.
 - **Key verification** (`verify-keys`) authenticates a schema read per database
   using an exact account/path/salt/incarnation match. It does not prove

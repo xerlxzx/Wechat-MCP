@@ -25,7 +25,10 @@ first. The two flags can be used together. Without the flag the server does not
 list `sql`, and a call to it fails with `invalid_arguments`.
 
 Every tool reads WeChat's own databases at the time of the call. The server
-opens them read-only with the saved keys and writes nothing per call. A new
+opens them read-only with the saved keys and never changes WeChat's `.db`
+files. A read-only open of a database in WAL mode can create `-wal` and `-shm`
+companion files beside it and update the read marks in `-shm`. The bridge
+keeps no message data on disk per call. A new
 message is visible on the next call. No import step comes first.
 
 v0.3.0 removed the archive that v0.2.0 kept. `serve` never reads or writes an
@@ -937,7 +940,8 @@ The bridge checks in this order and stops at the first failure:
    the configured account's databases open (checked with `/usr/sbin/lsof`).
 6. WeChat comes to the front and the helper opens the chat. The chat list must
    already be on screen: the helper never presses a tab or other control it
-   cannot identify. It refuses when two rows in the chat list show the name.
+   cannot identify. It refuses when two exposed rows in the chat list show the name.
+   WeChat exposes only some rows, so the database check in step 2 is the main guard.
    Then the title, the chat kind and an empty message box are checked. The helper and the bridge compare names and
    text code point by code point, with no Unicode normalization.
 7. The helper fills the message box and the bridge reads it back. The bridge
@@ -1010,7 +1014,7 @@ check fails, it builds the helper again.
 | `refused_account_unverified` | The account check could not read WeChat's open files | `stop_and_report` |
 | `refused_wechat_not_frontmost`, `refused_target_obscured`, `refused_no_window` | WeChat lost the front, a window covers it, or it has no window | `ask_user` |
 | `refused_chat_list_not_showing` | The chat list is not on screen. The helper never presses a tab it cannot identify, so it does not switch tabs | `ask_user` |
-| `refused_chat_not_in_list`, `refused_row_not_visible`, `refused_chat_ambiguous` | The chat is not in the list, cannot be scrolled into view, or two rows show the name | `ask_user` |
+| `refused_chat_not_in_list`, `refused_row_not_visible`, `refused_chat_ambiguous` | The chat is not in the list, cannot be scrolled into view, or two exposed rows show the name | `ask_user` |
 | `refused_draft_present` | The message box already holds text | `ask_user` |
 | `refused_wrong_chat`, `refused_composer_mismatch`, `refused_state_changed` | The window changed between checks | `stop_and_report` |
 | `refused_send_control_not_found`, `refused_ui_unavailable` | The helper could not find or read a control | `stop_and_report` |
