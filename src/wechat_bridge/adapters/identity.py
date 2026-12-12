@@ -51,12 +51,17 @@ class StableIds:
         self._trailing, self._prefix = trailing, kind + "_"
 
     def __call__(self, *rest: str) -> str:
-        if len(rest) != self._trailing or not all(isinstance(c, str) for c in rest):
+        if len(rest) != self._trailing:
             raise BridgeError("invalid_identity_components")
-        state = self._state.copy()
+        tail = bytearray()
         for value in rest:
+            if not isinstance(value, str):
+                raise BridgeError("invalid_identity_components")
             data = value.encode("utf-8")
-            state.update(len(data).to_bytes(4, "big") + data)
+            tail += len(data).to_bytes(4, "big")
+            tail += data
+        state = self._state.copy()
+        state.update(tail)  # one update call: the same bytes as one update per component
         return self._prefix + state.hexdigest()
 
 

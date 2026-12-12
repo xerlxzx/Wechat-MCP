@@ -62,3 +62,16 @@ def test_every_frozen_id_resolves_live(tmp_path, monkeypatch):
         assert repository.get_context(message_id, before=0, after=0)['message']['message_id'] == message_id
     for attachment_id, message_id in golden['attachments'].items():
         assert repository.attachment_ref(attachment_id).message_id == message_id
+
+
+def test_the_fast_id_path_derives_every_frozen_attachment_id(tmp_path, monkeypatch):
+    """The attachment index is built with StableIds; every frozen attachment ID must be in it, byte for byte."""
+    from wechat_bridge.search.live import LiveRepository, prefix
+    cfg = golden_case(tmp_path, monkeypatch)
+    repository = LiveRepository(cfg, adapter_factory=factory)
+    golden = frozen()
+    with repository._source() as adapter:
+        _, people = repository._people(adapter)
+        shards = repository._attachment_index(adapter, people)
+    for attachment_id in golden['attachments']:
+        assert any(rows.ids.get(prefix(attachment_id)) for rows in shards.values()), attachment_id
