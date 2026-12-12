@@ -360,8 +360,11 @@ The default `limit` of the message tools stays 50: a compact page of 50
 messages is 15,000 to 20,000 characters, well inside the output limits of
 common MCP clients, and a smaller page would only add calls.
 `list_moments` has a default `limit` of 20, because each post carries up to
-5 comments and 10 likes and is much larger than a message. Pass `limit` (up
-to 200) for more posts in one page.
+5 comments and 10 likes and is much larger than a message. On synthetic posts
+with 5 comments, 10 likes, 4 media items and a venue, a page is about 4,500
+characters per post: 223,639 characters at 50 posts and 89,689 at 20. Posts
+with no comments or likes are about 770 characters each: 38,339 characters at
+50 and 15,569 at 20. Pass `limit` (up to 200) for more posts in one page.
 
 ## Limits
 
