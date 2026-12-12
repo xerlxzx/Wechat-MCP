@@ -1,7 +1,9 @@
 """Read-only, bounded SQLCipher transactions. No writable production mode."""
 from contextlib import contextmanager
 import ctypes as C
+import json
 import os
+import re
 import sqlite3 as constants
 import signal
 import threading
@@ -21,6 +23,16 @@ READ_PRAGMAS = frozenset((b"table_info", b"table_xinfo", b"index_list", b"index_
 TABLE_PRAGMAS = frozenset((b"table_info", b"table_xinfo", b"index_list", b"index_info"))
 FUNCTIONS = frozenset((b"count", b"max", b"min", b"sum", b"coalesce", b"ifnull", b"hex",
                        b"length", b"lower", b"upper", b"substr", b"abs", b"typeof", b"zeroblob", b"instr"))
+# Allowed only while the reader runs its own JSON row statement (_json_rows); never in a caller's statement.
+JSON_ROW_FUNCTIONS = frozenset((b"json_array", b"json_object"))
+_SELECT = re.compile(r"\s*(?:SELECT|WITH)\b", re.IGNORECASE)
+# Validated statements whose column names are known (_json_rows); cleared when it holds this many.
+NAMES_CACHE_SIZE = 512
+MAX_RESULT_BYTES = 8 * 1024 * 1024
+
+
+class _PerCell(Exception):
+    """The JSON row statement cannot give the same rows; the statement runs again one cell at a time."""
 
 
 class ReadTransaction:
@@ -43,14 +55,21 @@ class SourceReader:
     Each query has a 5 s deadline, at most 200 rows and 8 MiB of text and blob data.
     Inside a call budget (core/budget.py) the deadline is the earlier of the two, and
     call_timeout replaces query_timeout when the call deadline is the one that fires.
+
+    A SELECT returns each row as one JSON text cell built in SQLite (_json_rows), because moving every cell
+    through ctypes costs several times more than the read itself. Rows, types, order and limits stay the same:
+    any statement the JSON form cannot give exactly runs again one cell at a time.
     """
     query_timeout = 5.0
+    json_rows = True  # False for readers of caller statements (adapters/sql.py)
 
     def __init__(self, db: SourceDb, raw_key: bytes, config: Config, profile: str):
         self.db = db
         self.ptr = C.c_void_p()
         self._transaction = None
         self._control = False
+        self._json = False
+        self._names = {}
         self._deadline = float("inf")
         if profile != "sqlcipher4" or not isinstance(raw_key, bytes) or len(raw_key) != 32:
             raise BridgeError("invalid_cipher_configuration")
@@ -95,7 +114,8 @@ class SourceReader:
     def _authorize(self, _, action, arg1, arg2, db, origin):
         if action in (constants.SQLITE_SELECT, constants.SQLITE_READ, constants.SQLITE_RECURSIVE):
             return 0
-        if action == constants.SQLITE_FUNCTION and arg2 and arg2.lower() in FUNCTIONS:
+        if action == constants.SQLITE_FUNCTION and arg2 and (arg2.lower() in FUNCTIONS
+                                                              or (self._json and arg2.lower() in JSON_ROW_FUNCTIONS)):
             return 0
         if action == constants.SQLITE_TRANSACTION and self._control:
             return 0
@@ -131,7 +151,7 @@ class SourceReader:
             raise BridgeError("invalid_limit")
         if not isinstance(sql, str) or "\u0000" in sql or len(sql) > 65536:
             raise BridgeError("invalid_query")
-        statement, tail = C.c_void_p(), C.c_char_p()
+        statement = None
         previous_handler = None
         self._cancel_requested = False
         self._callback_error = None
@@ -146,6 +166,49 @@ class SourceReader:
         try:
             if call_bound and budget.now() >= call_deadline:
                 raise BridgeError("call_timeout")
+            json_form = self.json_rows and not self._control and _SELECT.match(sql) is not None
+            names = self._names.get(sql) if json_form else None
+            if names is None:
+                statement = self._prepare(sql, params)
+                count = self.lib.sqlite3_column_count(statement)
+                if json_form and count:
+                    names = [self.lib.sqlite3_column_name(statement, col).decode("utf-8") for col in range(count)]
+                    if "*" not in sql.replace("count(*)", ""):  # explicit columns: names depend on the text only
+                        if len(self._names) >= NAMES_CACHE_SIZE:
+                            self._names.clear()
+                        self._names[sql] = names
+            if names:
+                if statement:
+                    self.lib.sqlite3_finalize(statement)
+                    statement = None
+                try:
+                    return self._json_rows(sql, params, names, max_rows)
+                except _PerCell:
+                    pass
+                statement = self._prepare(sql, params)
+            return self._cell_rows(statement, max_rows)
+        except UnicodeError:
+            raise BridgeError("invalid_text_encoding") from None
+        except BridgeError as error:
+            if error.code == "query_timeout" and call_bound:
+                raise BridgeError("call_timeout", native_code=error.native_code) from None
+            raise
+        finally:
+            if statement: self.lib.sqlite3_finalize(statement)
+            self._deadline = float("inf")
+            if previous_handler is not None:
+                signal.signal(signal.SIGINT, previous_handler)
+            if self._callback_error is not None:
+                error, self._callback_error = self._callback_error, None
+                raise error
+            if self._cancel_requested:
+                self._cancel_requested = False
+                raise KeyboardInterrupt
+
+    def _prepare(self, sql, params):
+        """The prepared statement of sql with params bound; raises for more than one statement or a wrong parameter."""
+        statement, tail = C.c_void_p(), C.c_char_p()
+        try:
             encoded = sql.encode("utf-8")
             self._check(self.lib.sqlite3_prepare_v2(self.ptr, encoded, len(encoded), C.byref(statement), C.byref(tail)))
             if not statement or (tail.value and tail.value.strip()):
@@ -166,46 +229,84 @@ class SourceReader:
                     code = self.lib.sqlite3_bind_blob(statement, i, data, len(value), C.c_void_p(-1))
                 else: raise BridgeError("invalid_parameters")
                 self._check(code)
-            rows, total_bytes = [], 0
-            while True:
-                rc = self.lib.sqlite3_step(statement)
-                if rc == 101: return rows
-                if rc != 100: self._check(rc)
-                if len(rows) >= max_rows: raise BridgeError("result_limit")
-                row = {}
-                for col in range(self.lib.sqlite3_column_count(statement)):
-                    name = self.lib.sqlite3_column_name(statement, col).decode("utf-8")
-                    kind = self.lib.sqlite3_column_type(statement, col)
-                    if kind == 5: value = None
-                    elif kind == 1: value = self.lib.sqlite3_column_int64(statement, col)
-                    elif kind == 2: value = self.lib.sqlite3_column_double(statement, col)
-                    else:
-                        size = self.lib.sqlite3_column_bytes(statement, col)
-                        total_bytes += size
-                        if total_bytes > 8 * 1024 * 1024: raise BridgeError("result_too_large")
-                        fn = self.lib.sqlite3_column_text if kind == 3 else self.lib.sqlite3_column_blob
-                        pointer = fn(statement, col)
-                        value = C.string_at(pointer, size) if size else b""
-                        if kind == 3: value = value.decode("utf-8")
-                    row[name] = value
-                rows.append(row)
-        except UnicodeError:
-            raise BridgeError("invalid_text_encoding") from None
-        except BridgeError as error:
-            if error.code == "query_timeout" and call_bound:
-                raise BridgeError("call_timeout", native_code=error.native_code) from None
-            raise
-        finally:
+        except BaseException:
             if statement: self.lib.sqlite3_finalize(statement)
-            self._deadline = float("inf")
-            if previous_handler is not None:
-                signal.signal(signal.SIGINT, previous_handler)
-            if self._callback_error is not None:
-                error, self._callback_error = self._callback_error, None
-                raise error
-            if self._cancel_requested:
-                self._cancel_requested = False
-                raise KeyboardInterrupt
+            raise
+        return statement
+
+    def _cell_rows(self, statement, max_rows):
+        """The rows of a prepared statement, read one cell at a time."""
+        rows, total_bytes = [], 0
+        while True:
+            rc = self.lib.sqlite3_step(statement)
+            if rc == 101: return rows
+            if rc != 100: self._check(rc)
+            if len(rows) >= max_rows: raise BridgeError("result_limit")
+            row = {}
+            for col in range(self.lib.sqlite3_column_count(statement)):
+                name = self.lib.sqlite3_column_name(statement, col).decode("utf-8")
+                kind = self.lib.sqlite3_column_type(statement, col)
+                if kind == 5: value = None
+                elif kind == 1: value = self.lib.sqlite3_column_int64(statement, col)
+                elif kind == 2: value = self.lib.sqlite3_column_double(statement, col)
+                else:
+                    size = self.lib.sqlite3_column_bytes(statement, col)
+                    total_bytes += size
+                    if total_bytes > MAX_RESULT_BYTES: raise BridgeError("result_too_large")
+                    fn = self.lib.sqlite3_column_text if kind == 3 else self.lib.sqlite3_column_blob
+                    pointer = fn(statement, col)
+                    value = C.string_at(pointer, size) if size else b""
+                    if kind == 3: value = value.decode("utf-8")
+                row[name] = value
+            rows.append(row)
+
+    def _json_rows(self, sql, params, names, max_rows):
+        """The rows of a SELECT, each moved as one JSON array that SQLite builds; raises _PerCell when unsure.
+
+        A blob travels as {"b": hex}, so no blob reaches json_array and no text can look like one. JSON text is
+        never shorter than the values in it, so a result within the byte limit here is within it per cell too;
+        over the limit, invalid UTF-8 or a statement error runs the statement again one cell at a time, which
+        gives the exact rows or error.
+        """
+        columns = ",".join(f"c{i}" for i in range(len(names)))
+        cells = ",".join(f"CASE typeof(c{i}) WHEN 'blob' THEN json_object('b',hex(c{i})) ELSE c{i} END"
+                         for i in range(len(names)))
+        statement = None
+        self._json = True  # the authorizer also runs when SQLite prepares the statement again during a step
+        try:
+            try:
+                statement = self._prepare(f"WITH bridge_json_rows({columns}) AS ({sql}) "
+                                          f"SELECT json_array({cells}) FROM bridge_json_rows", params)
+            except BridgeError as error:
+                if error.code in ("source_query_failed", "operation_denied", "multiple_or_empty_statements"):
+                    raise _PerCell from None
+                raise
+            lib, rows, total_bytes, loads = self.lib, [], 0, json.loads
+            while True:
+                rc = lib.sqlite3_step(statement)
+                if rc == 101: return rows
+                if rc != 100:
+                    if rc & 255 in (1, 18):  # SQLITE_ERROR, SQLITE_TOOBIG
+                        raise _PerCell
+                    self._check(rc)
+                if len(rows) >= max_rows: raise BridgeError("result_limit")
+                size = lib.sqlite3_column_bytes(statement, 0)
+                total_bytes += size
+                if total_bytes > MAX_RESULT_BYTES:
+                    raise _PerCell
+                try:
+                    text = C.string_at(lib.sqlite3_column_text(statement, 0), size).decode("utf-8")
+                    values = loads(text)
+                except ValueError:  # UnicodeDecodeError included
+                    raise _PerCell from None
+                if len(values) != len(names):
+                    raise _PerCell
+                if '{"b":' in text:
+                    values = [bytes.fromhex(v["b"]) if type(v) is dict else v for v in values]
+                rows.append(dict(zip(names, values)))
+        finally:
+            self._json = False
+            if statement: self.lib.sqlite3_finalize(statement)
 
     def _transaction_control(self, sql):
         self._control = True

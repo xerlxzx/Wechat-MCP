@@ -93,7 +93,12 @@ FULL_SCAN_PRAGMAS = frozenset((b"integrity_check", b"quick_check", b"cipher_inte
 
 
 class SqlReader(SourceReader):
-    """A SourceReader for caller statements: records denials and refuses statements that are not read-only."""
+    """A SourceReader for caller statements: records denials and refuses statements that are not read-only.
+
+    Caller rows move one cell at a time, and a JSON function outside SQL_FUNCTIONS is denied even while the
+    base reader would allow it for its own JSON row statement.
+    """
+    json_rows = False
 
     def __init__(self, *args):
         self.denials = []
@@ -106,7 +111,9 @@ class SqlReader(SourceReader):
         try:
             if self._guard and action == constants.SQLITE_FUNCTION and arg2 and arg2.lower() in SQL_FUNCTIONS:
                 return 0
-            if action == constants.SQLITE_PRAGMA and (arg1 or b"").lower() in FULL_SCAN_PRAGMAS and self._guard:
+            if action == constants.SQLITE_FUNCTION and arg2 and arg2.lower().startswith(b"json"):
+                result = constants.SQLITE_DENY
+            elif action == constants.SQLITE_PRAGMA and (arg1 or b"").lower() in FULL_SCAN_PRAGMAS and self._guard:
                 result = constants.SQLITE_DENY
             else:
                 result = super()._authorize(handle, action, arg1, arg2, db, origin)

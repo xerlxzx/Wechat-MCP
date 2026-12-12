@@ -105,6 +105,11 @@ REFUSALS = [
     ("SELECT load_extension('libbad')", "sql_function_denied"),
     ("SELECT sqlcipher_export('other')", "sql_function_denied"),
     ("SELECT randomblob(16)", "sql_function_denied"),
+    # The reader builds rows with these; they never reach a caller statement.
+    ("SELECT json_array(1)", "sql_function_denied"),
+    ("SELECT json_object('b', username) FROM SessionTable", "sql_function_denied"),
+    ("SELECT json_group_array(username) FROM SessionTable", "sql_function_denied"),
+    ("SELECT jsonb_array(1)", "sql_function_denied"),
     ("CREATE TEMP TABLE scratch(x)", "sql_temp_object_denied"),
     ("CREATE TEMPORARY VIEW v AS SELECT 1", "sql_temp_object_denied"),
     ("CREATE TEMP TABLE scratch AS SELECT * FROM SessionTable", "sql_temp_object_denied"),
@@ -409,3 +414,16 @@ def test_sql_reuses_the_live_layer_without_a_conversation_scan(account, monkeypa
     assert all(adapter.idle() for adapter in opened)  # No read transaction stays open between calls.
     repository.close()
     assert all(not adapter._readers for adapter in opened)  # close() closes the kept readers.
+
+
+def test_caller_statements_never_take_the_json_row_form():
+    import sqlite3
+    from types import SimpleNamespace
+    from wechat_bridge.adapters.sql import SqlReader
+    assert SqlReader.json_rows is False
+    # Even while the base reader would allow them for its own row statement, the sql reader denies them.
+    for name in (b"json_array", b"json_object", b"JSON_ARRAY"):
+        holder = SimpleNamespace(_guard=True, _json=True, denials=[])
+        assert SqlReader._authorize(holder, None, sqlite3.SQLITE_FUNCTION, None, name, None, None) == sqlite3.SQLITE_DENY
+    # The JSON functions on the sql list still work (test_source_usernames_are_not_hidden_and_read_functions_work).
+
