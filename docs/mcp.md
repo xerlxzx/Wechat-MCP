@@ -114,8 +114,10 @@ v0.3 or earlier (64 hex characters) returns `invalid_id` with the reason
 `id_from_older_version`; read the message or attachment again to get its
 current ID. See [IDs](#ids).
 Every argument of every tool has a `description` in the tool's input schema:
-what it does, its accepted values and its default. The schema leaves out the
-`title` that the SDK would generate from the argument name.
+what it does and, for a text argument, its accepted values. A range, a default
+or a required argument that the schema already states (`minimum`, `maximum`,
+`default`, `required`) is not repeated in the description. The schema leaves
+out the `title` that the SDK would generate from the argument name.
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
