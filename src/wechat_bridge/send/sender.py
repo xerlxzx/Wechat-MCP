@@ -262,6 +262,10 @@ def one_new_bubble(before, after, text) -> bool:
     if not after or after[-1] != text or (len(after) <= len(before) and before[len(before) - len(after):] == after):
         return False
     rest = after[:-1]
+    # With an earlier list, the bubble above the new one must still be its last bubble: a list that lost its
+    # last bubble and now ends in an older bubble with the same text is not a send.
+    if before and not rest:
+        return False
     return len(rest) <= len(before) and before[len(before) - len(rest):] == rest
 
 

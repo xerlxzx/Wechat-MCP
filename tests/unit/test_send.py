@@ -315,7 +315,7 @@ def test_without_a_direction_one_identical_bubble_at_the_end_still_counts_as_sen
 
 
 @pytest.mark.parametrize('before, after, expected', [
-    ((), ('hi',), True), (('a',), ('a', 'hi'), True), (('a', 'b'), ('b', 'hi'), True), (('a', 'b'), ('hi',), True),
+    ((), ('hi',), True), (('a',), ('a', 'hi'), True), (('a', 'b'), ('b', 'hi'), True), (('a', 'b'), ('hi',), False), (('hi', 'b'), ('hi',), False),
     (('hi',), ('hi',), False), (('hi', 'hi'), ('hi', 'hi'), False), (('a',), ('a', 'x', 'hi'), False),
     (('a',), ('a', 'hi', 'x'), False), (('a', 'b'), ('a', 'hi'), False), ((), (), False), (('a',), ('hi', 'a', 'hi'), False),
     (('a', 'hi'), ('hi',), False), (('a', 'hi', 'hi'), ('hi', 'hi'), False)])
