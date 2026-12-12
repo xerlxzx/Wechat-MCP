@@ -86,6 +86,27 @@ RECORDS = [
 ]
 
 
+def test_plain_handles_nesting_like_the_json_round_trip():
+    deep = []
+    for _ in range(5000):
+        deep = [deep]
+    try:
+        expected = round_trip(deep)
+    except RecursionError:
+        expected = RecursionError
+    if expected is RecursionError:
+        with pytest.raises(RecursionError):
+            plain(deep)
+    else:
+        assert plain(deep) == expected
+    looped = []
+    looped.append(looped)
+    with pytest.raises(ValueError):
+        round_trip(looped)
+    with pytest.raises(ValueError):
+        plain(looped)
+
+
 @pytest.mark.parametrize("record", RECORDS, ids=repr)
 def test_plain_record_equals_plain_of_asdict(record):
     assert same(plain_record(record), round_trip(asdict(record)))

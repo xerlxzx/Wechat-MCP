@@ -154,7 +154,7 @@ def plain(record):
     """
     try:
         return _plain(record, False)
-    except _NotPlain:
+    except (_NotPlain, RecursionError):  # a nesting past the recursion limit takes the JSON path, as before
         return json.loads(json.dumps(record, ensure_ascii=False))
 
 
@@ -162,7 +162,7 @@ def plain_record(instance):
     """plain(asdict(instance)) for a dataclass instance, without the deep copy of asdict and the JSON round trip."""
     try:
         return _plain(instance, True)
-    except _NotPlain:
+    except (_NotPlain, RecursionError):
         return plain(asdict(instance))
 
 
