@@ -1,6 +1,6 @@
 # Security review: public-release audit
 
-> Point-in-time review of the code as of v0.1.1. Current policy lives in [.github/SECURITY.md](../.github/SECURITY.md) and [architecture.md](architecture.md).
+> **Historical.** Point-in-time review of the code as of v0.1.1. It predates live reads, `sql`, sending, the CDN download, UI automation and the master secret, and some "verified safe" statements no longer describe the code. Current policy lives in [.github/SECURITY.md](../.github/SECURITY.md) and [architecture.md](architecture.md).
 
 Date: 14 October 2026. Reviewer: independent read-only review. The review
 modified no source, test or runtime state, and it touched no setup, WeChat

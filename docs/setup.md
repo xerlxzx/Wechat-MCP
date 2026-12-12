@@ -216,7 +216,8 @@ Run every command from the repository root.
    copy's entitlements before and after signing and stops with
    `setup_entitlements_mismatch` if they differ. The hardened runtime flags
    are not kept, so LLDB can start the copy.
-3. Launches only the copy, under Apple LLDB, for up to 150 seconds. The copy
+3. Launches only the copy, under Apple LLDB. Capture runs for up to 150 seconds, and the
+   step has a ceiling of 240 seconds that also covers the passphrase report. The copy
    uses the same account data as the original; it is not an isolated sandbox.
 4. Accepts captured material only when it authenticates a page of a selected
    database, then verifies each candidate with the native read-only SQLCipher
@@ -333,7 +334,7 @@ Setup removes nothing else. `keys.json`, `master_secrets.json`,
 `identity.json` and the other plan files stay in place. Exclude the state
 directory from backups. Setups that older versions ran may still have key
 copies. Run `setup recover` for that plan to delete them. The
-[security review](security-review.md) tracks this as finding H-1.
+[historical v0.1.1 security review](security-review.md) lists this as finding H-1.
 
 ## Failure codes and actions
 

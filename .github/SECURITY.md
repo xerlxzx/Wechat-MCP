@@ -86,7 +86,9 @@ archive (`archive.sqlite3`) if it is still there, decoded media caches, and
 setup and proof evidence. When sending is on, the send log and the compiled
 send helper are assets too. All of them sit in the private state directory.
 The read tools read WeChat's databases at call time and keep their caches in
-memory only. A read call writes no message data to disk.
+memory only. A read call writes no message data to disk. A read-only open of a
+WeChat database can make SQLite create or update its `-wal` and `-shm`
+companion files, but WeChat's `.db` files never change.
 
 Trust boundaries and assumptions:
 
@@ -101,12 +103,17 @@ Trust boundaries and assumptions:
   interprets message text as instructions.
 - **The MCP client is semi-trusted.** The bridge is read-only unless sending
   (`enable-send` in a terminal and `serve --enable-send`) or the experimental CDN download
-  (`enable-cdn-download`) is on. The `sql` tool can read any row of the source
-  databases, with raw WeChat IDs, paths and media fields. The server exposes
-  typed tools over stdio, with bounded replies and opaque authenticated
-  cursors. Every tool except `download_from_cdn` and `send_message` is
-  annotated read-only. Those two are listed only when turned on at server
-  start. The server has no shell, network-listener or arbitrary-path
+  (`enable-cdn-download`) is on. The `sql` tool is off unless the server starts
+  with `serve --enable-sql`. It needs no terminal switch, because the `sql` CLI
+  command reads the same rows. It can read any row of the source
+  databases, with raw WeChat IDs, paths and media fields. It runs each statement
+  in a separate process with a 5 second deadline and a 256 MiB memory limit.
+  The server exposes typed tools over stdio, with bounded replies and opaque
+  authenticated cursors. Every tool except `download_from_cdn` and
+  `send_message` is annotated read-only. Those two, and `sql`, are listed only
+  when turned on at server start. The UI automation helper (`reveal`, `fetch`)
+  is a CLI feature with its own terminal switch (`ui-automation on`), and no MCP tool
+  turns it on. The server has no shell, network-listener or arbitrary-path
   capability. No tool can turn on sending or the CDN download.
   The client and its model see whatever the client retrieves.
 - **Setup is a privileged, explicit step.** Key capture runs an ad-hoc-signed
@@ -131,9 +138,14 @@ Known limits:
 - The bridge cannot stop a trusted client from exfiltrating what it may read.
 
 Details: [docs/architecture.md](../docs/architecture.md) and the invariants in
-[CONTRIBUTING.md](CONTRIBUTING.md#invariants-you-must-not-break). The
-independent review in [docs/security-review.md](../docs/security-review.md)
-tracks the open hardening items.
+[CONTRIBUTING.md](CONTRIBUTING.md#invariants-you-must-not-break).
+
+Review history: [docs/security-review.md](../docs/security-review.md) is a
+security review of v0.1.1 and is historical. It predates the `sql` tool, live
+reads, sending, the CDN download, UI automation and the master secret, and some
+of its "verified safe" statements no longer describe the code. This file is the
+current policy. Where this file cites a finding such as H-1 or H-5, only that
+finding's description comes from the review.
 
 ## Optional sending
 
@@ -221,8 +233,8 @@ against such a process.
   the app copy, and `setup recover` deletes the `WeChat.disabled` copy that
   older versions kept. A backup tool such as Time Machine copies the state
   directory, so exclude it from backups. Ordinary reads use `keys.json` in the
-  directory root. This is finding H-1 in the
-  [security review](../docs/security-review.md), partially resolved.
+  directory root. This matches finding H-1 in the historical
+  [v0.1.1 review](../docs/security-review.md); it is only partly resolved.
 - **The master secret outlives database rebuilds.** When capture finds a
   passphrase that opens at least two databases, setup always saves it in
   `master_secrets.json` (0600). Unlike a key in `keys.json`, it also opens
@@ -264,7 +276,8 @@ against such a process.
 - **Retrieved content can try to steer your assistant.** A message can contain
   text written as instructions. Each returned record carries
   `"content_trust": "untrusted_external"`, but a client must act on that
-  marker for it to help. Run clients without write or network tools when you
+  marker for it to help. `sql` rows, `status` and error replies carry no
+  marker, and `sql` rows are untrusted too. Run clients without write or network tools when you
   can (finding H-5).
 - **The `sql` tool can read any row.** It reads the contact, session, message,
   resource and hardlink databases directly. Its rows hold usernames, WeChat IDs,
