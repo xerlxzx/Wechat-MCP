@@ -55,3 +55,13 @@ def test_a_page_flags_message_tables_without_a_known_conversation(tmp_path, monk
     assert "alpha lost" not in [i["excerpt"] for i in repository.search_messages("alpha", limit=10)["items"]]
 
 
+def test_a_page_names_two_candidates_it_could_not_tell_apart(tmp_path, monkeypatch):
+    cfg, repository = alpha_case(tmp_path, monkeypatch)
+    # The same local ID, type and second in two shards: the index names no shard, so neither is returned.
+    for shard, text in (("message_0", "zebra one"), ("message_1", "zebra two")):
+        write(cfg, f"message/{shard}.db", f"INSERT INTO Msg_{{}}({COLUMNS}) VALUES(30,3030,1,1,1700004000,'fictional-alice:\n{text}',0)".format(
+            hashlib.md5(b"fictional-room@chatroom").hexdigest()))
+    sync_text_index(cfg)
+    result = repository.search_messages("zebra", limit=10)
+    assert result["items"] == [] and result["diagnostic_codes"] == ["search_candidate_ambiguous"]
+    assert "diagnostic_codes" not in repository.search_messages("alpha", limit=10)

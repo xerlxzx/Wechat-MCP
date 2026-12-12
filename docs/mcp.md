@@ -170,6 +170,12 @@ known conversation. When a shard holds a message table that matches no contact
 or session, the page holds `unmapped_message_tables: true`: messages in that
 table are not searched. The flag is absent when every table is mapped.
 
+The text index names no shard. When one local ID, raw type and second occur in
+two shards, the search cannot tell which message the index row means, and it
+returns neither. A page that dropped such a candidate holds
+`diagnostic_codes: ["search_candidate_ambiguous"]`. The message is still in the
+timeline of its conversation.
+
 Timelines, context and attachments do not need the index. A search with
 `type` `system` or `pat` always reads system notices or pats from the message
 tables, newest first, because WeChat's index may not hold them.

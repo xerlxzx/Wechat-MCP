@@ -884,7 +884,8 @@ class LiveRepository:
                 result = self._search(adapter, people, normalized, conversation, sender_id, lower, upper, type, limit, last, bound,
                                       accept, key)
                 if result is not None:
-                    return result | page
+                    codes = result.get('diagnostic_codes', []) + page.get('diagnostic_codes', [])
+                    return result | page | ({'diagnostic_codes': codes} if codes else {})
                 if last is not None:
                     raise BridgeError('cursor_expired')  # the search grew too broad between two pages
                 # Too many candidates to rank in memory: scan the message tables newest first.
@@ -1026,7 +1027,7 @@ class LiveRepository:
         # Candidates of a table without a known conversation are skipped here, not in the scan, so the
         # scan does not depend on contact.db and session.db.
         mapped = people['tables']
-        selected, index, last_rank, scan_point = [], start, None, None
+        selected, index, last_rank, scan_point, ambiguous = [], start, None, None, False
         while len(selected) <= limit:
             while index < len(candidates) and candidates[index][1] not in mapped:
                 index += 1
@@ -1056,6 +1057,7 @@ class LiveRepository:
                 if len(messages) > 1:
                     messages = [m for m in messages if m.source_type == str(local_type) and m.source_timestamp == str(create_time)]
                 message = messages[0] if len(messages) == 1 else None
+                ambiguous = ambiguous or len(messages) > 1
                 if (message is not None and message.text and normalized in normalize(message.text) and accept(message)
                         and len(selected) <= limit):
                     selected.append((rank, message))
@@ -1070,7 +1072,9 @@ class LiveRepository:
             scan_point = None
         else:
             token = None
-        return self._result(items, next_cursor=token, scan_incomplete=scan_point is not None, local_history_status='available_local_scope')
+        extra = {'diagnostic_codes': ['search_candidate_ambiguous']} if ambiguous else {}
+        return self._result(items, next_cursor=token, scan_incomplete=scan_point is not None, local_history_status='available_local_scope',
+                            **extra)
 
     def search_messages(self, query: str, **filters) -> dict:
         """Literal substring search with conversation, sender, time and type filters; cursor-paginated.
