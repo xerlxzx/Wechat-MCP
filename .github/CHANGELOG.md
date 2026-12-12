@@ -25,27 +25,49 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 - On a large account, any page of `list_attachments` without `message_id`
   or of `list_missing_attachments` can return `index_building` while it reads
   message tables that the server has not kept yet: in a new process, with a
-  cursor from another process, or after WeChat writes an attachment to a
-  table or changes or deletes its newest message. Repeat the same call: each
+  cursor from another process, or after WeChat adds, removes or changes an
+  attachment row of a table, or changes or deletes its newest message. Repeat
+  the same call: each
   call keeps the tables it read and goes on from there. Other new messages
   leave the kept tables as they are. A call that runs out of time after it
   read every table it needed returns `call_timeout`. When a database changes
   between pages in a way its file size and time do not show, the call returns
-  `source_changed`, which the server retries. As with the 0.3 index, a kept
-  table does not see an older row that WeChat changes in place, or a new row
-  stored below the newest one, until the table is read again.
+  `source_changed`, which the server retries. After a write to a database,
+  the server compares a checksum of the attachment rows of each kept table,
+  so a new, deleted or changed attachment row below the newest message also
+  makes that table be read again; the other tables stay kept.
 - Known limit: a `list_attachments` or `list_missing_attachments` page that
   must read one message table of more than about 12 million rows can return
   `query_timeout` on every call. `get_messages` on such a chat already fails
   at about the same size.
+- Known limit: in a chat of about 20,000 messages or more, a write that
+  changes only the time of an older attachment message and leaves its
+  `sort_seq` as it was is not seen until a page reads that chat again. In
+  the WeChat 4.x databases examined, `sort_seq` is derived from the time, and
+  a change of both values is seen.
+- Later pages of `list_attachments`, `list_missing_attachments`,
+  `get_messages`, `get_context`, `recent_messages` and the message-scan
+  search no longer sort a message table again while its database has no new
+  commit. The server keeps the sorted keys that it read (at most 200,000,
+  about 4 MB) and checks SQLite's data version before it uses them. After a
+  commit to that database, the next page sorts the tables it needs again, as
+  before.
 - `get_messages`, `search_messages`, `recent_messages` and `get_context` return
   a compact shape by default: conversation and sender IDs are written once per
-  page under short aliases (`c1`, `u1`) in the page's `ids` table, and the
+  page in the page's `ids` table, under an alias made from the ID (`c` or
+  `u` and its first 6 hex characters, such as `c3e26f7`; longer when two IDs
+  of one page share them), so one alias means the same ID on every page. The
   per-item `source` block is left out. `conversation_names` maps each
   conversation alias to its display name, and the page carries
   `content_trust: "untrusted_external"` because those names are external
   text. `detail: "full"` returns the 0.3 shape. Pass full IDs to tools, never
   aliases.
+- `list_attachments` and `list_missing_attachments` return a compact page by
+  default too. Attachment and message IDs stay whole; null fields and the
+  fields that `availability` summarizes (`mapping_provenance`,
+  `declared_local`, `verification_status`) are left out; missing items name
+  their conversation and sender by alias. `detail: "full"` returns the
+  previous shape.
 - Every tool error also carries a fixed `message`, and a `fix_command` when a
   terminal command fixes the state. An error reply is about 55 to 140 bytes
   larger than in 0.3.2. `send_disabled` names both `wechat-bridge enable-send`
@@ -53,11 +75,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 - Every tool argument has a description in the input schema. The schemas no
   longer carry the `title` that the SDK made from each argument name. A rule
   that links two arguments (for example `before` + `after` at most 100) is
-  stated at each of them. The `tools/list` reply is about 15.2 KB instead of
-  12.4 KB in 0.3.2; about 1.1 KB of the difference is the `detail` argument.
+  stated at each of them. The `tools/list` reply is about 15.5 KB instead of
+  12.4 KB in 0.3.2; about 1.4 KB of the difference is the `detail` argument.
 - Message and attachment IDs are longer than in 0.3 (74 to 92 and 76 to 126
-  hex characters instead of 64), so a page of 50 attachments is about 6%
-  larger.
+  hex characters instead of 64), so with `detail: "full"` a page of 50
+  attachments is about 6% larger than in 0.3.2.
 - `list_moments` returns 20 posts per page by default instead of 50, and
   `status.limits` reports it as `moments_default_records`. A `list_moments`
   cursor from 0.3 that was made without `limit` returns `invalid_cursor`.
@@ -145,6 +167,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ### Fixed
 
+- `list_attachments` and `list_missing_attachments` no longer leave out an
+  attachment that is stored below a chat's newest message, or a message that
+  changes into an attachment in place, after an earlier page of the same
+  process.
 - An image without a valid time no longer makes attachment lists fail.
 - Paging through `list_attachments` no longer lists some attachments twice.
   On the synthetic test account, 0.3.2 listed 993 of about 180,000

@@ -1264,8 +1264,9 @@ with `conversation_id`, keep the next attachment of each message table they
 read, in memory. A page reads only the tables that can reach its place. A
 table must be read once before the server keeps it: on the first page in a
 process, on a page whose cursor came from another process, and after WeChat
-writes an attachment to that table or changes or deletes its newest message.
-Other new messages leave the kept tables as they are. On a large account
+adds, removes or changes an attachment row of that table (the server compares
+a checksum of those rows after each write) or changes or deletes its newest
+message. Other new messages leave the kept tables as they are. On a large account
 these reads can take longer than one call, so any page of these two tools can
 return `index_building`. The call keeps the tables it read, and the next call
 with the same arguments reads only the rest.
