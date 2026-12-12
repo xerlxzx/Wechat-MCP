@@ -55,8 +55,8 @@ INTERPRETED_TABLES = {"contact/contact.db": frozenset(("contact", "chat_room", "
                       "message/message_<n>.db": frozenset(("Name2Id", "Msg_<hash>"))}
 # On the provisional path, a new table in session.db is ignored when the bridge never reads it: WeChat 4.2.1
 # (build 270604) added SessionRedTipsTable without moving the data the bridge reads. A new table in any other
-# required database, a table named like a message table or like SessionTable, and any change to an interpreted
-# table still refuse. An ignored table stays out of the saved schema record, so later provisional opens find
+# required database, a table whose name contains msg or message or starts like SessionTable, and any change to
+# an interpreted table still refuse. An ignored table stays out of the saved schema record, so later provisional opens find
 # and report it again (until a listed build records it), and versions without this rule still refuse it.
 IGNORABLE_TABLE_DATABASES = frozenset(("session/session.db",))
 CONTACT = {"id": "INTEGER", "username": "TEXT", "nick_name": "TEXT", "remark": "TEXT"}
@@ -220,7 +220,9 @@ def _ignorable(entry: str) -> bool:
         return False
     name = value[2].lower()
     stems = {re.sub(r"_?v?[0-9]+$", "", table.lower()) for table in INTERPRETED_TABLES[value[1]]}
-    return not name.startswith("msg") and not any(name.startswith(stem) for stem in stems)
+    if "msg" in name or "message" in name:
+        return False
+    return not any(name.startswith(stem) for stem in stems)
 
 
 def _recorded_signature(config: Config) -> set:

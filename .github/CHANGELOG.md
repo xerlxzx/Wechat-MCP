@@ -29,8 +29,8 @@ experimental. If you need the archive-based behaviour, install `v0.2.1`.
   and `new_table`. On a build that is not on the supported list, a new table
   in `session/session.db` that the bridge never reads is now ignored. 4.2.1
   added such a table without moving any data the bridge reads. A new table in
-  any other database, a session table whose name starts with `Msg` or
-  `SessionTable`, and any change to a table the bridge reads are still
+  any other database, a session table whose name contains `msg` or
+  `message` or starts with `SessionTable`, and any change to a table the bridge reads are still
   refused. The ignored table stays out of `adapter-schemas.json`, so versions
   without this rule still refuse it. See `docs/compatibility.md`.
 

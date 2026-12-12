@@ -91,8 +91,8 @@ records a build as accepted:
   refused and never reported as `ok`. Message tables match
   by pattern, so a new chat adds nothing. One exception: a new table in
   `session/session.db` that the bridge never reads is ignored, unless its
-  name starts with `Msg` or `SessionTable`. WeChat 4.2.1 (build 270604)
-  added such a table. The ignored table stays out of `adapter-schemas.json`,
+  name contains `msg` or `message` (any case) or starts with `SessionTable`.
+  WeChat 4.2.1 (build 270604) added such a table. The ignored table stays out of `adapter-schemas.json`,
   so later opens on an unlisted build find it again and report it as
   `ignored_new_tables` in the `status` tool (a count for each database, no
   names), until a listed build records it. A new table in any other required
