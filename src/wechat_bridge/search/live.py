@@ -187,6 +187,8 @@ def _budget(items):
 
 # Message keys that one recent_messages call walks at most; then the page is partial (scan_incomplete).
 MAX_RECENT_KEYS = 20000
+# Most key times one kept attachment head joins from its earlier scans; past it, only the latest scan is kept.
+MAX_KEPT_KEYS = 256
 # Sorts after every attachment ID ('g' is not a hex digit): a scan point past all attachments of one message time.
 AFTER_ATTACHMENTS = 'attachment_g'
 # A message or attachment ID of v0.3 or earlier, as a cursor of that version holds it.
@@ -668,18 +670,22 @@ class LiveRepository:
     def _head_groups(self, adapter, streams, start, after_id, heads, **filters):
         """_groups newest first over attachment-type keys, opening only the tables whose kept head can reach the scan.
 
-        A table opens when its bound (the kept head, or unknown) is the largest left, so a deep page reads the few
-        tables near its place instead of the head of every table. The first page (start None) opens every table.
-        After the scan, each opened table keeps its next key and the keys it gave (_heads).
+        A table opens when its bound (the kept head, or unknown) is the largest left, so a page reads the few tables
+        near its place instead of the head of every table. Each table's next key and the keys it gave are kept
+        (_heads) when the scan stops, also on an error, so the next call goes on from them. The first call on a
+        large account opens many tables it has no head for: near the soft deadline, after at least one such
+        open, it raises index_building, and a call_timeout after such an open becomes index_building (_source).
+        Each call so turns at least one unknown table into a kept one, and the next call opens only the rest.
         """
         ids = adapter.identities.self_ids
         unknown = math.inf
+        place = unknown if start is None else start
 
         def bound(schema, table):
-            head = heads[schema.relative_path].get(table) if start is not None else None
-            if head is None or start > head[1]:
+            head = heads[schema.relative_path].get(table)
+            if head is None or place > head[1]:
                 return unknown
-            return next((sort for sort in head[2] if sort <= start), head[0])
+            return next((sort for sort in head[2] if sort <= place), head[0])
         heap, opened, emitted = [], {}, {}
         for index, (schema, table, _) in enumerate(streams):
             limit = bound(schema, table)
@@ -688,33 +694,54 @@ class LiveRepository:
         heapq.heapify(heap)
 
         def keys():
-            # Each key is recorded and its table's next key pushed before it is yielded, so the heap and emitted
-            # are complete at every yield, where the scan can stop.
+            # The top entry leaves the heap only after its table's next key was read, so the heap, opened and
+            # emitted agree after every step, also when a read fails: keep() can always save them.
+            opens = 0
             while heap:
-                negative, verified, index, key = heapq.heappop(heap)
+                negative, verified, index, key = heap[0]
                 schema, table, senders = streams[index]
                 if not verified:
-                    found = adapter.message_keys(schema, table, descending=True, start=start, senders=senders, **filters)
-                    opened[index] = iter(found)
-                    emitted[index] = []
+                    first = -negative == unknown  # a table no call has opened at this place yet
+                    if first:
+                        if opens and budget.soft_expired():
+                            raise BridgeError('index_building')  # the opens so far are kept; the next call goes on
+                        # A call that keeps a table it opened first has made progress, so a timeout anywhere
+                        # later in it is index_building: the next call does not open that table again.
+                        self._building = self._call
+                    found = iter(adapter.message_keys(schema, table, descending=True, start=start, senders=senders, **filters))
+                    following = next(found, None)
+                    opened[index], emitted[index] = found, []
+                    if first:
+                        opens += 1
+                        self._progress = self._call  # kept by keep(), so a timeout from here on is index_building
                 else:
+                    following = next(opened[index], None)
                     emitted[index].append(key[0])
-                following = next(opened[index], None)
-                if following is not None:
+                if following is None:
+                    heapq.heappop(heap)
+                else:
                     if not verified and -negative != unknown and following[0] > -negative:
                         # A kept head below a key that exists: the shard changed under the same signature.
                         self._caches.pop('attachment_heads', None)
                         raise BridgeError('source_changed')
-                    heapq.heappush(heap, (-following[0], 1, index, (following[0], schema.database_id, table, following[1])))
+                    heapq.heapreplace(heap, (-following[0], 1, index, (following[0], schema.database_id, table, following[1])))
                 if verified:
                     yield key
 
         def keep():
-            upto = unknown if start is None else start
             following = {index: key[0] for _, verified, index, key in heap if verified}
             for index in opened:
                 schema, table, _ = streams[index]
-                heads[schema.relative_path][table] = (following.get(index), upto, tuple(sorted(set(emitted[index]), reverse=True)))
+                kept = heads[schema.relative_path]
+                head = (following.get(index), place, tuple(sorted(set(emitted[index]), reverse=True)))
+                old = kept.get(table)
+                if old is not None and old[1] > place and (old[0] is None or old[0] <= place):
+                    # The old head knows every key between this place and its own: join them, so a later scan
+                    # from higher up (a first page again) still finds this table without opening it.
+                    above = {sort for sort in old[2] if sort > place}
+                    if len(above) + len(head[2]) <= MAX_KEPT_KEYS:
+                        head = (head[0], old[1], tuple(sorted(above | set(head[2]), reverse=True)))
+                kept[table] = head
         try:
             for sort, keyed in groupby(keys(), key=lambda k: k[0]):
                 group = []
@@ -727,10 +754,8 @@ class LiveRepository:
                     group = [k for k in group if k[0] < after_id]
                 if group:
                     yield sort, group
-        except GeneratorExit:
-            keep()  # stopped at a yield: the record is complete
-            raise
-        keep()
+        finally:
+            keep()
 
     def _groups(self, adapter, streams, *, descending=False, start=None, after_id=None, **filters):
         """Yield (sort, [(message_id, database_id, table, local_id), ...]) over (schema, table, senders) streams.

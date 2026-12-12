@@ -1,9 +1,10 @@
 """list_attachments pages newest message first, then attachment ID, with cursors that hold across pages and deadlines."""
 import pytest
 
-from tests.integration.test_live_repository import COLUMNS, code, live_case, pages, without_times, write
+from tests.integration.test_live_repository import COLUMNS, code, factory, live_case, pages, until_done, without_times, write
 from tests.support.golden import DIRECT_TABLE
 from tests.support.schemas import TABLE
+from wechat_bridge.core.errors import BridgeError
 from wechat_bridge.search.cursor import binding, decode_live_cursor
 
 RESOURCE = ("INSERT INTO MessageResourceInfo(message_id,chat_id,message_local_id,message_svr_id,message_local_type,"
@@ -74,8 +75,8 @@ def test_a_scan_point_cursor_holds_a_time_and_the_after_all_attachments_mark(tmp
     from wechat_bridge.search import live
     _, repository = tied_case(tmp_path, monkeypatch)
     monkeypatch.setattr(live.budget, "soft_expired", lambda: True)
-    first = repository.list_attachments(kind="file", limit=1)
-    assert first["scan_incomplete"] and first["next_cursor"]
+    first, error = until_done(lambda fn: fn(), lambda: repository.list_attachments(kind="file", limit=1))
+    assert error is None and first["scan_incomplete"] and first["next_cursor"]
     bound = binding("attachments", {"message_id": None, "kind": "file", "representation": None, "availability": None,
                                     "query": ""}, 1)
     last = decode_live_cursor(first["next_cursor"], repository._key, bound)
@@ -152,12 +153,15 @@ def opened_tables(monkeypatch):
 
 
 def test_a_deep_page_opens_only_the_tables_that_can_reach_it(tmp_path, monkeypatch):
-    _, repository = tied_case(tmp_path, monkeypatch)
+    from wechat_bridge.search.live import LiveRepository
+    cfg, repository = tied_case(tmp_path, monkeypatch)
     complete = repository.list_attachments(limit=200)["items"]
     opened = opened_tables(monkeypatch)
-    first = repository.list_attachments(limit=1)
-    assert ("message/message_1.db", TABLE) in opened  # the first page opens every table
+    cold = LiveRepository(cfg, adapter_factory=factory)
+    cold.list_attachments(limit=1)
+    assert ("message/message_1.db", TABLE) in opened  # a first page with nothing kept opens every table
     opened.clear()
+    first = repository.list_attachments(limit=1)
     rest, _ = follow(repository, first, limit=1)
     assert without_times(first["items"] + rest) == without_times(complete)
     # The second shard's room table holds no attachment, so no later page opens it again.
@@ -186,3 +190,34 @@ def test_a_kept_head_that_a_row_overtakes_unseen_is_source_changed_once(tmp_path
     complete = repository.list_attachments(limit=200)["items"]
     rest, _ = follow(repository, first, limit=1)
     assert without_times(first["items"] + rest) == without_times(complete)
+
+
+@pytest.mark.parametrize("tool", ["list_attachments", "list_missing_attachments"])
+def test_a_first_page_cut_by_the_hard_deadline_goes_on_in_the_next_call(tmp_path, monkeypatch, tool):
+    from wechat_bridge.adapters.wechat_4_1 import Wechat41Adapter
+    from wechat_bridge.search.live import LiveRepository
+    cfg, repository = tied_case(tmp_path, monkeypatch)
+    expected = getattr(repository, tool)(limit=50)
+    cold = LiveRepository(cfg, adapter_factory=factory)
+    real, opens = Wechat41Adapter.message_keys, [0]
+
+    def two_opens_per_call(self, schema, table, **arguments):
+        opens[0] += 1
+        if opens[0] > 2:  # the call's budget ends during its third table open
+            raise BridgeError("call_timeout")
+        return real(self, schema, table, **arguments)
+    monkeypatch.setattr(Wechat41Adapter, "message_keys", two_opens_per_call)
+    outcomes = []
+    for _ in range(6):
+        opens[0] = 0
+        try:
+            result = getattr(cold, tool)(limit=50)
+            break
+        except BridgeError as error:
+            outcomes.append(error.code)
+    else:
+        raise AssertionError(outcomes)
+    # Each cut call kept its opens and asked for the same call again; the last one finished the page.
+    assert outcomes and set(outcomes) == {"index_building"}
+    assert without_times(result["items"]) == without_times(expected["items"])
+    assert result["next_cursor"] == expected["next_cursor"]

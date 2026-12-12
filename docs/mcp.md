@@ -1159,7 +1159,12 @@ IDs. Contact and conversation IDs are keyed digests of the WeChat username.
 
 A search scan on a large account can take longer than one call. The call
 then returns `index_building` and keeps what it read. Repeat the same call
-until it returns a result; each call continues the scan.
+until it returns a result; each call continues the scan. The first page of
+`list_attachments` or `list_missing_attachments` reads the newest attachment
+of every message table. On a large account that can take longer than one
+call: it then returns `index_building` and keeps the tables it read, and the
+next call reads only the rest. Later pages read only the tables near their
+place.
 `index_building` maps to `call_again`, and it can come several times in a
 row. A call that kept nothing returns `call_timeout`. The CLI commands
 `search`, `sql`, `reveal`, `fetch` and `cdn-download` repeat their reads
@@ -1271,7 +1276,7 @@ Codes a tool call can return:
 | `conversation_not_found`, `message_not_found`, `attachment_not_found`, `group_not_found` | The ID is not in WeChat's databases now, or it was made for another account |
 | `source_busy`, `source_changed` | WeChat held a lock or replaced a database during the call, and two retries did not help. `source_busy` also comes when another call of the server held the source for the whole budget of this call |
 | `call_timeout`, `query_timeout` | The call budget or one statement's deadline ran out |
-| `index_building` | The call ran out of budget while a search scan or the Moments index build made progress. Repeat the same call; each call continues it |
+| `index_building` | The call ran out of budget while a search scan, the first page of an attachment list or the Moments index build made progress. Repeat the same call; each call continues it |
 | `text_index_unavailable` | Not returned as an error. A search page that scanned the message tables holds it in `diagnostic_codes`, with the reason in `text_index_status` |
 | `moments_unavailable` | The Moments tools cannot read `sns/sns.db`; `reason` says why. See [Moments](#moments) |
 | `moment_not_found` | The `moment_id` is not in WeChat's Moments database now |
