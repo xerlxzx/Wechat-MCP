@@ -258,6 +258,15 @@ def test_rows_written_unseen_are_found_and_unknown_ids_fail(tmp_path, monkeypatc
         absent = ids.message(schema.database_id, TABLE, 999), ids.attachment(schema.database_id, TABLE, 8, "802")
     assert code(lambda: repository.get_context(absent[0])).code == "message_not_found"
     assert code(lambda: repository.attachment_ref(absent[1])).code == "attachment_not_found"
+    # A sealed ID that names a mapped table in a shard that does not hold it (the direct chat is only in shard 0).
+    with repository._source() as adapter:
+        other = next(s for s in adapter.message_shards() if s.relative_path == "message/message_1.db")
+        assert other.table(DIRECT_TABLE) is None
+        elsewhere = ids.message(other.database_id, DIRECT_TABLE, 1), ids.attachment(other.database_id, DIRECT_TABLE, 1, "missing")
+    assert code(lambda: repository.get_context(elsewhere[0])).code == "message_not_found"
+    assert code(lambda: repository.list_attachments(elsewhere[0])).code == "message_not_found"
+    assert code(lambda: repository.attachment_ref(elsewhere[1])).code == "attachment_not_found"
+    assert code(lambda: repository.message_payload(elsewhere[1])).code == "attachment_not_found"
 
 
 def test_oversized_same_time_group_is_timeline_tie_limit(tmp_path, monkeypatch):

@@ -1070,8 +1070,8 @@ class LiveRepository:
         username = people['tables'].get(table)
         for schema in self._shards(adapter):
             if database_prefix(schema.database_id) == db:
-                if username is None:
-                    break
+                if username is None or schema.table(table) is None:
+                    break  # a table this shard does not hold names no row here
                 message = adapter.messages_at(schema, table, username, [local_id]).get(local_id)
                 if message is not None and message.message_id == message_id:
                     return message
@@ -1269,6 +1269,8 @@ class LiveRepository:
         db, table, local_id, _ = located
         for schema in self._shards(adapter):
             if database_prefix(schema.database_id) == db:
+                if schema.table(table) is None:
+                    break  # a table this shard does not hold names no row here
                 where = (schema.relative_path, table, local_id)
                 for ref in self._refs_at(adapter, people, [where]).get(where, ()):
                     if ref.attachment_id == attachment_id:
