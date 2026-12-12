@@ -17,14 +17,22 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   IDs again after the upgrade.
 - `list_attachments` lists the newest message first, then attachment ID. A
   later page reads only the message tables near its place. On the synthetic
-  account the first page took 1.5 s instead of 5.0 s, a lookup by attachment
-  ID 0.35 s instead of 4.9 s, and 40 pages 3.7 s instead of 8.2 s.
-- On a large account, the first page of `list_attachments` or
-  `list_missing_attachments` without `conversation_id` can return
-  `index_building`. Repeat the same call: each call keeps the tables it read
-  and goes on from there. When a database changes between pages in a way its
-  file size and time do not show, the call returns `source_changed`, which
-  the server retries.
+  account the first page took 1.8 s instead of 5.0 s, a lookup by attachment
+  ID 0.35 s instead of 4.9 s, and 40 pages 3.9 s instead of 8.2 s.
+- On a large account, any page of `list_attachments` without `message_id`
+  or of `list_missing_attachments` can return `index_building` while it reads
+  message tables that the server has not kept yet: in a new process, with a
+  cursor from another process, or after WeChat writes an attachment to a
+  table or changes or deletes its newest message. Repeat the same call: each
+  call keeps the tables it read and goes on from there. Other new messages
+  leave the kept tables as they are. A call that runs out of time after it
+  read every table it needed returns `call_timeout`. When a database changes
+  between pages in a way its file size and time do not show, the call returns
+  `source_changed`, which the server retries.
+- Known limit: a `list_attachments` or `list_missing_attachments` page that
+  must read one message table of more than about 12 million rows can return
+  `query_timeout` on every call. `get_messages` on such a chat already fails
+  at about the same size.
 - `get_messages`, `search_messages`, `recent_messages` and `get_context` return
   a compact shape by default: conversation and sender IDs are written once per
   page under short aliases (`c1`, `u1`) in the page's `ids` table, and the
