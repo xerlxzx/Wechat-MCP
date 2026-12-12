@@ -144,8 +144,9 @@ is refused.
 
 Residual risk of the ignored tables: if a build moved sessions to a new table
 in `session/session.db` with a name the rule does not catch, the message tables
-of new chats would map to no conversation. The tools would not refuse the
-build. The `status` tool would show these tables in
+of new one-to-one chats would map to no conversation (group chats also map
+through `chat_room` in `contact/contact.db`). The tools would not refuse the
+build. The `status` tool would count these tables in
 `coverage.unmapped_message_tables`.
 
 Residual risk: an identical schema does not prove identical content. A build
