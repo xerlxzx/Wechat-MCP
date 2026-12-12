@@ -348,7 +348,7 @@ The alias comes from the ID alone, and no state is kept between pages. An ID
 has the same alias on every page, except a page where two IDs share those 8
 characters: there both get 2 more characters until they differ, so one page
 never gives one alias to two IDs, and the longer alias starts with the usual
-one. Two IDs that never meet on one page can still share an alias. For an
+one. Two IDs can share an alias on pages where only one of them appears. For an
 account with N conversations (or N contacts), the expected number of such
 pairs is about N × N / 2 / 2^32: about 0.0005 for 2,000 IDs, 0.004 for 6,000
 and 0.05 for 20,000. So read an alias in the `ids` table of its own page.

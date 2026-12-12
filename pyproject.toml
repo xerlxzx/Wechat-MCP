@@ -57,5 +57,5 @@ only-include = [
     "pyproject.toml",
     "uv.lock",
 ]
-# Private files stay out even where the build does not read .gitignore, such as a git worktree.
+# Private file names stay out of the packages even where the build does not apply .gitignore.
 exclude = ["docs/research", "keys*.json", "identity*.json", "captured*.json", "candidates*.json", ".env*", "*.db", "*.db-wal", "*.db-shm", "*.sqlite*"]
