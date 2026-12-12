@@ -2,8 +2,7 @@
 
 The master-secret handling: Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
 """
-from dataclasses import dataclass, field
-from pathlib import Path
+from dataclasses import dataclass
 import signal
 import threading
 import time
@@ -19,9 +18,8 @@ from .lock import setup_lock, check_active_plan
 
 @dataclass(frozen=True)
 class CaptureResult:
-    """Capture outcome code, candidate-key file path and what recovery did afterwards."""
+    """Capture outcome code and what recovery did afterwards."""
     status: str
-    candidate_manifest: Path | None = field(default=None, repr=False)
     recovery_status: str = "not_needed"
     key_copies_removed: bool = False
 
@@ -114,7 +112,7 @@ def _run_capture(plan: SetupPlan, *, backend=None, guard: SignalGuard | None = N
     require_validated_build(plan.app_path, plan.unvalidated_build)
     # The active marker blocks other plans until recovery clears it. A signal while it is
     # written is kept, then raised inside the try, so recovery always follows the marker.
-    status, candidate_path = "capture_failed", None
+    status = "capture_failed"
     guard.defer()
     write_private_json(plan.config.state_dir / "setup/active.json", {"plan_id": plan.plan_id})
     try:
@@ -145,9 +143,8 @@ def _run_capture(plan: SetupPlan, *, backend=None, guard: SignalGuard | None = N
                     entries.append(KeyEntry(db.account_id, db.relative_path, db.database_id, db.salt_hex, key))
                 except (TypeError, KeyError, ValueError):
                     raise BridgeError("invalid_capture_output") from None
+        # The candidates stay in memory: no second raw-key file is written beside captured.json.
         manifest = KeyManifest(tuple(entries))
-        candidate_path = plan.directory / "candidates.json"
-        write_private_json(candidate_path, manifest.private_dict())
         # Captured keys are candidates; only keys that open their database are published.
         coverage = verify_keys(current, manifest, plan.config)
         publish_verified_manifest(manifest, coverage, plan.config)
@@ -174,7 +171,7 @@ def _run_capture(plan: SetupPlan, *, backend=None, guard: SignalGuard | None = N
             status = "journal_write_failed"
         finally:
             recovered = _recover_setup(plan, backend=backend)
-    return CaptureResult(status, candidate_path, recovered.status, recovered.key_copies_removed)
+    return CaptureResult(status, recovered.status, recovered.key_copies_removed)
 
 
 def _parse_master_secrets(rows: list) -> list[bytes]:

@@ -300,9 +300,10 @@ and every saved key stay as they are. If `verify-keys` reports
 
 ### Key copies and cleanup
 
-Capture writes `<plan-directory>/captured.json` (raw keys) and, after
-verification, `<plan-directory>/candidates.json`. A helper that stops while it
-writes can leave `<plan-directory>/captured.new`. Ordinary reads use only
+Capture writes `<plan-directory>/captured.json` (raw keys). A helper that
+stops while it writes can leave `<plan-directory>/captured.new`. Versions
+before 0.3.1 also wrote `<plan-directory>/candidates.json`; recovery still
+deletes it. Ordinary reads use only
 `keys.json` in the state root. Every verified key is already there, and an
 unverified candidate opens nothing.
 

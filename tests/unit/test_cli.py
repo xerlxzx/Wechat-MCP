@@ -181,13 +181,13 @@ def test_setup_run_next_action(tmp_path, source_root, capsys, monkeypatch):
     from wechat_bridge.cli import main
     from wechat_bridge.setup import capture
     cfg, args = _setup_cli(tmp_path, source_root, monkeypatch)
-    monkeypatch.setattr(capture, "run_capture", lambda plan: capture.CaptureResult("verified", None, "recovered", True))
+    monkeypatch.setattr(capture, "run_capture", lambda plan: capture.CaptureResult("verified", "recovered", True))
     assert main(args + ["setup", "run", "--plan-id", "p"]) == 0
     assert json.loads(capsys.readouterr().out)["next_action"] == "run_verify_keys"
-    monkeypatch.setattr(capture, "run_capture", lambda plan: capture.CaptureResult("capture_timeout", None, "recovered", True))
+    monkeypatch.setattr(capture, "run_capture", lambda plan: capture.CaptureResult("capture_timeout", "recovered", True))
     assert main(args + ["setup", "run", "--plan-id", "p"]) == 2
     assert json.loads(capsys.readouterr().out)["next_action"] in {"ask_user_consent_for_setup", "wait_for_project_update"}
-    monkeypatch.setattr(capture, "run_capture", lambda plan: capture.CaptureResult("verified", None, "manual_restore_required"))
+    monkeypatch.setattr(capture, "run_capture", lambda plan: capture.CaptureResult("verified", "manual_restore_required"))
     assert main(args + ["setup", "run", "--plan-id", "p"]) == 2
     assert json.loads(capsys.readouterr().out)["next_action"] == "run_setup_recover"
 

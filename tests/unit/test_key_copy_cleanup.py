@@ -84,6 +84,18 @@ def test_incomplete_recovery_removes_the_copies(tmp_path):
     assert recovered.status == "recovered" and recovered.key_copies_removed is True
 
 
+def test_capture_writes_no_second_raw_key_file(tmp_path, monkeypatch):
+    """The verified candidates stay in memory; only the helper's captured.json ever holds raw keys."""
+    from wechat_bridge.setup import capture
+    written = []
+    write = capture.write_private_json
+    monkeypatch.setattr(capture, "write_private_json", lambda path, value: (written.append(path.name), write(path, value)))
+    plan, backend, result = run(tmp_path)
+    assert result.status == "verified"
+    assert written == ["active.json"]
+    assert not (plan.directory / "candidates.json").exists()
+
+
 def test_changed_installed_signature_removes_the_copies(tmp_path):
     from wechat_bridge.setup.recovery import recover_setup
     plan, backend, _ = prepared(tmp_path)

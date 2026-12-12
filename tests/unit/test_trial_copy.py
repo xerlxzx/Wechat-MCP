@@ -230,7 +230,7 @@ def test_failed_copy_delete_keeps_the_plan_open_until_recover_succeeds(tmp_path)
         capture(p); (p.directory / "captured.new").write_text("partial helper output")
     backend.capture = capture_with_leftover
     result = run_capture(plan, backend=backend)
-    # "verified" means captured.json existed and candidates.json was written.
+    # "verified" means captured.json existed and its keys were verified.
     assert (result.status, result.recovery_status) == ("verified", "copy_cleanup_failed")
     # The app copy stays, but the key copies are deleted all the same.
     assert result.key_copies_removed is True

@@ -141,7 +141,7 @@ def cli_run(tmp_path, source_root, monkeypatch, capsys):
     calls = []
     def fake_run(plan, **kwargs):
         calls.append(kwargs)
-        return capture.CaptureResult("verified", None, "recovered", True)
+        return capture.CaptureResult("verified", "recovered", True)
     monkeypatch.setattr(capture, "run_capture", fake_run)
 
     def run(typed, *, tty=True, flag=BUILD):
