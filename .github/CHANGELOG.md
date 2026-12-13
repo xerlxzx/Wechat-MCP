@@ -101,8 +101,9 @@ that write the text and press Send did not.
   message with the mouse wheel first. One scroll took 1.1 to 1.3 seconds in
   runs on WeChat 4.2.1, so a send takes about 3.5 seconds longer (an
   estimate; no send was timed). A row of another chat that the bridge
-  cannot read in full (over 1 MiB, an unknown compression, a declared
-  entity) stops every proof text while it is recent, so no send goes out.
+  cannot read (over 1 MiB, an unknown compression, markup that the XML
+  parser refuses) stops every proof text while it is recent, so no send
+  goes out.
   The rule
   and its limits are in
   [docs/mcp.md](../docs/mcp.md#order-of-the-checks).

@@ -1251,10 +1251,10 @@ type that is not older than those 40: an image, a file, a link, a card, a
 reply, a call, a notice, a pat. For such a message it compares the texts of
 4 to 500 characters that it finds in the stored row, for example the title
 of a link, the name on a card, the label of a location, the text that a
-reply quotes and the text of a notice. It reads the texts that an XML
-parser would read from the stored row, within the limits under
-[Known limits](#known-limits), and it also reads markup that is stored
-inside a text. Only
+reply quotes and the text of a notice. It reads the stored row with the
+same XML parser that reads messages, and it compares each text, each
+attribute value and the joined text of each element. It also reads markup
+that is stored inside a text. Only
 plain text messages count toward the 40. A text message shows as a bubble,
 and the bridge does not rely on how WeChat shows any other type. So the
 comparison reaches at least as far back as the newest 40 bubbles of the
@@ -1581,19 +1581,21 @@ helper again.
     `refused_chat_unverified`; a smaller WeChat window makes the send
     possible. Of the messages of another type, the newest 1,000 of each
     conversation are compared.
-  - The texts of a stored row have limits. A text that is joined from more
-    than 64 pieces, or that has more than 5,000 characters without the white
-    space at its ends, is not read as one text. Markup that is escaped more
-    than 4 times over is not read. An entity that a row declares itself is
-    not followed.
-  - A row of another conversation that the bridge cannot read in full stops
-    the proof texts of every conversation while the row is among the
-    compared messages, and then no send goes out. Such a row is one over
-    1 MiB (also once unpacked), one with an unknown compression, compressed
-    data that cannot be read in full, or a row that declares an entity.
-    Large rows cost time: 1 MiB of markup that is built to be slow took
-    about 1 to 2 seconds to read, and a conversation can give up to 1,000
-    such rows to the comparison.
+  - Markup that is escaped more than 4 times over is not read. Markup inside
+    a text that the parser refuses is compared as it is, unless the text
+    starts with "<" and ends with ">".
+  - A row of another conversation that the bridge cannot read stops the
+    proof texts of every conversation while the row is among the compared
+    messages, and then no send goes out. Such a row is one over 1 MiB (also
+    once unpacked), one with an unknown compression, compressed data that
+    cannot be read in full, or markup that the parser refuses (a document
+    type, more than 32 levels or 4,096 elements, markup that does not
+    close). The parser reads WeChat's own notices, which can hold a bare
+    "&" or "<". In the databases of one real account it read every stored
+    row. A member of another chat who stores such a row with a modified
+    client can stop sends until that chat has 40 newer text messages.
+    1 MiB of markup that is built to be slow took at most 0.11 seconds to
+    read.
   - The helper cannot read how far a chat is scrolled: WeChat 4.2.1 gives
     the message list no scroll position. So the steps that open the chat,
     write the text and press Send each scroll it to its end first (steps 8
