@@ -264,6 +264,22 @@ def test_a_distinct_name_still_counts_once_and_an_invisible_name_counts_zero():
     assert resolve_recipient(None, CONV, repository=Directory('\u3164', 'Dad')).name_count == 0
 
 
+@pytest.mark.parametrize('name', [None, '', 7])
+def test_a_conversation_without_a_name_counts_zero(name):
+    recipient = resolve_recipient(None, CONV, repository=Directory(name, 'Dad'))
+    assert recipient.display_name is None and recipient.name_count == 0
+
+
+@pytest.mark.parametrize('empty', [0, 1, 2])
+def test_one_empty_key_of_the_three_counts_zero(monkeypatch, empty):
+    """An empty key would equal the empty key of every invisible name, so a name with any empty key is refused."""
+    from wechat_bridge.send import recipient
+    real = recipient.name_keys
+    monkeypatch.setattr(recipient, 'name_keys', lambda value: tuple('' if at == empty else key
+                                                                   for at, key in enumerate(real(value))))
+    assert resolve_recipient(None, CONV, repository=Directory('Mom', 'Dad')).name_count == 0
+
+
 def test_name_key_and_unsafe_name():
     from wechat_bridge.send.names import name_key, unsafe_name
     assert {name_key(n) for n in ('Mom', 'mom', 'Mom ', 'M om', 'Mom\u200b', 'Ｍｏｍ')} == {'mom'}
