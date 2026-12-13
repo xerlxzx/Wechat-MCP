@@ -1128,9 +1128,9 @@ class Wechat41Adapter:
         is what the statement would return in that transaction. A run that ends before the batch continues with
         a statement of KEY_RUN_LIMITS[1] keys when its last statement took less than WIDE_RUN_SHARE of the
         statement limit, else of KEY_RUN_LIMITS[0]; any other miss reads a new run of KEY_RUN_LIMITS[0].
-        shared is (stream, statement) of another stream that gives the same keys in the same order after every
-        position of this one: when this stream has no usable run, a batch the other stream's run can serve or
-        extend comes from that run.
+        shared names another stream that gives the same keys in the same order after every position of this
+        one: when this stream has no usable run, a batch the other stream's run can serve or extend comes from
+        that run, and this stream's statement extends it.
         """
         sign = -1 if descending else 1
         position = origin
@@ -1138,15 +1138,15 @@ class Wechat41Adapter:
             while True:
                 with reader.transaction() as tx:
                     version = tx.query("PRAGMA data_version", max_rows=1)[0]["data_version"]
-                    using, read = stream, statement
+                    using = stream
                     run = self._runs.get(stream)
                     if run is not None and (run.reader is not reader or run.version != version):
                         run = None
                     if run is None and shared is not None:
-                        other = self._runs.get(shared[0])
+                        other = self._runs.get(shared)
                         if (other is not None and other.reader is reader and other.version == version
                                 and (other.after(position, batch_size, sign) is not None or other.ends_at(position, sign))):
-                            (using, read), run = shared, other
+                            using, run = shared, other
                     if run is not None:
                         self._runs.move_to_end(using)  # a read keeps the run as the newest used one
                     keys = run.after(position, batch_size, sign) if run is not None else None
@@ -1157,7 +1157,7 @@ class Wechat41Adapter:
                         limit = KEY_RUN_LIMITS[1] if wide else KEY_RUN_LIMITS[0]
                         began = budget.now()
                         after = None if position is origin else (sign * position[0], sign * position[1])
-                        rows = tx.keys(*read(after, limit), max_rows=limit)
+                        rows = tx.keys(*statement(after, limit), max_rows=limit)
                         seconds = budget.now() - began
                         for row in rows:
                             if type(row[1]) is not int:
@@ -1208,8 +1208,9 @@ class Wechat41Adapter:
         stream = ("valid", schema.relative_path, table, descending, tuple(where), tuple(params), lower, upper)
         # Ascending and unbounded from a start, the keys after (start, before every local_id) are the valid keys of the
         # ascending stream there, as an invalid time sorts below every start: its kept run (an oldest-first first page)
-        # serves. Without a start the ascending stream also holds the invalid times, so it never serves.
-        shared = (self._ascending_stream(schema, table, where, params)
+        # serves, and the statement above, which sorts by the stored columns, extends it. Without a start the ascending
+        # stream also holds the invalid times, so it never serves.
+        shared = (self._ascending_stream(schema, table, where, params)[0]
                   if not descending and lower is upper is None and start is not None and start != NO_TIME else None)
         yield from self._kept_keys(schema, table, stream, descending, origin, statement, batch_size, shared)
 

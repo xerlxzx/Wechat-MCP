@@ -404,3 +404,30 @@ def test_an_ascending_run_that_ends_before_the_start_leaves_the_read_to_its_own_
         start = {"start": 1700000100}
         expected = fresh_keys(cfg, schema, table, start)
         assert expected and list(islice(adapter.message_keys(schema, table, **start), len(expected) + 1)) == expected
+
+
+def test_a_read_from_a_start_extends_the_ascending_run_with_its_own_statement(tmp_path, monkeypatch):
+    # The valid-key statement sorts by the stored columns; the ascending one sorts by an expression over every row.
+    from wechat_bridge.adapters import wechat_4_1
+    from wechat_bridge.adapters.wechat_4_1 import NO_TIME, open_adapter
+    from wechat_bridge.source.reader import ReadTransaction
+    cfg = account_case(tmp_path, changes={"message/message_0.db": insert_sql(message_rows())})
+    with open_adapter(cfg, build="270102") as adapter:
+        schema, table = adapter.message_tables(CHAT)[0]
+        everything = fresh_keys(cfg, schema, table, {})
+        invalid = sum(sort == NO_TIME for sort, _ in everything)
+        assert 0 < invalid < len(everything) - 20
+        monkeypatch.setattr(wechat_4_1, "KEY_RUN_LIMITS", (invalid + 2, 7))
+        next(adapter.message_keys(schema, table, batch_size=1))  # a run of every invalid time and 2 valid ones
+        real, statements = ReadTransaction.keys, []
+
+        def recorded(self, sql, params=(), **arguments):
+            statements.append(sql)
+            return real(self, sql, params, **arguments)
+        monkeypatch.setattr(ReadTransaction, "keys", recorded)
+        start = {"start": everything[invalid][0]}
+        assert list(adapter.message_keys(schema, table, **start)) == fresh_keys(cfg, schema, table, start)
+        assert len(statements) > 2 and all("CASE" not in sql and "ORDER BY create_time ASC" in sql for sql in statements)
+        statements.clear()  # the statements extended the run of the first read, which now holds every key
+        assert list(adapter.message_keys(schema, table)) == everything and statements == []
+
