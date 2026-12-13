@@ -41,9 +41,13 @@ release is supported; older versions get no backports.
 In scope:
 
 - Anything that lets the bridge write to WeChat's databases or act on the
-  account, any send without `--enable-send`, a `send_message` tool listed
-  without the `enable-send` switch, and any way past the send checks
-  in [docs/mcp.md](../docs/mcp.md#sending-messages-optional)
+  account other than through `send_message` and `send-message`; a send of
+  other text than the call gave, or to another chat than the one the
+  conversation ID names; a send to a chat outside a valid allowlist; a send
+  while sending is off (`disable-send`, `serve --read-only` or an unreadable
+  switch file); a send that skips the `send-message` terminal question; a
+  second press for one call; and any other way past the send checks in
+  [docs/mcp.md](../docs/mcp.md#sending-messages)
 - Leaks of keys, the identity secret, message content, identifiers or private
   paths into logs, errors, diagnostics, tracked files or the wheel
 - A way to turn on the CDN download without the terminal phrase, or a way
@@ -71,8 +75,9 @@ Out of scope:
   machine (they can read the files)
 - Misbehavior of an MCP client or model that follows instructions embedded in
   messages. The bridge labels content as untrusted, and clients decide what to
-  do with it. With sending on, such a model can send messages; see
-  [Optional sending](#optional-sending)
+  do with it. With sending on, such a model can send messages, and nobody is
+  asked first. That is the documented design, with the limits in
+  [Sending](#sending); a send that the checks should have refused is in scope
 - Unsupported WeChat builds, platforms or accounts
 - Findings that require committing real data to the repository
 
@@ -102,20 +107,23 @@ Trust boundaries and assumptions:
   tested build's schema, and fail closed. An unlisted build runs only when its
   interpreted schema matches a recorded one. The bridge never executes or
   interprets message text as instructions.
-- **The MCP client is semi-trusted.** The bridge is read-only unless sending
-  (`enable-send` in a terminal and `serve --enable-send`) or the experimental CDN download
-  (`enable-cdn-download`) is on. The `sql` tool is off unless the server starts
+- **The MCP client is semi-trusted.** The bridge only reads, except for
+  sending and the experimental CDN download (`enable-cdn-download`). Sending
+  is on by default and asks nobody; `serve --read-only` or `disable-send`
+  turns it off. The `sql` tool is off unless the server starts
   with `serve --enable-sql`. It needs no terminal switch, because the `sql` CLI
   command reads the same rows. It can read any row of the source
   databases, with raw WeChat IDs, paths and media fields. It runs each statement
   in a separate process with a 5 second deadline and a 256 MiB memory limit.
   The server exposes typed tools over stdio, with bounded replies and opaque
   authenticated cursors. Every tool except `download_from_cdn` and
-  `send_message` is annotated read-only. Those two, and `sql`, are listed only
-  when turned on at server start. The UI automation helper (`reveal`, `fetch`)
+  `send_message` is annotated read-only. `send_message` is listed unless
+  sending is off at server start; `download_from_cdn` and `sql` are listed
+  only when turned on at server start. The UI automation helper (`reveal`, `fetch`)
   is a CLI feature with its own terminal switch (`ui-automation on`), and no MCP tool
   turns it on. The server has no shell, network-listener or arbitrary-path
-  capability. No tool can turn on sending or the CDN download.
+  capability. No tool can turn on sending again after `disable-send`, turn on
+  the CDN download, change the allowlist or lift a send block.
   The client and its model see whatever the client retrieves.
 - **Setup is a privileged, explicit step.** Key capture runs an ad-hoc-signed
   copy of the app under LLDB. The copy keeps the original app's entitlements
@@ -148,68 +156,131 @@ of its "verified safe" statements no longer describe the code. This file is the
 current policy. Where this file cites a finding such as H-1 or H-5, only that
 finding's description comes from the review.
 
-## Optional sending
+## Sending
 
 > **DANGER: a message from someone else can tell your assistant to send
 > something.** The user-facing warning is in
 > [docs/privacy.md](../docs/privacy.md#sending), and the steps to turn sending
-> on are in [docs/features.md](../docs/features.md#sending).
+> off are in [docs/features.md](../docs/features.md#sending).
 
-Sending is off by default, and a default server never loads the send code.
-`serve --enable-send` registers `send_message` only after a person ran
-`wechat-bridge enable-send` in a terminal and typed its phrase. The flag alone
-lists no send tool, so an agent with a shell cannot get `send_message` by
-starting `serve --enable-send` on a pipe. `disable-send` stops a running
-server at the next send. The switch is a 0600 file in the private folder. A
-program that runs as the user can still write it, or drive a terminal and
-type the phrase, so it is not a boundary against such a program. The
-`send-message` command needs `--enable-send`, the recipient name typed at the
-controlling terminal, and a word typed there to confirm.
+Sending is on by default. `serve` registers `send_message` unless it runs with
+`--read-only` or sending is off in the state folder. `disable-send` writes the
+switch file with `"enabled": false`; a server that is already running then
+refuses each send, and `serve` lists no send tool. A switch file that cannot
+be read as the switch, or a state folder that cannot be read, counts as off.
+`enable-send` turns sending on again after a typed phrase in a terminal. A
+read-only server never loads the send code. The switch is a 0600 file in the
+private folder. A program that runs as the user can still write it or delete
+it, and no file means sending is on, so it is not a boundary against such a
+program.
 
-These checks apply to every send:
+No person is asked before a send of the `send_message` tool. The assistant
+decides when to call it, and a call that passes the checks sends at once.
+The `send-message` command is different: a person types the recipient name
+and the word `send` at the controlling terminal.
 
-- For the `send-message` command, the recipient name and the word typed at the
-  terminal. The `send_message` tool has no check by a person in the bridge. It
-  is annotated `destructiveHint` and `openWorldHint`, but whether the client
-  prompts depends on the client and its settings, and no client prompt has
-  been verified.
-- The tool description and the server instructions.
-- An optional allowlist in `config.json`. No tool or command writes it, and a
-  malformed allowlist refuses every send.
-- A live recipient check. It refuses a name that any other contact or chat
-  uses, or a look-alike of it, as its display name, remark or nickname. A
-  look-alike differs only by case, width, hidden characters, or a Cyrillic or
-  Greek letter (or digit 0 or 1) that looks like a Latin one.
-- A refusal of names that hold invisible, blank or text-reordering characters, and of
-  message text that holds bidi controls, tag characters or other hidden code
-  points. The list is under `invalid_text` in docs/mcp.md.
-- A check that the running WeChat holds the configured account.
-- Rate limits.
+The checks of every send, in the order of
+[docs/mcp.md](../docs/mcp.md#order-of-the-checks):
 
-These checks make sure the message goes to the chat that the call names. They
-cannot tell when the call names the wrong chat: a valid ID of another chat,
-passed with that chat's own display name, passes all of them. With no
-allowlist (the default), nothing on the server stops such a call. The
-`send_message` result is
-`{"state": "sent", "evidence": "window_shows_message", "next_action": "none"}`
-and does not name the chat.
+- The text: at most 2000 characters, with no bidi control, tag character or
+  other code point that can hide or reorder text. The list is under
+  `invalid_text` in docs/mcp.md.
+- The switch, read at every call, and the optional allowlist in
+  `config.json`. No tool or command writes the allowlist, and a malformed one
+  refuses every send.
+- A live recipient check in the databases. The conversation ID must name one
+  chat of the configured account, with a name and a kind. It refuses a name
+  that any other contact or chat uses, or a look-alike of it, as its display
+  name, remark or nickname. A look-alike differs only by case, width, hidden
+  characters, or a Cyrillic or Greek letter (or digit 0 or 1) that looks like
+  a Latin one. `recipient_name` must equal the display name exactly. Names
+  with invisible, blank or text-reordering characters are refused.
+- When the call gives `context_message_id`, that message must be in the same
+  chat.
+- One send at a time, one every 3 seconds, 30 per hour, the same text to the
+  same chat once in 10 minutes, and a block on a chat after an `unconfirmed`
+  result.
+- A check that the running WeChat holds the configured account's databases.
+- The window: the helper opens the chat by name, and the window title and the
+  group or direct label must match before the text is written and before
+  Send is pressed.
+
+After the lock wait, before the text is written and right before Send is
+pressed, the bridge checks again that the client still waits for the call,
+that sending is still on, that the allowlist still holds the chat, and that
+the chat still resolves to the same unique name and kind. A refusal at the
+last check takes the text back out of the chat and leaves the chat unblocked.
+The window steps use only the name, kind and text read for the call.
+
+`send_message` is annotated `destructiveHint` and `openWorldHint`, so a
+client can show its own permission prompt. That prompt depends on the client
+and its settings, and no client prompt has been verified.
+
+### Threat model for sending without a person
+
+These are outside what the bridge can stop. They are the documented design,
+not vulnerabilities:
+
+- **Prompt injection.** Messages, Moments posts, contact and group names and
+  files come from other people. Text in them can tell the assistant to send
+  something. The bridge never sees the user's words, and no person stands
+  between such an instruction and a send. The tool description and the server
+  instructions tell the assistant to send only what the user asked for; the
+  bridge cannot enforce that.
+- **Another real chat.** A call that gives another chat's valid ID with that
+  chat's own display name passes every check, and the message goes there.
+  `context_message_id` (optional) and the result, which names the chat,
+  reduce this. With no allowlist (the default), nothing on the server limits
+  which chat a call names. The allowlist is the only hard bound on where a
+  send can go.
+- **A process of the same macOS user.** The switch is a 0600 file in the
+  private folder. A program that runs as the user can delete it, and no file
+  means sending is on. Such a program can also edit `config.json`, lift a
+  block, change the bridge's own Python code, or fake a terminal for
+  `send-message`.
+- **An assistant with a shell or screen control.** An MCP client that also
+  gives the assistant a shell or control of the screen on the same Mac lets
+  it run `wechat-bridge` itself or work the WeChat window directly, without
+  the bridge and its checks. Read-only mode does not stop that.
+- **The window match.** The helper matches the WeChat window by display name
+  and the group or direct label only. The databases, not the window, prove
+  which conversation the ID names. A second chat with the same name that
+  WeChat shows and the databases do not hold yet cannot be ruled out.
+
+To keep an assistant from sending on its own, set an allowlist with the few
+chats you accept, or run the bridge read-only.
+
+The result of a send names the chat that got the message
+(`conversation_id` and `recipient`, marked `content_trust:
+"untrusted_external"`).
 
 After an unconfirmed send, the chat stays blocked until a person runs
-`send-unblock` at a terminal. None of this stops a model that follows injected
-text when the client does not prompt, or when the user approves a prompt
-without reading it.
+`send-unblock` at a terminal.
 
 The helper runs with the Accessibility permission of the app that runs the
 client. That permission controls the interface of every app, not only WeChat.
 The bridge builds the helper with `/usr/bin/xcrun swiftc` into a private folder
-and checks its digest before each run. A process that runs as your user can
-still change the bridge's own Python code, so these checks do not defend
-against such a process.
+at the first send and checks its digest before each run. A process that runs
+as your user can still change the bridge's own Python code, so these checks do
+not defend against such a process.
 
 ## Known limitations
 
-- Sending has never been tried on a real WeChat. Every test uses stand-ins for
-  WeChat and for the helper.
+- Sending has never run against a real WeChat account, and neither has the
+  account check. Every send test uses synthetic databases and a stand-in for
+  WeChat and the helper. The helper was compiled for this release, not run.
+- No person is asked before a send of the `send_message` tool. Text in
+  messages can steer an assistant into a send, and a call that names another
+  real chat with its own ID and name sends there. Only an allowlist bounds
+  the recipient.
+- An assistant with a shell or screen control on the same Mac can work
+  WeChat without the bridge.
+- Any program that runs as the same macOS user can delete the switch file,
+  and no file means sending is on.
+- The helper finds the chat in the WeChat window by its display name. The
+  bridge checks that the name is unique in the databases right before, but it
+  cannot rule out a second chat with that name that WeChat shows and the
+  databases do not hold yet.
 - The helper finds the open chat by its title label in WeChat's Accessibility
   tree. If your WeChat build hides that label, the helper refuses every send.
 - A send brings WeChat to the front and moves the mouse. Keys you type in
@@ -301,10 +372,10 @@ against such a process.
   first.
 - Register the MCP server with clients and models you trust with your
   messages, and review what a client does with retrieved content.
-- Leave sending off unless you need it. When it is on, set an allowlist. If
-  your client prompts before `send_message`, read each prompt and never choose
-  "always allow". Do not count on a prompt: it depends on the client and its
-  settings.
+- Turn sending off (`serve --read-only` or `disable-send`) unless you need
+  it. When it is on, set an allowlist with the chats you accept, keep your
+  client's permission prompt on for `send_message` if it offers one, and
+  check the chat that each send result names.
 - Review diagnostic output before you share it. Diagnostics are redacted
   aggregates by design, and only `search` and MCP results carry personal
   content.

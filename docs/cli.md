@@ -44,10 +44,10 @@ command needs `config.json` and fails without it.
 | `verify-keys [--manifest PATH]` | Check saved keys against each database. Derives keys for new or rebuilt databases from the saved master secret. |
 | `search QUERY [--limit N]` | Print matching message excerpts. |
 | `sql QUERY [--database PATH] [--conversation-id ID] [--raw]` | Run one read-only SQL statement on a source database and print raw rows. `--conversation-id` runs it once per message shard of that chat, and `{msg}` names its table. `--raw` keeps binary values (as hex) and `WCDB_CT_` columns. |
-| `serve [--enable-send] [--enable-sql]` | Run the MCP server over stdio. `--enable-send` registers `send_message` once `enable-send` is on. `--enable-sql` registers `sql`. `--no-watch` is a v0.2.0 flag that is accepted and ignored. |
-| `enable-send` | Allow `serve --enable-send` to register `send_message`. Terminal only, with a typed phrase. |
-| `disable-send` | Stop `send_message`, also in a running server. Needs no confirmation. |
-| `send-message --conversation-id ID --enable-send` | Send one text message from stdin through WeChat. You type the recipient name and confirm at the terminal. |
+| `serve [--read-only] [--enable-sql]` | Run the MCP server over stdio. It registers `send_message` unless sending is off; a send asks nobody. `--read-only` leaves `send_message` out and never loads the send code. `--enable-sql` registers `sql`. `--enable-send` (0.3.x) and `--no-watch` (v0.2.0) are accepted and ignored. |
+| `enable-send` | Turn sending on again after `disable-send`. Terminal only, with a typed phrase. A server that started while sending was off needs a restart to list `send_message`. |
+| `disable-send` | Turn sending off (read-only mode) until `enable-send`: `serve` lists no `send_message`, a running server refuses each send, and `send-message` refuses. Needs no confirmation. |
+| `send-message --conversation-id ID` | Send one text message from stdin through WeChat. You type the recipient name and confirm at the terminal. Refuses with `send_disabled` while sending is off. `--enable-send` (0.3.x) is accepted and ignored. |
 | `send-unblock --conversation-id ID` | Allow sends to a chat again after an unconfirmed send. You confirm at the terminal. |
 | `ui-automation on\|off\|status\|probe` | Turn the optional WeChat-opening helper on or off, or probe it. `on` needs a typed phrase in a terminal. |
 | `reveal MESSAGE_ID` | Open the conversation of a message in WeChat. The helper must be on. |

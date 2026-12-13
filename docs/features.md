@@ -1,6 +1,7 @@
-# Turn optional features on and off
+# Turn features on and off
 
-Four things are off by default: the WeChat-opening helper, sending, the `sql`
+Sending is on by default, and the bridge asks nobody before a send. Three
+things are off by default: the WeChat-opening helper, the `sql`
 tool and the CDN download. A fifth item, WXGF decoding, is an install choice.
 Read the risk for each feature first. [privacy.md](privacy.md) lists all risks.
 
@@ -11,7 +12,7 @@ cannot run them for you. All output is JSON.
 | Feature | On | Off |
 | --- | --- | --- |
 | WeChat-opening helper | `ui-automation on` | `ui-automation off` |
-| Sending | `enable-send`, then `serve --enable-send` | `disable-send` |
+| Sending | on by default; `enable-send` after `disable-send` | `disable-send`, or `serve --read-only` |
 | `sql` tool | `serve --enable-sql` | remove the flag |
 | CDN download | `enable-cdn-download` | `disable-cdn-download` |
 | WXGF decoding | `uv sync --locked --extra heif` or `brew install ffmpeg` | uninstall it |
@@ -39,36 +40,41 @@ or with WeChat on another Space, use `--mode offspace`. `fetch` needs
 
 ## Sending
 
-Your assistant can send text messages through the WeChat app.
+Your assistant can send text messages through the WeChat app. The bridge
+does not ask you before a send: when a call passes the checks, the message
+goes out at once.
 
 > **DANGER: a message from someone else can tell your assistant to send
-> something.** If your assistant follows such text, the bridge sends a real
-> message from your account, and you cannot take it back. The bridge does not
-> ask you before each send. Whether your MCP client asks depends on the client
-> and its settings, and it may not ask at all. If your client offers a prompt,
-> keep it on for `send_message` and do not choose "always allow".
+> something, and nobody is asked before the send.** Messages go out from
+> your account, recipients see them as written by you, and you cannot take
+> them back. The bridge never sees what you asked for: if your assistant
+> picks another real chat and gives that chat's own ID and name, the message
+> goes there. Without an allowlist, your assistant can send to any chat. The
+> WeChat terms of use forbid unauthorized third-party tools; Tencent may
+> limit, log out or ban the account.
 
-To turn it on:
+Before the first send:
 
 1. Run `xcode-select --install`. The bridge builds a small helper with
-   `/usr/bin/xcrun swiftc`.
+   `/usr/bin/xcrun swiftc` at the first send, so that send takes longer.
 2. Give Accessibility permission to the app that runs your assistant, in
    System Settings > Privacy & Security > Accessibility.
-3. Optional: in `config.json` in the private folder, add
-   `"send_allowed_conversations": ["conversation_..."]`. No command writes
-   this list. A malformed value refuses every send. To allow every chat,
-   remove the key or set it to `[]`. Without a list, a call that names the
-   wrong chat, with that chat's real ID and display name, passes every check.
-4. Run `uv run wechat-bridge enable-send` and type the phrase it shows.
-5. Add `--enable-send` after `serve` in your MCP client configuration, then
-   start a new agent session.
-6. Leave the Chats tab open in WeChat before a send.
+3. Recommended: in `config.json` in the private folder, add
+   `"send_allowed_conversations": ["conversation_..."]` with the chats you
+   accept. This list is the only hard limit on where a message can go. No
+   command writes it. A malformed value refuses every send. To allow every
+   chat, remove the key or set it to `[]`. Details:
+   [Allowlist](mcp.md#allowlist).
+4. Leave the Chats tab open in WeChat before a send.
 
-The flag alone does nothing: the server lists `send_message` only after step 4.
-To turn it off, run `uv run wechat-bridge disable-send`. A running server then
-refuses every send. A `sent` result does not name the chat, so check WeChat
-to see where a message went. After an `unconfirmed` result, check the chat in
-WeChat.
+To turn sending off, run `uv run wechat-bridge disable-send`. A running server
+then refuses every send, and new servers list no send tool. To turn it on
+again, run `uv run wechat-bridge enable-send` in a terminal, type the phrase
+it shows, and start a new session. For one client only, add
+`--read-only` after `serve` in its configuration.
+
+The result of a send names the chat that got the message; your assistant
+should tell you. After an `unconfirmed` result, check the chat in WeChat.
 Sends to that chat stay blocked until you run
 `uv run wechat-bridge send-unblock --conversation-id ID` and type `unblock`.
 
@@ -76,11 +82,12 @@ You can also send from a terminal after you type the chat's full display name
 and `send`:
 
 ```sh
-echo "text" | uv run wechat-bridge send-message --conversation-id ID --enable-send
+echo "text" | uv run wechat-bridge send-message --conversation-id ID
 ```
 
-Sending has never been tried on a real WeChat. Reference, limits and refusal
-codes: [mcp.md](mcp.md#sending-messages-optional).
+Sending was tested with synthetic data and a simulated WeChat window only; it
+has not been run against a real WeChat account. Reference, limits and refusal
+codes: [mcp.md](mcp.md#sending-messages).
 
 ## The sql tool
 

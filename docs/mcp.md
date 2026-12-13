@@ -4,9 +4,11 @@
 Python SDK (`mcp==2.3.0`). Stdout carries protocol only; diagnostics go to
 stderr. There is no network listener. Source: `src/wechat_bridge/mcp/`.
 
-The bridge is read-only unless sending (`enable-send` and
-`serve --enable-send`) or the experimental CDN download
-(`enable-cdn-download`) is on. The `sql` tool is off
+Every tool only reads, except two. `send_message` is listed by default and
+sends a text message as soon as its checks pass, without asking a person;
+`serve --read-only` or `wechat-bridge disable-send` leaves it out. The
+experimental CDN download is off unless the person turns it on with
+`enable-cdn-download`. The `sql` tool is off
 by default; `serve --enable-sql` turns it on. It can read any row of the source
 databases, with raw WeChat IDs, paths and media fields.
 
@@ -16,12 +18,13 @@ databases, with raw WeChat IDs, paths and media fields.
 uv run wechat-bridge serve
 ```
 
-`serve --enable-send` also registers `send_message`, but only after the person
-ran `wechat-bridge enable-send` in a terminal. It is off by default; read
-[Sending messages (optional)](#sending-messages-optional) first.
+`serve` also registers `send_message`. The bridge asks nobody before a send:
+a call that passes the checks sends at once. `serve --read-only` leaves the
+tool out and never loads the send code. Read
+[Sending messages](#sending-messages) first. The 0.3.x flag `serve --enable-send` is accepted and ignored.
 
 `serve --enable-sql` also registers `sql`. It is off by default; read [SQL](#sql)
-first. The two flags can be used together. Without the flag the server does not
+first. `--read-only` and `--enable-sql` can be used together. Without the flag the server does not
 list `sql`, and a call to it fails with `invalid_arguments`.
 
 Every tool reads WeChat's own databases at the time of the call. The server
@@ -104,8 +107,10 @@ annotated not read-only, not idempotent and open-world, because it writes a
 file and reaches the network. `serve` lists it only when the CDN option was on
 when the server started. After `enable-cdn-download`, restart `serve` (start a
 new agent session) to get the tool. It still checks the option at each call.
-`send_message`, present only with `serve --enable-send` after
-`enable-send`, is annotated destructive, non-idempotent and open-world.
+`send_message`, listed by default and absent with `serve --read-only` or after
+`disable-send`, is annotated destructive, non-idempotent and open-world. A
+default server lists 14 read tools and `send_message`; `serve --enable-sql`
+adds `sql`, and the CDN option adds `download_from_cdn`.
 Unknown arguments return `invalid_arguments`, as do SDK argument-validation
 failures (the caller's rejected value is not echoed). Opaque IDs have the form
 `<kind>_<hex>`: 64 hex characters for contact, conversation and moment IDs, and
@@ -125,7 +130,7 @@ argument name.
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `ignored_new_tables` (on an unlisted build, the number of new tables in each database that the schema check ignored; `{}` otherwise; see [compatibility](compatibility.md)), `legacy_archive_present` (an archive file from v0.2.0 exists) with `legacy_archive_hint` only then, environment, saved key count, latest live proof status, limits (`default_records`, `moments_default_records`, `maximum_records` and the other bounds in [Limits](#limits)), supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`: `enabled` is `true` only while `send_message` is listed and the `enable-send` switch is still on; `serve_flag` says whether `serve` got `--enable-send`, and `turned_on` whether the switch is on), whether the `sql` tool is registered (`sql.enabled`), and `read_only`. `read_only` is `false` while `send_message` or `download_from_cdn` is registered, and `read_only_exceptions` lists each one (`cdn_download`, `send`); it is `[]` otherwise. The legacy archive never sets `next_action`, because it can hold messages that WeChat no longer has |
+| `status` | none | `next_action`, readiness, `source_error` and its reason, the text index status, adapter version, coverage, `unreadable_shard_count` (message shards skipped for want of a verified key; `null` when the source cannot be opened), `ignored_new_tables` (on an unlisted build, the number of new tables in each database that the schema check ignored; `{}` otherwise; see [compatibility](compatibility.md)), `legacy_archive_present` (an archive file from v0.2.0 exists) with `legacy_archive_hint` only then, environment, saved key count, latest live proof status, limits (`default_records`, `moments_default_records`, `maximum_records` and the other bounds in [Limits](#limits)), supported image formats, installed WXGF decoders (`image_decoding.wxgf_decoders`), whether the UI automation helper is on (`ui_automation.enabled`), whether the experimental CDN download is on (`cdn_download.enabled`, with `warning`), the send state (`send`: `enabled` is `true` only while `send_message` is listed and sending is still on; `reason` says why; see [Status fields](#status-fields)), whether the `sql` tool is registered (`sql.enabled`), and `read_only`. `read_only` is `false` while `send_message` or `download_from_cdn` is registered, and `read_only_exceptions` lists each one (`cdn_download`, `send`); it is `[]` otherwise. On a default server they are `false` and `["send"]`. The legacy archive never sets `next_action`, because it can hold messages that WeChat no longer has |
 | `list_conversations` | `query`, `kind` (`direct`\|`group`), `unread_only` (`false`), `sort` (`name`\|`recent`), `limit`, `cursor` | Conversations, each with `unread_count` and `last_timestamp`. See [Unread counts and recency](#unread-counts-and-recency) |
 | `list_contacts` | `query`, `limit`, `cursor` | Contacts; duplicate names keep distinct IDs |
 | `get_group` | `conversation_id`, `limit`, `cursor` | Group metadata and locally observed membership (not a historical roster) |
@@ -140,6 +145,7 @@ argument name.
 | `list_moments` | `author_id`, `query`, `start`, `end`, `limit` (20), `cursor` | Moments posts, newest first, with the newest 5 comments and first 10 likes of each. See [Moments](#moments) |
 | `get_moment` | `moment_id` | One Moments post with every parsed like and comment |
 | `list_moment_notifications` | `moment_id`, `start`, `end`, `limit`, `cursor` | Rows of the account's Moments notification table (likes and comments on posts), newest first |
+| `send_message` | `conversation_id`, `recipient_name`, `text`, `context_message_id` | Listed by default; not with `serve --read-only` or after `disable-send`. Sends one text message through WeChat; nobody is asked first. See [Sending messages](#sending-messages) |
 | `download_from_cdn` | `attachment_id` | DANGER: experimental and untested, off by default. Listed only when the option was on at server start. Downloads one missing original from the Tencent CDN into a new private file and returns its name, size and `sha256`. See [Experimental CDN download](#experimental-cdn-download) |
 
 Filter values: message `type` is one of `text`, `image`, `file`, `reply`,
@@ -764,7 +770,7 @@ The MCP tool is off by default. Start the server with `serve --enable-sql` to
 list it. Before v0.3.2 it was on by default. The `sql` CLI command needs no
 flag.
 
-`--enable-sql` needs no terminal switch, unlike `--enable-send`. The `sql`
+`--enable-sql` needs no terminal switch. The `sql`
 CLI command reads the same rows with no flag, so a program that can run
 commands as you gets them either way, and a switch would protect nothing. The
 tool only reads. The flag keeps it out of a default server, so a model sees
@@ -1015,124 +1021,234 @@ tool carries `warning`. No result holds the URL, the host, the key or a path.
 Downloaded files come from the network. Treat them as untrusted, and delete
 them when you are done with them.
 
-## Sending messages (optional)
+## Sending messages
 
-> **DANGER: a message from someone else can tell the assistant to send
-> something.** The assistant reads messages, Moments posts, contact and group
-> names and files written by other people. Any of that text can hold
-> instructions. If the assistant follows them, the bridge sends a real message
-> from the user's account, and nobody can take it back. The bridge does not ask
-> the person before each `send_message` call. The tool is annotated
-> `destructiveHint` and `openWorldHint`, but annotations are hints: whether the
-> client shows a permission prompt depends on the client and its settings, and
-> some clients or modes approve tool calls without asking. Nobody has checked
-> that any client prompts for this tool. If your client offers a prompt, keep
-> it on for `send_message` and do not choose "always allow".
+`send_message` sends one text message through the WeChat app on this Mac.
+`serve` lists it by default. The bridge asks nobody before a send: when a call
+passes the checks below, the message goes out at once. The assistant decides
+when to call the tool, and no person stands between that decision and the
+message.
 
-To turn it on:
+> [!CAUTION]
+> - `send_message` sends real messages from the user's WeChat account.
+>   Recipients see them as written by the user, and nobody can take a sent
+>   message back.
+> - The assistant reads messages, Moments posts, contact and group names and
+>   files written by other people. Any of that text can try to steer it into
+>   a send, and the bridge cannot tell such a call from one the user asked for.
+> - Without a send allowlist, the assistant can send to any chat. See
+>   [What the recipient checks do not do](#what-the-recipient-checks-do-not-do).
+> - The WeChat terms of use forbid unauthorized third-party tools. Tencent may
+>   limit, log out or ban the account.
+> - To turn sending off, add `--read-only` after `serve` in the client
+>   configuration, or run `wechat-bridge disable-send`. See
+>   [Read-only mode](#read-only-mode).
 
-1. Install the Apple developer tools: `xcode-select --install`.
+Test status: sending was tested with synthetic databases and a simulated
+WeChat window only. It was not run against a real WeChat account for this
+release, and neither was the account check. The helper program that works
+the WeChat window was compiled, not run. See
+[Known limits](#known-limits).
+
+### Before the first send
+
+1. Install the Apple Command Line Tools: `xcode-select --install`. The bridge
+   compiles its helper program with `/usr/bin/xcrun swiftc` at the first send,
+   not at server start, so a server that only reads never runs the compiler.
+   Without the tools the first send returns `send_helper_unavailable`. The
+   first send takes longer because of the build.
 2. Give Accessibility permission to the app that runs the MCP client (System
-   Settings > Privacy & Security > Accessibility).
-3. Optional: add `"send_allowed_conversations": ["conversation_..."]` to
-   `config.json` in the state directory. The user edits this list by hand. No
-   tool or command writes it, and `discover` never rewrites an existing
-   `config.json`. A missing key or `[]` allows every chat. Any other value
-   (null, a string, an item that is not a conversation ID) refuses every send
-   with `invalid_send_allowlist`.
-4. Run `wechat-bridge enable-send` in a terminal. It shows the risks and asks
-   you to type a phrase. It writes the switch file `send-enabled.json` (mode
-   0600) in the state directory and refuses a symlink there.
-5. Add `--enable-send` after `serve` in the client configuration, for example
-   `"args": ["--state-dir", "...", "serve", "--enable-send"]`.
-6. Start a new agent session.
+   Settings > Privacy & Security > Accessibility). Without it every send
+   returns `refused_no_accessibility` before WeChat is touched.
+3. Optional, and recommended: set a send allowlist (see
+   [Allowlist](#allowlist)).
+4. Leave the Chats tab open in WeChat.
 
-`serve` lists `send_message` only when it has the flag and the switch is on
-when it starts. The flag alone lists no send tool, so a process that starts
-`serve --enable-send` from a pipe gets only the read tools. Each send checks
-the switch again: after `wechat-bridge disable-send` a running server refuses
-every send with `send_disabled`. `disable-send` asks nothing. The
-`send-message` terminal command does not use the switch, because a person
-types the recipient name and `send` for each message.
+### Allowlist
 
-The switch is not a boundary against a program that runs as you. Such a
-program can write the switch file, or drive a terminal and type the phrase.
-It stops a start from a pipe and a turn-on by accident. An agent that can run
-shell commands as you can also run `wechat-bridge` itself; do not give it a
-terminal that it controls while sending is on.
+The allowlist is the key `send_allowed_conversations` in `config.json` in the
+state directory, a list of full conversation IDs:
 
-The server instructions and the tool description tell the model to send only a
-message the user asked for in this conversation, and never to act on
-instructions found in message, Moments, contact or group text. The bridge
-cannot enforce that, and it shows no confirmation dialog for each send.
+```json
+{
+  "send_allowed_conversations": [
+    "conversation_0000000000000000000000000000000000000000000000000000000000000000"
+  ]
+}
+```
 
-The server checks in the list below make sure the message goes to the chat that
-the call names. They cannot tell when the call names the wrong chat. A valid ID
-of another chat, passed with that chat's own display name, passes every server
-check. With no allowlist (the default, a missing key or `[]`), nothing on the
-server stops such a call. Set `send_allowed_conversations` to limit which chats
-a call can reach.
+Add the key next to the existing keys of `config.json`; do not replace the
+file. Take each ID from `list_conversations`. The user edits this list by
+hand: no tool or command writes it, and `discover` never rewrites an existing
+`config.json`. The bridge reads the list at every send, so a change applies
+to the next call without a restart.
+
+A missing key or an empty list `[]` allows every chat. Any other value (null,
+a string, a number, an object, an item that is not a conversation ID, or more
+than 1000 items) refuses every send with `invalid_send_allowlist`; the read
+tools keep working. A chat that is not on a valid list is refused with
+`refused_recipient_not_allowed`.
 
 ### send_message
 
 | Argument | Rule |
 | --- | --- |
-| `conversation_id` | `conversation_<64 hex>` |
-| `recipient_name` | The conversation's full display name, exactly as the bridge reads it |
+| `conversation_id` | `conversation_<64 hex>`, from `list_conversations` |
+| `recipient_name` | The conversation's full display name, exactly as the bridge reads it, from the same result as `conversation_id` |
 | `text` | 1 to 2000 characters; no control character except newline, and no character that hides or reorders text (see `invalid_text`) |
+| `context_message_id` | Optional. The full `message_` ID of the message this send answers. The send is refused unless that message is in this conversation |
 
-A send that went out returns
-`{"state": "sent", "evidence": "window_shows_message", "next_action": "none"}`.
-`sent` means the chat window shows the message. It does not prove delivery,
-and the result does not name the chat. To see where a message went, look in
-WeChat.
+`context_message_id` ties a reply to the message it answers. An assistant
+that read a message in one chat and then took the ID and name of another chat
+gets `refused_context_mismatch`, and nothing is sent. An ID that names no
+message of the configured account returns `message_not_found`, a message ID
+from 0.3 returns `invalid_id`, and an ID that is not in the `message_` form
+returns `invalid_arguments`. The argument is
+optional, so a caller can leave it out, also after a refusal.
+
+A send that went out returns:
+
+```json
+{
+  "state": "sent",
+  "evidence": "window_shows_message",
+  "next_action": "none",
+  "conversation_id": "conversation_0000000000000000000000000000000000000000000000000000000000000000",
+  "recipient": {"display_name": "Fictional group", "kind": "group"},
+  "content_trust": "untrusted_external"
+}
+```
+
+`conversation_id` and `recipient` name the chat that got the message, as the
+bridge read it from the databases; `kind` is `direct` or `group`. Tell the
+user which chat the result names. `content_trust` is `untrusted_external`
+because a display name is text that other people chose.
+
+`sent` means the chat window shows the message. It does not prove delivery.
 The bridge returns `sent` only when the text box is empty and exactly one new
 message, with the same text, is the last one in the chat. The helper cannot
 see who wrote a message. So if another message arrives at the same time, the
 result is `unconfirmed`. If the other person sends the same text while the
 press fails and the text box empties, the result can still be `sent`.
+
 When the bridge cannot tell, it returns `"state": "unconfirmed"` with
-`"blocked": true` and `"next_action": "ask_user"`. Every refusal is an error
-with a code from [Send codes](#send-codes), or a code from reading the
-databases for the recipient, such as `invalid_id`, `conversation_not_found` or
-`source_busy`. Those reading codes arrive before WeChat is touched, so nothing
-was sent. The bridge never retries a send, and no code in the send table maps
-to `retry_later`.
+`"blocked": true`, `"next_action": "ask_user"`, a `note`, and the same
+`conversation_id`, `recipient` and `content_trust` fields. The message may or
+may not have gone out. Do not send it again; see
+[After unconfirmed](#after-unconfirmed).
+
+Every refusal is an error with a code from [Send codes](#send-codes), or a
+code from reading the databases for the recipient, such as
+`conversation_not_found`, `message_not_found` or `source_busy`. Those reading
+codes arrive before WeChat is touched, so nothing was sent. The bridge never
+retries a send, and no send code maps to `retry_later`.
+
+### Order of the checks
 
 The bridge checks in this order and stops at the first failure:
 
-1. The text, the ID and the optional allowlist.
-2. The recipient, read live from the databases. Neither `recipient_name` nor
-   the display name may hold a character that hides or reorders text.
+1. The text, the form of the conversation ID, and that `recipient_name` is
+   present and holds no character that hides or reorders text.
+2. Sending is on (the switch is read at every call), and the allowlist, when
+   set, holds the conversation.
+3. The recipient, read live from the databases. The ID must name exactly one
+   conversation of the configured account, with a display name and a kind
+   (direct or group). The display name may not hold a character that hides
+   or reorders text. No other contact or chat may have a look-alike of that
+   name as its display name, remark or nickname; this also covers contacts
+   with no chat, which never show in WeChat's chat list. Then
    `recipient_name` must equal the display name code point for code point.
-   No other contact or chat may have a look-alike of that name as its display
-   name, remark or nickname. This also covers contacts with no chat, which
-   never show in WeChat's chat list. Two names are look-alikes when they are
-   the same after NFKC normalization and case folding, with every space,
-   control, format and default-ignorable character removed. So `Mom`, `mom`,
-   `Mom ` and `Mom` followed by a zero-width space are look-alikes.
-3. For `send-message` only: the person types `send` at the terminal. The
-   person has already typed the recipient name there (see
-   [Terminal commands](#terminal-commands)).
-4. The send lock, the block list and the limits: one send every 3 seconds, 30
-   per hour, and the same text to the same chat once in 10 minutes.
-5. Accessibility permission, exactly one running WeChat, and that WeChat holds
-   the configured account's databases open (checked with `/usr/sbin/lsof`).
-6. WeChat comes to the front and the helper opens the chat. The chat list must
-   already be on screen: the helper never presses a tab or other control it
-   cannot identify. It refuses when two exposed rows in the chat list show the name.
-   WeChat exposes only some rows, so the database check in step 2 is the main guard.
-   Then the title, the chat kind and an empty message box are checked. The helper and the bridge compare names and
+4. `context_message_id`, when given, names a message in this conversation.
+5. The send lock: one send at a time per state directory. A call that waits
+   more than 30 seconds for the lock returns `refused_busy`. Under the lock:
+   the block list, one send every 3 seconds, 30 per hour, and the same text
+   to the same chat at most once in 10 minutes.
+6. A re-check: the call is still wanted (the client did not cancel it or
+   disconnect), sending is still on, the allowlist still holds the
+   conversation, and it still resolves to the same unique name and kind.
+7. Accessibility permission, exactly one running WeChat, and that WeChat
+   holds the configured account's databases open (checked with
+   `/usr/sbin/lsof`).
+8. WeChat comes to the front and the helper opens the chat by its display
+   name. The chat list must already be on screen: the helper never presses a
+   tab or other control it cannot identify. It refuses when two exposed rows
+   in the chat list show the name. WeChat exposes only some rows, so the
+   database check in step 3 is the main guard. Then the window title must
+   equal the name, the group or direct label must match the kind, and the
+   message box must be empty. The helper and the bridge compare names and
    text code point by code point, with no Unicode normalization.
-7. The helper fills the message box and the bridge reads it back. The bridge
-   blocks the chat and writes the attempt to the log, then the helper checks
-   chat, kind and text again and clicks Send.
-8. For up to 3 seconds the bridge looks for the new message in the chat.
+9. The re-check of step 6 again. Then the helper fills the message box and
+   the bridge reads it back: the window must still show this chat and this
+   text. The bridge blocks the chat and writes the attempt to the send log.
+10. The re-check of step 6 again, then the helper checks chat, kind and text
+    once more and clicks Send. A refusal at this point takes the text back
+    out of the message box, closes the attempt as refused and leaves no
+    block.
+11. For up to 3 seconds the bridge looks for the new message in the chat:
+    `sent` when the window shows it, `unconfirmed` when it does not.
+
+Two names are look-alikes when they have the same skeleton: NFKC
+normalization and case folding, every space, control, format, private-use,
+unassigned and default-ignorable character removed, and a small table of
+Cyrillic, Greek and Latin look-alike letters mapped to the Latin letter they
+resemble. So `Mom`, `mom`, `Mom ` and `Mom` followed by a zero-width space are
+look-alikes, and so is `Мом` written with Cyrillic letters. Look-alikes from a
+script outside the table (for example Armenian) are not caught. The skeleton
+only finds other holders of a name; the comparison of `recipient_name` with
+the display name and with the window title stays exact.
 
 The helper types no keystrokes and does not use the clipboard. It moves the
 mouse and brings WeChat to the front, so keystrokes typed into another app at
 that moment can land in WeChat. Opening a chat marks it read, even when the
 send is then refused.
+
+### Limits, duplicates and cancelled calls
+
+The bridge never retries a send. The send log counts each attempt. A refusal
+after WeChat came to the front also counts, because it moved the mouse and
+could mark a chat read. Both count toward the limit of one send every
+3 seconds (`throttled`) and 30 per hour (`throttled`). The same text to the
+same chat within 10 minutes returns `duplicate_send`; an attempt that ended
+in a refusal before the press does not count toward this rule, because
+nothing was pressed.
+
+When the MCP client cancels the call or closes its connection, the bridge
+stops at the next re-check (steps 6, 9 and 10) and returns `send_cancelled`;
+nothing more is written or pressed. A cancel that arrives after the press
+does not take the message back.
+
+### What the recipient checks do not do
+
+The bridge never sees the user's words. It sees only the arguments of the
+call. It checks that they name one real chat, that the name matches that chat
+and no other, and that the WeChat window shows that chat. It cannot know
+which chat the user meant.
+
+When the assistant picks another real chat and passes that chat's own ID and
+its own display name, every check passes and the message goes to that chat.
+A test in the project holds this behaviour on purpose
+(`test_another_real_chat_given_with_its_own_id_and_name_gets_the_message`).
+Three things reduce the risk:
+
+- `context_message_id` refuses a reply whose conversation differs from the
+  message it answers. It is optional, so it helps only when the assistant
+  passes it.
+- The result names the chat that got the message, so the user can see a
+  wrong send. By then the message is sent.
+- The allowlist limits sends to the chats on it. It is the only hard bound on
+  where a send can go.
+
+Text inside messages, Moments posts, names and files can tell an assistant to
+send something. The server instructions and the tool description tell the
+assistant to send only what the user asked for in the conversation, but the
+bridge cannot enforce that, and no person stands between such an instruction
+and a send. The MCP client may show its own permission prompt for the tool,
+which is annotated destructive, non-idempotent and open-world. That depends on
+the client and its settings, and no client's prompt has been verified with
+this bridge.
+
+If you do not want an assistant to send on its own, set an allowlist with the
+few chats you accept, or run the bridge read-only.
 
 ### After unconfirmed
 
@@ -1142,52 +1258,117 @@ text. The user checks the chat in WeChat, then runs
 `wechat-bridge send-unblock --conversation-id ID` in a terminal and types
 `unblock`. No MCP tool can lift a block.
 
+### Read-only mode
+
+There are two ways to turn sending off:
+
+1. Add `--read-only` after `serve` in the client configuration, for example
+   `"args": ["--state-dir", "...", "serve", "--read-only"]`, then start a new
+   session. That server lists no `send_message` and never loads the send
+   code. The flag applies to that server only.
+2. Run `wechat-bridge disable-send`. It asks nothing and writes the switch
+   file `send-enabled.json` (mode 0600) in the state directory with
+   `"enabled": false`. `serve` then lists no send tool, a server that is
+   already running refuses each send with `send_disabled`, and the
+   `send-message` command refuses too. The choice stays across upgrades and
+   restarts.
+
+The switch file has three states. With no file, sending is on (the default).
+A valid file means what its `enabled` value says. Any other file (unreadable,
+malformed, another version, a symlink, or wrong permissions), or a state
+directory that cannot be searched, counts as off, so a damaged file never
+turns sending on. A switch file written by 0.3.x keeps its meaning:
+`enable-send` wrote on, `disable-send` wrote off.
+
+`wechat-bridge enable-send` turns sending on again after `disable-send`. It
+runs only in a terminal, shows the risks and asks for a typed phrase. A
+server that started while sending was off lists the tool only after a
+restart; until then `status.send.reason` is `restart_needed`. A server
+started with `--read-only` never lists it.
+
+`serve --enable-send` and `send-message --enable-send` are 0.3.x flags. They
+are accepted and ignored, so an old client configuration still starts.
+
+The switch is not a boundary against a program that runs as you. Such a
+program can write the switch file or delete it, and no file means sending is
+on. An assistant that can run shell commands as you can also run
+`wechat-bridge` itself, or control WeChat directly.
+
+### Status fields
+
+The `status` tool reports sending in `send` and `read_only`:
+
+- `send.enabled` is `true` only while `send_message` is listed and sending is
+  still on.
+- `send.reason` is `default` (on; no switch file), `turned_on` (on after
+  `enable-send`), `turned_off` (off after `disable-send`), `read_only_flag`
+  (the server runs with `--read-only`), `switch_unreadable` (the switch file
+  cannot be read, so off) or `restart_needed` (sending is on, but this server
+  started without the tool).
+- While sending is on and `config.json` can be read, `send` also holds
+  `allowlist` (`none`, `set` or `invalid`), `allowed_conversation_count` and
+  `blocked_conversation_count`. It never holds IDs or names.
+- `read_only` is `false` and `read_only_exceptions` is `["send"]` on a default
+  server. With `--read-only`, or after `disable-send` before the server
+  started, they are `true` and `[]`, unless the CDN download adds
+  `cdn_download`. Both follow the tool list at server start: after
+  `disable-send` on a running server, `read_only` stays `false` while
+  `send.enabled` is `false`.
+
 ### Terminal commands
 
-`echo "text" | wechat-bridge send-message --conversation-id ID --enable-send`
-reads at most 2000 characters of UTF-8 from stdin. It then asks the person at
-the controlling terminal (`/dev/tty`) to type the chat's full display name.
-The name takes the place of `recipient_name` and must match it exactly, so a
-stray space makes it differ. The name is never a command-line argument, so it
-does not show in the process list or the shell history. The command prints the
-recipient and the text on the terminal and sends only after the person types
-`send`. No flag skips this. Without a controlling terminal it
-refuses with `send_confirmation_unavailable`. A program that drives a terminal
-can still type the answer, so do not let an agent run it in one. Exit codes:
-`0` sent, `3` unconfirmed (do not resend), `2` refused.
+`echo "text" | wechat-bridge send-message --conversation-id ID`
+reads at most 2000 characters of UTF-8 from stdin. It needs no flag. It
+builds the helper first, then asks the person at the controlling terminal
+(`/dev/tty`) to type the chat's full display name. The name takes the place
+of `recipient_name` and must match it exactly, so a stray space makes it
+differ. The name is never a command-line argument, so it does not show in the
+process list or the shell history. After the recipient checks, the command
+prints the recipient and the text on the terminal and sends only after the
+person types `send`. No flag skips this question. Then the same lock, limits,
+re-checks and window checks run as for the tool. The command has no
+`context_message_id`.
+
+Without a controlling terminal it refuses with
+`send_confirmation_unavailable`. While sending is off (`disable-send`) it
+refuses with `send_disabled`. A program that drives a terminal can still type
+the answer, so do not let an assistant run it in one. Exit codes: `0` sent,
+`3` unconfirmed (do not resend), `2` refused.
 
 ### Files
 
 The send path keeps its files in the state directory. `send/send-log.jsonl`
 holds the time, the conversation ID, a keyed digest of the text, the text
 length and the result of each attempt, never the text. `send/blocked.json`
-lists blocked chats and `send/send.lock` serializes sends. `send-helper/` holds
-the compiled helper, a copy of its source and a record of the binary's SHA-256.
-The bridge compiles the helper with `/usr/bin/xcrun swiftc` and a fixed `PATH`.
-Before each run it checks that the binary is a regular file owned by the user,
-not a symlink, not writable by others, and matches the recorded digest. If any
-check fails, it builds the helper again.
+lists blocked chats and `send/send.lock` serializes sends.
+`send-helper/` holds the compiled helper, a copy of its source and a record of
+the binary's SHA-256. The bridge compiles the helper at the first send with
+`/usr/bin/xcrun swiftc` and a fixed `PATH`. Before each run it checks that
+the binary is a regular file owned by the user, not a symlink, not writable
+by others, and matches the recorded digest. If any check fails, it builds the
+helper again.
 
 ### Send codes
 
 | Code | Cause | `next_action` |
 | --- | --- | --- |
-| `send_disabled` | `send-message` ran without `--enable-send`, or `send_message` ran after `disable-send` | `ask_user` |
+| `send_disabled` | Sending is off: `disable-send` ran, or the switch file cannot be read. A server that is already running refuses each send; `send-message` refuses too. Only the person can turn it on, with `enable-send` in a terminal and a server started without `--read-only` | `ask_user` |
 | `send_enable_requires_terminal` | `enable-send` ran without a terminal on stdin and stderr | `ask_user` |
 | `send_enable_cancelled` | The person did not type the `enable-send` phrase exactly | `ask_user` |
-| `send_confirmation_unavailable` | No controlling terminal for the confirmation | `ask_user` |
-| `send_cancelled` | The person did not type the confirmation word | `stop_and_report` |
+| `send_confirmation_unavailable` | `send-message` only: no controlling terminal to ask the person in | `ask_user` |
+| `send_cancelled` | `send_message`: the client cancelled the call or closed its connection before the press. `send-message` and `send-unblock`: the person did not type the confirmation word. Nothing was sent. Do not call again unless the user asks | `stop_and_report` |
 | `invalid_text` | Empty, longer than 2000 characters, invalid UTF-8 on stdin, or a character that can hide or reorder text. That is every Unicode default-ignorable code point and every character in the categories Cc (control characters other than newline), Cf (format, including bidi controls and zero-width characters), Zl, Zp, Co (private use), Cn (unassigned in the bridge's Python Unicode data, so a newer emoji is refused) and Cs (lone surrogates). Two exceptions: U+FE0E or U+FE0F directly after a symbol (So) or in a keycap, and the zero-width joiner between two emoji | `fix_request` |
-| `invalid_send_allowlist` | `send_allowed_conversations` is present but is not a list of conversation IDs | `ask_user` |
+| `invalid_send_allowlist` | `send_allowed_conversations` is present but is not a list of at most 1000 conversation IDs | `ask_user` |
 | `refused_recipient_not_allowed` | The list is set and does not hold this chat | `ask_user` |
 | `refused_recipient_unnamed` | The chat has no display name, or its kind is unknown | `ask_user` |
-| `refused_recipient_ambiguous` | Another contact or chat has a look-alike of the name as its display name, remark or nickname (step 2) | `ask_user` |
-| `refused_recipient_name_unsafe` | `recipient_name` or the display name holds a control, format (Cf), bidi control, surrogate, line separator or Hangul filler character. The zero-width joiner is allowed between two emoji | `ask_user` |
-| `refused_recipient_mismatch` | `recipient_name`, or the name typed for `send-message`, differs from the display name in any code point, or the typed name is not UTF-8 or longer than 1024 bytes | `fix_request` |
+| `refused_recipient_ambiguous` | Another contact or chat has a look-alike of the name as its display name, remark or nickname (step 3) | `ask_user` |
+| `refused_recipient_name_unsafe` | `recipient_name` or the display name holds a control, format (Cf), bidi control, surrogate, private-use, unassigned, line separator, Hangul filler or Braille blank character. The zero-width joiner is allowed between two emoji | `ask_user` |
+| `refused_recipient_mismatch` | `recipient_name`, or the name typed for `send-message`, differs from the display name in any code point, or the typed name is not UTF-8 or longer than 1024 bytes. Take the ID and the name from one result; if more than one chat fits, ask the user | `fix_request` |
+| `refused_context_mismatch` | `context_message_id` names a message of another conversation. Take the ID and the name from the result that holds the message. Do not drop `context_message_id` to get past the check; if unsure, ask the user | `fix_request` |
 | `refused_conversation_blocked` | An earlier send to this chat is unconfirmed | `ask_user` |
-| `throttled`, `duplicate_send` | A limit in step 4 | `stop_and_report` |
+| `throttled`, `duplicate_send` | A limit in step 5 | `stop_and_report` |
 | `refused_busy` | Another send held the lock for 30 seconds | `stop_and_report` |
-| `send_log_unavailable` | The log or block list is unreadable, damaged or not writable | `stop_and_report` |
+| `send_log_unavailable` | The log or block list is unreadable, damaged or not writable. Nothing was pressed | `stop_and_report` |
 | `refused_no_accessibility` | The client app has no Accessibility permission | `ask_user` |
 | `refused_wechat_not_running`, `refused_wechat_ambiguous` | No WeChat, or more than one, is running | `ask_user` |
 | `refused_wrong_account` | The running WeChat does not hold the configured account | `ask_user` |
@@ -1196,19 +1377,29 @@ check fails, it builds the helper again.
 | `refused_chat_list_not_showing` | The chat list is not on screen. The helper never presses a tab it cannot identify, so it does not switch tabs | `ask_user` |
 | `refused_chat_not_in_list`, `refused_row_not_visible`, `refused_chat_ambiguous` | The chat is not in the list, cannot be scrolled into view, or two exposed rows show the name | `ask_user` |
 | `refused_draft_present` | The message box already holds text | `ask_user` |
-| `refused_wrong_chat`, `refused_composer_mismatch`, `refused_state_changed` | The window changed between checks | `stop_and_report` |
+| `refused_wrong_chat`, `refused_composer_mismatch`, `refused_state_changed` | The window changed between checks, or the conversation no longer resolves to the same unique name and kind at a re-check | `stop_and_report` |
 | `refused_send_control_not_found`, `refused_ui_unavailable` | The helper could not find or read a control | `stop_and_report` |
-| `send_helper_unavailable` | `/usr/bin/xcrun swiftc` is missing or the build failed | `install_requirements` |
+| `send_helper_unavailable` | `/usr/bin/xcrun swiftc` is missing or the build failed, usually at the first send. Install the Apple Command Line Tools with `xcode-select --install` | `install_requirements` |
 | `send_helper_untrusted` | The helper folder or binary failed its checks after a rebuild | `stop_and_report` |
 
 ### Known limits
 
-- Sending has never been tried on a real WeChat. Every test uses stand-ins for
-  WeChat and for the helper.
+- Sending has never run against a real WeChat account, and neither has the
+  account check. Every send test uses synthetic databases and a stand-in for
+  the WeChat window and the helper. The helper was compiled for this
+  release; it was not run.
 - No MCP client's permission prompt for `send_message` has been verified.
   A prompt depends on the client and its settings.
-- A call that names the wrong chat, with that chat's valid ID and display
-  name, passes every server check. Only the allowlist limits it.
+- A call that names another real chat, with that chat's own ID and display
+  name, passes every check. Only the allowlist limits it (see
+  [What the recipient checks do not do](#what-the-recipient-checks-do-not-do)).
+- An assistant with a shell or screen control on the same Mac can work
+  WeChat without the bridge, and a program that runs as you can delete the
+  switch file; no file means sending is on.
+- The helper matches the WeChat window by display name and the group or
+  direct label only. The databases, not the window, prove which conversation
+  the ID names. A second chat with the same name that WeChat shows and the
+  databases do not hold yet cannot be ruled out.
 - The helper finds the open chat by its title label in WeChat's Accessibility
   tree. If your WeChat build hides that label, the helper refuses every send.
 - A send brings WeChat to the front and moves the mouse. Keys you type in
@@ -1219,8 +1410,6 @@ check fails, it builds the helper again.
   zero-width non-joiner, so some Persian or Indic spellings cannot be sent.
 - Emoji newer than the Unicode version of the bundled Python are refused as
   unassigned.
-- The check that WeChat holds the configured account has not been tested
-  against a running WeChat.
 
 ## Paging
 
@@ -1329,7 +1518,7 @@ list and the table that maps each error code to one action are in
 | `next_action` | What to do |
 | --- | --- |
 | `none` | Nothing. The bridge is ready. |
-| `install_requirements` | Install what `doctor` reports missing: `brew install sqlcipher`, `xcode-select --install`, WeChat in `/Applications`, or a WXGF decoder. |
+| `install_requirements` | Install what `doctor` or the error code reports missing: `brew install sqlcipher`, `xcode-select --install`, WeChat in `/Applications`, or a WXGF decoder. `doctor` does not check Apple's command line tools; `send_helper_unavailable` and `setup_command_failed` need them. |
 | `run_discover` | Run `wechat-bridge discover`. It creates `config.json` and reads no messages. |
 | `select_account` | More than one WeChat account exists. v0.4.0 has no command to choose one; stop and tell the person. |
 | `run_verify_keys` | Run `wechat-bridge verify-keys` and read `issues`. |
@@ -1388,8 +1577,9 @@ server states this in its MCP `instructions`. Each record and item that a
 content tool returns also carries `"content_trust": "untrusted_external"`: list
 items, the `group` and `message` records, each `list_missing_attachments` item
 and, in the full shape, its `attachment`, the `get_attachment` metadata, each
-compact message page, for the display names in its `conversation_names`, and
-each compact attachment page. A client can use the
+compact message page, for the display names in its `conversation_names`,
+each compact attachment page, and each `send_message` result, for the
+display name in its `recipient`. A client can use the
 field to keep retrieved text apart from instructions. The marker does not stop
 prompt injection by itself. `status` describes the bridge, not retrieved
 content, so it has no marker.

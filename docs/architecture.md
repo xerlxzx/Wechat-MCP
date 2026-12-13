@@ -5,11 +5,13 @@ a stdio MCP server. Each tool call reads the databases at that time. v0.3.0
 removed the private archive that v0.2.0 kept; `archive-remove`
 (`legacy_archive.py`) deletes its old files on request.
 
-The bridge is read-only unless sending (`enable-send` in a terminal and
-`serve --enable-send`) or the experimental CDN download
-(`enable-cdn-download`) is on. Both are off by default. The send path in
-`send/` drives the WeChat app through
-Accessibility. The CDN download in `attachments/cdn.py` reaches Tencent's CDN
+The bridge only reads, except for sending and the experimental CDN download.
+Sending is on by default: `serve` registers `send_message` unless it runs
+with `--read-only` or `disable-send` turned sending off. A send asks nobody,
+so a call that passes the recipient checks sends. The CDN download
+(`enable-cdn-download`) is off by default. The send path in `send/` drives the
+WeChat app through Accessibility. The CDN download in `attachments/cdn.py`
+reaches Tencent's CDN
 and writes a new file. The `sql` tool is off by default (`serve --enable-sql`
 turns it on). It can read any row of the source databases, with raw WeChat
 IDs, paths and media fields, and runs its statement in a child process that
@@ -44,8 +46,8 @@ invariant; read it before editing the module.
 | `adapters/` | Interpret source rows for the listed builds (`SUPPORTED_RELEASES` in `source/release.py`: 270102 and 270135 of WeChat 4.1.15, 270348 of WeChat 4.2.0), and provisionally for an unlisted 4.x build whose interpreted schema matches the recorded one (see [compatibility.md](compatibility.md#provisional-builds)). Bounded schema observation and identifier whitelisting; decode messages, replies, protobuf wire data; derive stable opaque IDs from a private persisted identity secret. Unmapped/malformed records keep their source identity and are reported, never dropped. Run one caller-written read-only statement for the `sql` tool. Bind the optional Moments database (`sns/sns.db`) and parse posts and notifications into a field whitelist. | `wechat_4_1`, `schema`, `messages`, `replies`, `identity`, `wire`, `models`, `sql`, `moments` |
 | `search/` | `live` answers every tool from the source at call time, through one adapter that stays open for the process and is checked before each call. It keeps a bounded in-memory record of verified keys per database file (salt, inode, size and mtime), checked again when one of these changes or after a key error. Its other caches are in memory too, keyed by database stat signatures; the conversation list keys on the session table rows that name the chats instead of the session database's stat, so a new message does not rebuild it. Message and attachment IDs are self-locating (`adapters/identity.py` `SelfIds`), so a lookup by ID reads one row and no ID index exists. Attachment lists, newest first, keep the next attachment key of each table between pages, so a deep page reads only the tables near its place. When a shard's stat signature changes, each table keeps its key while its newest row is unchanged or only new rows without attachments follow it; a replaced file drops them all. Search goes through WeChat's own text index, lets SQL drop index rows that cannot hold the query (`tokenize.filter_terms`), and confirms each hit on the decoded text; when the index cannot be read, it scans the message tables newest first. A page stops near the call deadline with `scan_incomplete`. `query` holds the shared validation. Authenticated opaque cursors hold a sort value and an opaque ID, bound to method, filters and limit; a v0.2.0 cursor is recognized and refused with `cursor_expired`. `moments` keeps a compact in-memory index of the Moments database and parses each page again from its rows. | `live`, `query`, `cursor`, `tokenize`, `moments` |
 | `attachments/` | Exact resource/hardlink joins on tested layouts; no-follow descriptor reads pinned beneath the account's media roots with size/digest/streaming SHA-256 checks; static image decoding; media key material is separate from database keys. `cdn` is the experimental, untested CDN download (off by default; see [mcp.md](mcp.md#experimental-cdn-download)). | `mapping`, `resolver`, `images`, `models`, `cdn` |
-| `mcp/` | `service` produces verified bounded bytes and safe status independently of protocol; `server` exposes typed read-only tools over stdio, plus the experimental `download_from_cdn` when the CDN download was on at server start and `send_message` with `serve --enable-send` while the `enable-send` switch is on (stdout is protocol only). See [mcp.md](mcp.md). | `service`, `server` |
-| `send/` | Optional text send path, loaded only by `serve --enable-send` with the `enable-send` switch on, `send-message` and `send-unblock`; `reveal` and `fetch` load only its name checks (`names`, `recipient`). Checks the allowlist, the live recipient and the account. `recipient.py` is the one place that reads contacts for a send; it reads through `search/live.py`, outside the call budget and retries. Keeps the log, lock and block list in `send/`; builds and checks the Swift Accessibility helper in `send-helper/`. See [mcp.md](mcp.md#sending-messages-optional). | `sender`, `log`, `allowlist`, `recipient`, `account`, `macos`, `wechat_ui.swift`, `tool`, `terminal` |
+| `mcp/` | `service` produces verified bounded bytes and safe status independently of protocol; `server` exposes typed read-only tools over stdio, plus the experimental `download_from_cdn` when the CDN download was on at server start and `send_message` unless the server runs with `--read-only` or sending was off at server start (stdout is protocol only). See [mcp.md](mcp.md). | `service`, `server` |
+| `send/` | Text send path, loaded by `serve` unless it is read-only, and by `send-message` and `send-unblock`; `reveal` and `fetch` load only its name checks (`names`, `recipient`). Checks the allowlist, the live recipient, the optional context message and the account; `send-message` also asks the person at the terminal. Checks the call, the switch, the allowlist and the recipient again after the lock wait, before the text is written and before Send is pressed. `recipient.py` is the one place that reads contacts for a send; it reads through `search/live.py`, outside the call budget and retries. Keeps the log, lock and block list in `send/`; builds the Swift helper in `send-helper/` at the first send and checks it before each run; the helper works the WeChat window. See [mcp.md](mcp.md#sending-messages). | `sender`, `log`, `allowlist`, `recipient`, `account`, `macos`, `wechat_ui.swift`, `tool`, `terminal` |
 | `setup/` | One-time key capture, never called by retrieval. Expiring plan → ad-hoc-signed *copy* of WeChat (original entitlements kept) under Apple LLDB → page-authenticated, natively verified keys → idempotent recovery that deletes the copy. See [setup.md](setup.md). | `prepare`, `capture`, `lldb_capture`, `recovery`, `lock`, `system` |
 | `proof.py` | Source-acceptance gate: private selection of samples with explicit expected values; redacted public report. | none |
 | `cli.py` | `wechat-bridge` entry point; lazy-imports each subsystem per command. | none |
@@ -69,7 +71,7 @@ orchestrate:
 | `core/validate.py` | Shared strict input validators raising a caller-chosen `BridgeError` code. |
 | `core/serialize.py` | The single compact JSON encoding for MCP text. |
 | `core/clock.py` | UTC ISO-8601 timestamps. |
-| `core/switches.py` | The typed terminal confirmation for `enable-send` and `ui-automation on`, and the `enable-send` switch that `serve --enable-send` reads. Imports nothing from `send/`. |
+| `core/switches.py` | The typed terminal confirmation for `enable-send` and `ui-automation on`, and the send switch that `serve`, each send and `status` read (no file: on; `disable-send`: off; an unreadable file: off). Imports nothing from `send/`. |
 | `core/ui_switch.py` | The saved state of the UI automation helper (on or off, and the mode). Read by the status tool and `ax_fetch.py`; `ui_automation.py` writes it. |
 
 ## Dependency direction
@@ -90,7 +92,7 @@ Known exceptions, all function-local imports:
 | --- | --- |
 | `adapters/wechat_4_1.py` → `attachments.mapping` | Attachment references are derived while adapting messages; `attachments.mapping` itself imports `adapters.identity` and `adapters.wire`. |
 | `send/recipient.py` → `search.live` | The recipient check reads contacts and conversations through the live layer and its caches. |
-| `mcp/server.py` → `send.tool` | Only with `enable_send` and the `enable-send` switch on, so a default server never imports the send package. |
+| `mcp/server.py` → `send.tool` | Unless `serve --read-only` or the send switch is off at server start, so a read-only server never imports the send package. |
 
 The top-level modules (`cli`, `environment`, `ui_automation`, `ax_fetch`, `offspace`, `macos_ax`, `proof`, `legacy_archive`) have their own import rules in `tests/unit/test_layering.py`. No package imports `cli`, `ui_automation` or `ax_fetch`, and the top-level modules have no import cycle.
 
@@ -115,7 +117,7 @@ Private state lives outside the repository, by default in
 | `identity.json` | Identity secret. Deleting it changes every stable ID. |
 | `image-material.json` | Optional explicit image-key candidates; when absent, material is derived from known app-data locations |
 | `ui-automation.json` | Optional `{"version": 1, "enabled": true\|false, "mode": "background"\|"focus"\|"offspace"}` switch for the `reveal` helper; only `ui-automation on` in a terminal, after the typed phrase, writes `true`; absent or unreadable means off, and a missing mode means `background` |
-| `send-enabled.json` | Optional `{"version": 1, "enabled": true\|false}` switch for `send_message`; only `enable-send` in a terminal writes `true`; `serve --enable-send` lists the tool only while it is on; absent, unreadable or a symlink means off |
+| `send-enabled.json` | Optional `{"version": 1, "enabled": true\|false}` switch for sending; `disable-send` writes `false`, and only `enable-send` in a terminal writes `true`; absent means on (the default); unreadable, malformed, a symlink or wrong permissions means off |
 | `cdn-download.json` | Optional `{"version": 1, "enabled": true\|false}` switch for the experimental CDN download; only `enable-cdn-download` in a terminal writes `true`; absent or unreadable means off |
 | `cdn-downloads/` | Files that the CDN download wrote, each a new 0600 file named `<attachment_id>.<extension>` with the `com.apple.quarantine` mark; a `.cdn-partial-*.part` file is a temporary file of a download in progress or of a crashed one |
 | `adapter-schemas.json` | Schema observation, written only when the observed shapes change. Each entry also holds the database's salt, device and inode, `PRAGMA schema_version`, a SHA-256 of its table names and definitions and the inspection form, so a new process reuses it instead of inspecting that database again while all of them are unchanged; a missing, damaged or older entry is inspected again |

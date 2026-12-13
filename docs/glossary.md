@@ -64,9 +64,10 @@ to derive keys for new or rebuilt databases. See
 [setup.md](setup.md#master-secret).
 
 **MCP.** Model Context Protocol. The bridge serves typed tools to a client
-over stdio. It is read-only unless sending (`enable-send` and
-`serve --enable-send`) or the experimental CDN download
-(`enable-cdn-download`) is on. See [mcp.md](mcp.md).
+over stdio. Every tool only reads, except `send_message`, which is on by
+default and sends a text message without asking a person, and the
+experimental CDN download
+(`enable-cdn-download`), which is off by default. See [mcp.md](mcp.md).
 
 **`next_action`.** One fixed word, in every error and in the `doctor`,
 `verify-keys`, `setup` and `status` results, that names the next step, for example `run_verify_keys` or

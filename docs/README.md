@@ -7,7 +7,7 @@ Start with the first question you have and read down.
 | --- | --- |
 | [install.md](install.md) | How do I install the bridge and connect it to my assistant? |
 | [setup.md](setup.md) | How do I capture my database keys, once? |
-| [features.md](features.md) | How do I turn on or off the optional features? |
+| [features.md](features.md) | How do I turn sending off, or turn the optional features on? |
 | [privacy.md](privacy.md) | What does the bridge read, what leaves my Mac, and what risks do I accept? |
 | [compatibility.md](compatibility.md) | Which WeChat builds work, and what can the bridge do today? |
 | [troubleshooting.md](troubleshooting.md) | What does this error code or `next_action` word mean, and what do I do? |

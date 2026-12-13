@@ -35,7 +35,7 @@ An agent can act on it without parsing the tables below. The words are:
 | `next_action` | Step |
 | --- | --- |
 | `none` | Nothing to do. |
-| `install_requirements` | Install the missing tool that `doctor` shows. |
+| `install_requirements` | Install the missing tool that `doctor` or the error code names. `doctor` does not check Apple's command line tools; for `send_helper_unavailable` and `setup_command_failed`, run `xcode-select --install`. |
 | `run_discover` | Run `uv run wechat-bridge discover`. |
 | `select_account` | Stop and tell the person. This Mac user has more than one WeChat account folder, and v0.4.0 has no command to choose one. Do not list or open the account folders: their names are WeChat IDs, and anything an agent reads goes to its model provider. The person can use the stopgap under `account_selection_required` below. |
 | `run_verify_keys` | Run `uv run wechat-bridge verify-keys` and read `issues`. |
@@ -167,8 +167,9 @@ people ask about most:
 
 ## Send errors
 
-These codes come from `send_message`, `send-message` and `send-unblock`, which
-are off unless you turn sending on. The full list is in
+These codes come from `send_message`, `send-message` and `send-unblock`.
+Sending is on by default, and a `send_message` call that passes the checks
+sends without asking anyone. The full list is in
 [mcp.md](mcp.md#send-codes). The bridge never retries a send. Do not resend
 after an error or an `unconfirmed` reply until you have checked the chat in
 WeChat.
@@ -177,26 +178,30 @@ WeChat.
 | --- | --- | --- |
 | `"state": "unconfirmed"` | The bridge clicked Send but could not see the new message. The message may have gone out. The chat is now blocked. | Check the chat in WeChat. Then run `wechat-bridge send-unblock --conversation-id ID` in a terminal and type `unblock`. |
 | `refused_conversation_blocked` | An earlier send to this chat is unconfirmed, or a send stopped half way. | As for `unconfirmed`. |
-| `send_disabled` | `send-message` ran without `--enable-send`, or `send_message` ran after `disable-send`. | Add `--enable-send` only if you mean to send. For the tool, the person runs `enable-send` in a terminal again; a server that started while the switch was off needs a restart. |
+| After an upgrade from 0.3, your assistant lists a `send_message` tool | Sending is on by default in 0.4.0, and nobody is asked before a send. | To turn it off, add `--read-only` after `serve` in the client configuration and start a new session, or run `uv run wechat-bridge disable-send`. See [install.md](install.md#from-v03). |
+| `send_disabled` | Sending is off: someone ran `disable-send`, or the switch file `send-enabled.json` cannot be read. `status` shows `send.reason`. | Nothing, if you want the bridge read-only. To send, the person runs `enable-send` in a terminal and types the phrase. A server that started while sending was off, or with `--read-only`, needs a restart without `--read-only`. |
+| `send_cancelled` | From `send_message`: the client cancelled the call or closed its connection before Send was pressed. From `send-message` or `send-unblock`: the person did not type the confirmation word. Nothing was sent. | Do not call again unless the person asks. |
 | `send_enable_requires_terminal`, `send_enable_cancelled` | `enable-send` ran without a terminal, or the typed line was not the exact phrase. Sending stays off. | The person runs the command in Terminal and types the phrase exactly, only if they accept the risks. |
-| `send_confirmation_unavailable` | The command has no controlling terminal to ask you. Agents usually have none. | Run the command yourself in a terminal window. |
-| `refused_recipient_ambiguous` | Another contact or chat has the name, or a look-alike of it, as its display name, remark or nickname. A look-alike differs only in case, width, spaces or invisible characters. It may be a contact you never chatted with. | Give one of them a different remark in WeChat, then try again. |
+| `send_confirmation_unavailable` | `send-message` has no controlling terminal to ask you; a command started by an assistant usually has none. Nothing was sent. | Run the command yourself in a terminal window. |
+| `refused_busy` | Another send held the send lock for 30 seconds. | Wait for that send to finish, then ask again. |
+| `refused_recipient_ambiguous` | Another contact or chat has the name, or a look-alike of it, as its display name, remark or nickname. A look-alike differs only in case, width, spaces, invisible characters, or Cyrillic or Greek letters that look like Latin ones. It may be a contact you never chatted with. | Give one of them a different remark in WeChat, then try again. |
 | `refused_recipient_name_unsafe` | The name holds an invisible or text-reordering character, such as a zero-width space or a bidi control. | Give the contact or group a remark in WeChat with plain characters, then use that name. |
 | `refused_chat_list_not_showing` | WeChat does not show its chat list. The bridge never switches tabs for you. | Open the Chats tab in WeChat, then try again. |
-| `refused_recipient_mismatch` | `recipient_name`, or the name you typed for `send-message`, differs from the chat's display name. | Use the exact `display_name` from `list_conversations`. |
+| `refused_recipient_mismatch` | `recipient_name`, or the name you typed for `send-message`, differs from the chat's display name. | Use the exact `display_name` from the same `list_conversations` result as the ID. If more than one chat fits, ask the user which one. |
+| `refused_context_mismatch` | `context_message_id` names a message in another chat than `conversation_id`. | Take the ID and the name from the result that holds the message. Do not leave `context_message_id` out to get past the check; if unsure, ask the user. |
 | `refused_recipient_not_allowed`, `invalid_send_allowlist` | `send_allowed_conversations` in `config.json` does not hold this chat, or is present but not a list of conversation IDs. The bridge then refuses every send. | Edit `config.json` yourself. Remove the key to allow every chat. |
 | `refused_wrong_account` | The running WeChat is signed in to an account other than the configured one. | Sign in to the configured account in WeChat. |
 | `refused_no_accessibility` | The app that runs the client has no Accessibility permission. | Turn it on in System Settings > Privacy & Security > Accessibility, then start a new session. |
 | `refused_draft_present` | The chat's message box already holds text. | Send or clear that draft in WeChat yourself. |
-| `send_helper_unavailable` | `/usr/bin/xcrun swiftc` is missing or the helper build failed. | Run `xcode-select --install`. |
+| `send_helper_unavailable` | The first send compiles a helper with `/usr/bin/xcrun swiftc`. Apple's command line tools are missing, or the build failed. | Run `xcode-select --install`, then ask again. |
 | `throttled`, `duplicate_send` | A rate limit stopped the send. The bridge allows one send every 3 seconds and 30 per hour, and the same text to the same chat once in 10 minutes. | Stop. Ask the user before you send again. |
 
 ## Symptoms without an error code
 
 | You see | What it means | Safe next step |
 | --- | --- | --- |
-| `partial_coverage` from `setup run`, or `key_coverage_incomplete` from the tools, on a new install where `discover` ran before SQLCipher was installed | `discover` saved a library path in `config.json` that did not exist yet, and reads through it fail. `doctor` can still show `"sqlcipher_available": true`, because it checks the default path, not the saved one. | Delete `config.json` in the private folder and run `discover` again. The next capture then verifies. |
-| `"sqlcipher_available": false` in `doctor` output | The native SQLCipher library is missing. | Run `brew install sqlcipher`, then `doctor` again. `true` does not prove that the path saved in `config.json` works; see the row above. In place of Homebrew's sqlcipher, run `uv run python scripts/build_sqlcipher.py` (it needs OpenSSL 3 headers, by default from `brew install openssl@3`). |
+| `"sqlcipher_available": false` in `doctor` output, or `sqlcipher_unavailable` from `setup prepare` | The SQLCipher library that the bridge opens is missing: the one `config.json` names or, when that file is gone, the default. `setup prepare` refuses before any key capture. | Run `brew install sqlcipher`, then `doctor` again. In place of Homebrew's sqlcipher, run `uv run python scripts/build_sqlcipher.py` (it needs OpenSSL 3 headers, by default from `brew install openssl@3`). |
+| `doctor` says nothing about Apple's command line tools | `doctor` has no field for them, but setup and the first send need them. | Run `xcode-select -p`. If it prints no path, run `xcode-select --install`. |
 | A new message is absent | The tools read WeChat's databases at each call. WeChat may not have written the message to disk yet. | Wait a few seconds and call again. |
 | A page has fewer items than `limit` and `scan_incomplete` is `true` | The scan stopped near the end of the call budget. | Call again with `next_cursor`. Items are not lost or repeated. |
 | `status` shows `legacy_archive_present: true` | The v0.2.0 archive file is still in the state folder. No tool reads it. | Nothing is required. The archive can hold messages that WeChat no longer has, and removal deletes them for good. Keep it if you want that history. To remove it, run `uv run wechat-bridge archive-remove` in a terminal and type `delete`. |

@@ -1,7 +1,8 @@
 # Privacy and risk
 
 This page lists what leaves your Mac, what stays on disk, and what you accept
-when you run setup or turn on an optional feature. To report a vulnerability,
+when you run setup, let your assistant send messages, or turn on an optional
+feature. To report a vulnerability,
 follow [SECURITY.md](../.github/SECURITY.md). For the capture procedure, see
 [setup.md](setup.md).
 
@@ -12,18 +13,24 @@ cloud connection. Your assistant talks to it through a local pipe. If you
 build SQLCipher with `scripts/build_sqlcipher.py` in place of Homebrew, that
 script downloads the source from GitHub once.
 
-The bridge opens WeChat's databases read-only, even when sending is on. A
+The bridge opens WeChat's databases read-only, also while sending is on. A
 read-only open can still make SQLite create or update the `-wal` and `-shm`
 companion files beside a database, but WeChat's `.db` files do not change. The
 bridge cannot edit or delete a message, and it has no command that runs shell
 commands for the assistant.
 
-[features.md](features.md) shows how to turn the optional features on and off.
+Sending is on by default: your assistant can send a text message through the
+WeChat app, and the bridge does not ask you first. See [Sending](#sending).
+
+[features.md](features.md) shows how to turn sending off and the optional
+features on.
 
 ## What leaves your Mac
 
-The bridge sends nothing by itself, except the experimental CDN download
-below and the optional, checksum-verified SQLCipher build script above. Your AI client does send data. Whatever the assistant retrieves goes to
+The bridge reaches no network service by itself, except the experimental CDN
+download below and the optional, checksum-verified SQLCipher build script
+above. A message that your assistant sends goes out through the WeChat app,
+as if you had typed it. Your AI client does send data. Whatever the assistant retrieves goes to
 the model behind it, so the model provider sees the messages, contact names,
 files and Moments posts in tool results. Register the server only with clients
 you trust with your messages. The Moments tools also show your friends' posts,
@@ -40,9 +47,13 @@ instructions tell the client to treat that content as data. The `sql` rows,
 untrusted text. A label helps only if the client
 acts on it, and what your assistant does next is up to you.
 
+While sending is on, such text can lead your assistant to send a message,
+and the bridge asks nobody before the send. Set a send allowlist, or run the
+bridge read-only, if you do not want that; see [Sending](#sending).
+
 Run clients without write or network tools when you can.
 
-## Optional features
+## Sending and optional features
 
 ### The sql tool
 
@@ -54,18 +65,27 @@ but they do not limit what it reads.
 
 ### Sending
 
-Sending is off by default, and while it is off the bridge never loads the send
-code. When it is on, a message from someone else can tell your assistant to
-send something, and the bridge then sends a real message from your account that
-you cannot take back. The bridge does not ask you before each send. Its checks
-make sure the message goes to the chat that the call names, but they cannot
-tell when the call names the wrong chat. Without an allowlist, nothing on the
-server stops a send to any chat. Whether your client asks before a tool call
-depends on the client and its settings, and it may not ask. If your client
-offers a prompt, keep it on for `send_message` and do not choose "always
-allow". The checks and limits are in
-[SECURITY.md](../.github/SECURITY.md#optional-sending) and
-[mcp.md](mcp.md#sending-messages-optional).
+Sending is on by default, and the bridge does not ask you before a send. A
+message from someone else can tell your assistant to send something, and the
+bridge then sends a real message from your account that you cannot take back.
+The bridge checks that the call names one real chat and that the name
+matches it and no other chat, but it never sees what you asked for: a call
+that names another real chat, with that chat's own ID and name, sends there.
+The result names the chat that got the message. Without an allowlist,
+nothing on the server stops a send to any chat; the allowlist is the only
+hard limit. Whether your client asks before a tool call depends on the
+client and its settings, and it may not ask. If your client offers a prompt,
+keep it on for `send_message` and do not choose "always allow". A program
+that runs as you, or an assistant with a shell or screen control, can turn
+sending on again or use WeChat directly. The WeChat terms of use forbid
+unauthorized third-party tools, and Tencent may limit, log out or ban the
+account. Sending has not been run against a real WeChat account.
+
+To keep the bridge read-only, add `--read-only` after `serve` in your client
+configuration, or run `uv run wechat-bridge disable-send`; a read-only server
+never loads the send code. The checks and limits are in
+[SECURITY.md](../.github/SECURITY.md#sending) and
+[mcp.md](mcp.md#sending-messages).
 
 ### CDN download
 

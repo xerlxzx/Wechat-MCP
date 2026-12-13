@@ -134,7 +134,7 @@ the directory and clean it up by hand.
 
 ### Accessibility permission
 
-If you turned on the `reveal` helper or sending, macOS gave Accessibility
+If you turned on the `reveal` helper or used sending, macOS gave Accessibility
 permission to the app that ran it, for example your terminal. Remove that
 entry in System Settings > Privacy & Security > Accessibility if no other tool
 needs it.
@@ -162,7 +162,7 @@ If `pgrep` prints a process, quit the client that started it. Do not run
   a debugger. That copy is a full WeChat client. Like any client, it can
   write to the account folder and sync with WeChat's servers. Current versions
   delete it during recovery.
-- Anything that sending sent. If you turned sending on, messages went through
+- Anything that sending sent. Messages that the bridge sent went through
   WeChat itself and stay in the chats.
 - Whatever your assistant already received. A model that read messages in an
   earlier session keeps what it saw according to that client's own policy.

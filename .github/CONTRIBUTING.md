@@ -60,13 +60,17 @@ change should not add one. Match the style of the surrounding file by hand.
 A change that weakens one of these needs a discussion with the maintainers in
 an issue before you write code.
 
-1. **Read-only unless an opt-in switch is on.** Source databases are never
-   written. The bridge is read-only unless sending (`enable-send` and
-   `serve --enable-send`) or the experimental CDN download
-   (`enable-cdn-download`) is on. UI automation has its own switch
-   (`ui-automation on`). `enable-send` and `ui-automation on` need a typed
-   phrase in a terminal, and no tool result names a command that turns a
-   switch on. A default `serve` never loads the send code. The CDN download
+1. **Read-only, except sending and what the person turns on.** Source
+   databases are never written. Sending is on by default and asks nobody, so
+   the recipient checks, the allowlist, the rate limits and the window checks
+   must never weaken: a send goes only to the one chat that the ID names,
+   under a name that no other contact or chat shares, and only while the
+   window shows that name and kind. `serve --read-only` and `disable-send`
+   turn sending off, an unreadable switch file counts as off, and a
+   read-only `serve` never loads the send code. UI automation has its own switch (`ui-automation on`).
+   `enable-send` and `ui-automation on` need a typed phrase in a terminal,
+   and no tool result names a command that turns the CDN download or UI
+   automation on. The experimental CDN download (`enable-cdn-download`)
    stays off until a terminal command with a typed
    phrase turns it on, and its guards in `attachments/cdn.py` must not be
    weakened. No other code reaches a cloud endpoint. There is no
