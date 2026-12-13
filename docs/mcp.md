@@ -1227,7 +1227,9 @@ standard lists.
 - The third key is the key of 0.3, unchanged: a short table of Cyrillic and
   Greek letters, with capital `I`, the digit `1` and the bar written as `l`
   before the case is ignored. It keeps every pair that 0.3 counted, such as
-  `IAN` and `LAN`, or `Team 10` and `Team lo`.
+  `IAN` and `LAN`, or `Team 10` and `Team lo`. So a name with capital `I` and
+  the same name with capital `L` in its place make each other ambiguous, as
+  in 0.3.
 
 Small `i` and small `l` stay two letters, so `Mei` and `Mel` are two names. A
 mark over or under a letter stays a difference, so `Jose` and `José` are two
@@ -1250,8 +1252,10 @@ send is then refused.
 
 The bridge never retries a send. The send log counts each attempt. A refusal
 after WeChat came to the front also counts, whatever its code, because it
-moved the mouse and could mark a chat read. Both count toward the limit of one send every
-3 seconds (`throttled`) and 30 per hour (`throttled`). The same text to the
+moved the mouse and could mark a chat read. A call that an interrupt or an
+unexpected error ends after the chat was opened counts in the same way. All
+of them count toward the limit of one send every 3 seconds (`throttled`) and
+30 per hour (`throttled`). The same text to the
 same chat within 10 minutes returns `duplicate_send`; an attempt that ended
 in a refusal before the press does not count toward this rule, because
 nothing was pressed. The exception is a helper that fails at the press with

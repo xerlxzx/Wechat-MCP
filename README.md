@@ -24,8 +24,9 @@ you ask.
 >   Tencent could restrict the account. Read [Privacy and risk](docs/privacy.md)
 >   before setup.
 
-Status: experimental. Live reading was run read-only on a real account for a
-v0.4.0 release candidate. This release is verified on synthetic data only.
+Status: experimental. v0.4.0 as released is verified on synthetic data only.
+One earlier v0.4.0 build had a short read-only run of the read tools on a
+real account.
 Sending was tested with synthetic databases and a simulated WeChat window; it
 has not been run against a real WeChat account, and the helper program that
 works the WeChat window was compiled, not run.

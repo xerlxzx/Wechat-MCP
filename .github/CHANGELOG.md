@@ -106,8 +106,9 @@ helper program that works the WeChat window was compiled, not run.
   duplicate rule, the `unconfirmed` block and the window checks are the same
   as in 0.3.2.
 - Every refusal after the chat was opened in the WeChat window counts toward
-  the 3-second interval and the hourly limit, whatever its code. In 0.3.2
-  only codes that start with `refused_` counted.
+  the 3-second interval and the hourly limit, whatever its code, and so does
+  a call that an interrupt or an unexpected error ends after that point. In
+  0.3.2 only codes that start with `refused_` counted.
 - `wechat-bridge send-message` needs no flag. It keeps its question at the
   terminal and refuses with `send_disabled` after `disable-send`.
 - `status.read_only` is `false` and `read_only_exceptions` is `["send"]`
