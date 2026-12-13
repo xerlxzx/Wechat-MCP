@@ -510,6 +510,9 @@ WRAPPERS = {
 }
 
 
+PARSER_REFUSES = {'after 5,000 elements', 'under 40 levels', 'after a document type', 'in a root that never closes'}
+
+
 def put(world, username, local_type, payload: bytes, flag=0, local_id=1):
     table = 'Msg_' + hashlib.md5(username.encode()).hexdigest()
     write_sql(world, 'message/message_0.db', f"UPDATE {table} SET local_type={local_type}, message_content=X'{payload.hex()}', "
@@ -529,7 +532,14 @@ def test_a_text_that_an_xml_parser_reads_from_a_row_of_another_chat_is_no_proof(
     add_chat(world, 'fictional-frank', 'Frank Moss', [P, 'kept'])
     add_chat(world, 'fictional-gail', 'Gail Reed', ['placeholder'])
     put(world, 'fictional-gail', local_type, WRAPPERS[wrapper](xml).encode())
-    assert proofs(live)['Frank Moss'] == ('kept',)
+    if wrapper in PARSER_REFUSES:
+        # The project's XML parser refuses the row, so the bridge cannot know what the chat shows for it: it gives
+        # no proof text to any chat while the row is compared, and no send goes out.
+        with pytest.raises(BridgeError) as raised:
+            proofs(live)
+        assert raised.value.code in ('xml_structure_limit', 'xml_declaration_denied', 'malformed_xml')
+    else:
+        assert proofs(live)['Frank Moss'] == ('kept',)
 
 
 @pytest.mark.parametrize('ending', ['\r\n', '\r'])
@@ -712,7 +722,10 @@ def test_a_text_message_that_the_decoder_refuses_is_no_proof_itself(world, live)
 def test_a_large_payload_is_read_in_a_bounded_time(payload):
     """A member of a chat chooses the payload. About 1 MB of it must not hold the read for long."""
     started = time.monotonic()
-    stored_texts(payload)
+    try:
+        stored_texts(payload)
+    except BridgeError as error:       # a refusal is also an answer: no proof text while the row is compared
+        assert error.code in ('xml_structure_limit', 'xml_declaration_denied', 'malformed_xml', 'payload_too_large')
     assert time.monotonic() - started < 30
 
 
@@ -720,7 +733,7 @@ def test_what_a_payload_gives_as_texts():
     assert stored_texts(None) == () and stored_texts(b'') == () and stored_texts(b'abc') == ()
     found = stored_texts(b'<msg a="first value" b=\'second value\'><t> padded text </t><c><![CDATA[inside <b> cdata]]></c>'
                          b'<e>fish &amp; chips</e></msg>')
-    for text in ('first value', 'second value', ' padded text ', 'padded text', 'inside <b> cdata', 'fish &amp; chips', 'fish & chips'):
+    for text in ('first value', 'second value', ' padded text ', 'padded text', 'inside <b> cdata', 'fish & chips'):
         assert text in found, text
     assert 'sender-name:\nthe words' in stored_texts(b'sender-name:\nthe words') and 'the words' in stored_texts(b'sender-name:\nthe words')
     assert 'word\ufffd one' in stored_texts(b'word\xff one') and 'word one' in stored_texts(b'word\xff one')
@@ -732,26 +745,34 @@ def test_what_a_payload_gives_as_texts():
     assert 'text after it' in stored_texts(b'<a b="x > y">text after it</a>')
 
 
-def test_markup_that_no_parser_accepts_still_gives_its_parts():
-    """After a comment that never ends, a parser reads nothing. The parts are still found by their marks."""
-    assert 'the inner words' in stored_texts(b'<!-- <![CDATA[the inner words]]>')
-    assert 'the inner words' in stored_texts(b'<!-- a="the inner words"') and 'the inner words' in stored_texts(b"<!-- a='the inner words'")
-    assert 'the inner words' in stored_texts(b'<!-- <a b="x > y">the inner words</a>')
-    assert 'one > two' in stored_texts(b'<!-- <t>one > two</t>')
-    assert 'the inner words' in stored_texts(b'<1>the inner words<2>')
+@pytest.mark.parametrize('payload', [b'<!-- <![CDATA[the inner words]]>', b'<!-- a="the inner words"', b'<!-- <a b="x > y">the inner words</a>',
+                                     b'<t>all <b>of</b> it', b'<msg><title>the inner words</msg>', b'<a>&nbsp</a><b>&#0;</b>'])
+def test_markup_that_the_parser_refuses_stops_the_proof_texts(payload):
+    """The bridge cannot know what a chat shows for markup that the project's XML parser refuses. So it gives no
+    proof text while such a row is compared, and no send goes out."""
+    with pytest.raises(BridgeError) as raised:
+        stored_texts(payload)
+    assert raised.value.code == 'malformed_xml'
 
 
-def test_what_the_one_pass_reader_gives_for_markup():
+def test_what_the_parser_reads_from_markup():
     assert 'two parts' in stored_texts(b'<t>two <!-- c -->parts</t>') and 'two parts' in stored_texts(b'<t>two <![CDATA[parts]]></t>')
-    assert 'all of it' in stored_texts(b'<t>all <b>of</b> it</t>') and 'all of it' in stored_texts(b'<t>all <b>of</b> it')
+    assert 'two parts' in stored_texts(b'<t>two <?pi x?>parts</t>')
+    assert 'all of it' in stored_texts(b'<t>all <b>of</b> it</t>')
     assert 'a < b & c' in stored_texts(b'<t>a &lt; <![CDATA[b & c]]></t>')
     assert 'a < b &amp; c' in stored_texts(b'<t>a &lt; <![CDATA[b &amp; c]]></t>')       # CDATA keeps its "&amp;" as it is
     assert 'one two' in stored_texts(b'<t a="one\ntwo"/>') and 'one two' in stored_texts(b'<t a="one\r\ntwo"/>')
     assert 'one\ntwo' in stored_texts(b'<t>one\r\ntwo</t>') and 'one\ntwo' in stored_texts(b'<t>one\rtwo</t>')
     assert 'the value' in stored_texts(b'<t a = "the value"/>') and 'the value' in stored_texts(b"<t a\n=\n'the value'/>")
-    pieces = b''.join(b'<b>%d</b>' % n for n in range(10, 10 + 64))
-    assert ''.join(str(n) for n in range(10, 74)) in stored_texts(b'<t>' + pieces + b'</t>')              # 64 pieces: joined
-    assert ''.join(str(n) for n in range(10, 75)) not in stored_texts(b'<t>' + pieces + b'<b>74</b></t>')   # known limit: 65
+    pieces = b''.join(b'<b>%d</b>' % n for n in range(10, 10 + 100))
+    assert ''.join(str(n) for n in range(10, 110)) in stored_texts(b'<t>' + pieces + b'</t>')        # no limit on the pieces
+    # Notices that WeChat itself stores: several elements, a bare "&", a lone "<", an XML declaration after a line.
+    assert 'a & b < c' in stored_texts(b'<a>x</a> a & b < c <b>y</b>')
+    assert 'the title' in stored_texts(b'fictional-sender:\n<?xml version="1.0"?>\n<msg><title>the title</title></msg>')
+    assert 'caf\u00e9 au lait' in stored_texts(b'<t>caf&eacute; au lait</t>')                    # an HTML name is text
+    assert 'a <b> c d' in stored_texts(b'<t><![CDATA[a <b> c d]]></t>')                         # a lone tag in a text
+    assert 'a < b & c' in stored_texts(b'<t><![CDATA[a < b & c]]></t>')                      # valid markup is read as it is
+    assert 'a < b & c' in stored_texts(b'<t><![CDATA[a < b & c]]></t> & more')                # also when a repair is needed
 
 
 def test_known_limit_how_deep_markup_inside_a_text_is_read():
