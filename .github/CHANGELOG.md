@@ -194,6 +194,27 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   where the build does not read `.gitignore`. `scripts/check_sdist.py` builds
   the source distribution and the wheel and fails when one of them holds a
   file that git does not track.
+- The README is a short overview: requirements, risks, a privacy summary and
+  links. The install, connect, command and feature details moved to
+  `docs/install.md`, `docs/cli.md`, `docs/features.md` and `docs/privacy.md`.
+  `docs/install.md` is the one install guide, with a shorter agent prompt and
+  one section that states what a key capture does.
+- The documentation states that the bridge does not ask before a
+  `send_message` call or a CDN download, and that no client permission prompt
+  is verified. A call that names another chat, with that chat's valid ID and
+  display name, passes every server check unless an allowlist is set, and the
+  send result does not name the chat. The send checks are the same as in
+  0.3.2.
+- `docs/compatibility.md` has a test status section. 0.4.0 is verified on
+  synthetic data only. Sending, the CDN download, the offspace fetch and the
+  helper that opens WeChat have never run on a real account.
+- Known limits of setup, unchanged from 0.3.2, with their workarounds in
+  `docs/troubleshooting.md`: `discover` stops when more than one account
+  folder exists, and no option selects one; a SQLCipher path that `discover`
+  saved before SQLCipher was installed stays in `config.json`, and each key
+  capture then ends with `partial_coverage`; `doctor` checks the default
+  SQLCipher path, not the saved one, and does not check the Apple developer
+  tools that `setup prepare` needs.
 
 ### Fixed
 
