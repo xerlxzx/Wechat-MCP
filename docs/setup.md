@@ -355,7 +355,7 @@ automatically. Both forms exit 2.
 | `status: setup_sign_failed` | `setup run` | `codesign` could not sign or verify the copy. Recovery deleted the copy, and the installed app is unchanged. Stop and report. Do not retry. |
 | `status: setup_entitlements_mismatch` | `setup run` | The copy's entitlements changed when it was signed, or `codesign` could not read them. Capture did not start. Recovery deleted the copy. Stop and report. Do not retry. |
 | `unsupported_build` | Every tool, `search`, `inspect-schema` | See [When to run setup](#when-to-run-setup). Do not retry setup. |
-| `status: partial_coverage` | `setup run` | Some required databases lack a verified key. Existing keys stay. Run `verify-keys`, then `setup prepare` and `setup run` once more. If it repeats, stop and report. |
+| `status: partial_coverage` | `setup run` | Some required databases lack a verified key. Existing keys stay. Run `verify-keys`, then `setup prepare` and `setup run` once more. If `discover` ran before SQLCipher was installed, first delete `config.json` and run `discover` again ([troubleshooting](troubleshooting.md)). If it repeats, stop and report. |
 | `status: capture_timeout` | `setup run` | 150 s passed with no keys. Ask the person to confirm any login prompt in the WeChat window. Prepare and run again. |
 | `status: capture_process_ended` | `setup run` | The copy exited or crashed before it yielded keys. Prepare and run again once. If it repeats, stop and report. |
 | `status: debug_launch_failed` | `setup run` | LLDB could not start the signed copy. Existing keys stay. Prepare and run again once. If it repeats, stop and report. |

@@ -25,7 +25,8 @@ Two cases stop setup in v0.4.0:
   details.
 - This Mac user has more than one WeChat account folder. `discover` stops with
   `account_selection_required`, and v0.4.0 has no command or option to choose
-  one.
+  one. [Troubleshooting](troubleshooting.md) has a stopgap that writes the
+  configuration by hand.
 
 ## What you agree to
 

@@ -87,7 +87,7 @@ each word.
 
 | You see | What it means | Safe next step |
 | --- | --- | --- |
-| `account_selection_required` | More than one WeChat account folder has a `db_storage` directory under this Mac user's WeChat data. `discover` picks the account itself and accepts exactly one. v0.4.0 has no command or option to choose between several accounts. | Stop and report. Setup needs one signed-in WeChat account on this Mac user. |
+| `account_selection_required` | More than one WeChat account folder has a `db_storage` directory under this Mac user's WeChat data. `discover` picks the account itself and accepts exactly one. v0.4.0 has no command or option to choose between several accounts. | Stop and report, or use this stopgap: write `config.json` by hand in the private folder (`~/Library/Application Support/WechatBridge`, folder mode 0700, file mode 0600) with `{"version": 1, "account_root": "<absolute path of the account folder to use>", "sqlcipher_library": "<absolute path of libsqlcipher.dylib>"}`. The account folders are under `~/Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files`; Homebrew's library is `/opt/homebrew/opt/sqlcipher/lib/libsqlcipher.dylib`. Then `discover` exits 0 and `verify-keys` reaches `setup_required`. |
 | `source_not_found` | No WeChat account directory exists on this Mac. | Sign in to WeChat once, then run `discover`. |
 | `required_source_missing` (in `issues`) | WeChat has not created a required database for this account. | Stop and report. Opening WeChat and loading your chats may create the files, after which `discover` can run again. |
 | `source_inventory_limit` | More than 4096 entries sit under `db_storage`. The walk stops at that limit. | Stop and report. The limit is in `source/discovery.py`. |
@@ -195,7 +195,8 @@ WeChat.
 
 | You see | What it means | Safe next step |
 | --- | --- | --- |
-| `"sqlcipher_available": false` in `doctor` output | The native SQLCipher library is missing. | Run `brew install sqlcipher`, then `doctor` again. In place of Homebrew's sqlcipher, run `uv run python scripts/build_sqlcipher.py` (it needs OpenSSL 3 headers, by default from `brew install openssl@3`). |
+| `partial_coverage` from `setup run`, or `key_coverage_incomplete` from the tools, on a new install where `discover` ran before SQLCipher was installed | `discover` saved a library path in `config.json` that did not exist yet, and reads through it fail. `doctor` can still show `"sqlcipher_available": true`, because it checks the default path, not the saved one. | Delete `config.json` in the private folder and run `discover` again. The next capture then verifies. |
+| `"sqlcipher_available": false` in `doctor` output | The native SQLCipher library is missing. | Run `brew install sqlcipher`, then `doctor` again. `true` does not prove that the path saved in `config.json` works; see the row above. In place of Homebrew's sqlcipher, run `uv run python scripts/build_sqlcipher.py` (it needs OpenSSL 3 headers, by default from `brew install openssl@3`). |
 | A new message is absent | The tools read WeChat's databases at each call. WeChat may not have written the message to disk yet. | Wait a few seconds and call again. |
 | A page has fewer items than `limit` and `scan_incomplete` is `true` | The scan stopped near the end of the call budget. | Call again with `next_cursor`. Items are not lost or repeated. |
 | `status` shows `legacy_archive_present: true` | The v0.2.0 archive file is still in the state folder. No tool reads it. | Nothing is required. The archive can hold messages that WeChat no longer has, and removal deletes them for good. Keep it if you want that history. To remove it, run `uv run wechat-bridge archive-remove` in a terminal and type `delete`. |
