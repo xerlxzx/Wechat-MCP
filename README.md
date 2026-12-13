@@ -93,12 +93,15 @@ checks sends at once.
   into a send.
 - Without a send allowlist, your assistant can send to any chat. The
   allowlist in `config.json` is the only hard limit on where a message can
-  go.
+  go; [Allowlist](docs/mcp.md#allowlist) shows how to set it.
 - The WeChat terms of use forbid unauthorized third-party tools. Tencent may
   limit, log out or ban the account.
 
-If you do not want that, set an allowlist with the chats you accept, or keep
-the bridge read-only: add `--read-only` after `serve` in your client
+After an upgrade from 0.3, an existing client configuration that runs
+`serve` gets the send tool with no further step. Read-only mode and the
+allowlist are the two controls you have. If you do not want an assistant to
+send on its own, set an allowlist with the chats you accept, or keep the
+bridge read-only: add `--read-only` after `serve` in your client
 configuration, or run `uv run wechat-bridge disable-send`. Details, limits
 and error codes: [Sending messages](docs/mcp.md#sending-messages).
 

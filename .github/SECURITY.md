@@ -167,7 +167,8 @@ Sending is on by default. `serve` registers `send_message` unless it runs with
 `--read-only` or sending is off in the state folder. `disable-send` writes the
 switch file with `"enabled": false`; a server that is already running then
 refuses each send, and `serve` lists no send tool. A switch file that cannot
-be read as the switch, or a state folder that cannot be read, counts as off.
+be read as the switch, a switch path that is not a regular file (a link, a
+folder, a pipe), or a state folder that cannot be read, counts as off.
 `enable-send` turns sending on again after a typed phrase in a terminal. A
 read-only server never loads the send code. The switch is a 0600 file in the
 private folder. A program that runs as the user can still write it or delete
@@ -206,7 +207,8 @@ The checks of every send, in the order of
   Send is pressed.
 
 After the lock wait, before the text is written and right before Send is
-pressed, the bridge checks again that the client still waits for the call,
+pressed, the bridge reads the recipient from the databases again and then
+checks that the client still waits for the call,
 that sending is still on, that the allowlist still holds the chat, and that
 the chat still resolves to the same unique name and kind. A refusal at the
 last check takes the text back out of the chat and leaves the chat unblocked.
@@ -245,10 +247,22 @@ not vulnerabilities:
 - The window match: the helper matches the WeChat window by display name
   and the group or direct label only. The databases, not the window, prove
   which conversation the ID names. A second chat with the same name that
-  WeChat shows and the databases do not hold yet cannot be ruled out.
+  WeChat shows and the databases do not hold yet cannot be ruled out. A
+  group with no stored name, which WeChat shows under a computed title equal
+  to the target group's name, is not counted as a second holder of the name.
+  This was not checked against WeChat.
+- No allowlist by default: a missing `send_allowed_conversations` key means
+  every chat can be reached. Within the rate limits, an assistant that
+  follows injected text can send up to 30 messages of up to 2000 characters
+  in an hour, to any chat.
+- A late cancel: a client cancel that arrives after the last check does not
+  stop the press. The message may be sent and the client gets no result.
+  Only the 10-minute duplicate rule (same text, same chat) blocks a retry.
 
-To keep an assistant from sending on its own, set an allowlist with the few
-chats you accept, or run the bridge read-only.
+Read-only mode and the allowlist are the two controls a person has. To keep
+an assistant from sending on its own, set an allowlist with the few chats you
+accept (the key `send_allowed_conversations` in `config.json`; see
+[docs/mcp.md](../docs/mcp.md#allowlist)), or run the bridge read-only.
 
 The result of a send names the chat that got the message
 (`conversation_id` and `recipient`, marked `content_trust:

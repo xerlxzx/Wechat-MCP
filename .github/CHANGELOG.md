@@ -22,11 +22,11 @@ helper program that works the WeChat window was compiled, not run.
 
 ### Upgrading from 0.3.2
 
-- `serve` lists `send_message` unless the server runs in read-only mode. A
-  client configuration that starts plain `wechat-bridge serve`, without
-  `--enable-send`, gets the send tool after the upgrade, and the assistant
-  can send without asking anyone. To stay read-only, start the server with
-  `serve --read-only`, or run `wechat-bridge disable-send` once.
+- `serve` lists `send_message` unless the server runs in read-only mode. An
+  existing client configuration that runs `serve` gets the send tool after
+  the upgrade with no further step, and the assistant can send without
+  asking anyone. For the old behaviour, run `wechat-bridge disable-send`
+  once, or add `--read-only` after `serve`.
 - Switch files written by 0.3.x keep their meaning: after `disable-send` the
   bridge stays read-only, and after `enable-send` sending stays on.
 - `serve --enable-send` and `send-message --enable-send` are accepted and
@@ -53,8 +53,9 @@ helper program that works the WeChat window was compiled, not run.
   `content_trust: "untrusted_external"`, so the assistant can tell the user
   which chat got the message.
 - After the wait for the send lock, again before the text is written into
-  the chat and again right before Send is pressed, the bridge checks that the
-  client still waits for the call, that sending is still on, that the
+  the chat and again right before Send is pressed, the bridge reads the
+  recipient from the databases and then checks that the client still waits
+  for the call, that sending is still on, that the
   allowlist still holds the chat and that the chat still resolves to the same
   unique name and kind. A cancelled call returns `send_cancelled`, and a
   changed chat `refused_state_changed`. A refusal right before the press
@@ -67,7 +68,8 @@ helper program that works the WeChat window was compiled, not run.
   send-message`, also in a server that is already running; `enable-send` (a
   typed phrase in a terminal) turns it on again, and a server that started
   without the tool needs a restart. A switch file or state folder that
-  cannot be read counts as off. Any program that runs as the same user can
+  cannot be read, or a switch path that is not a regular file (a link, a
+  folder, a pipe), counts as off (`switch_unreadable`). Any program that runs as the same user can
   delete the switch file, and no file means on.
 - No person is asked before a send of the `send_message` tool. The bridge
   checks that the ID names one chat, that the name matches it exactly and no
@@ -75,9 +77,15 @@ helper program that works the WeChat window was compiled, not run.
   shows that chat. It never sees the user's words: a call that names another
   real chat with that chat's own ID and display name sends there. The
   allowlist (`send_allowed_conversations` in `config.json`) is the only hard
-  bound on the recipient. The text rules, the rate limits, the duplicate
-  rule, the `unconfirmed` block and the window checks are the same as in
-  0.3.2.
+  bound on the recipient, and no allowlist exists by default: within the
+  rate limits, an assistant that follows injected text can send up to 30
+  messages of up to 2000 characters in an hour to any chat. A client cancel
+  that arrives after the last check does not stop the press. The text
+  rules, the rate limits, the duplicate rule, the `unconfirmed` block and the
+  window checks are the same as in 0.3.2.
+- Every refusal after the chat was opened in the WeChat window counts toward
+  the 3-second interval and the hourly limit, whatever its code. In 0.3.2
+  only codes that start with `refused_` counted.
 - `wechat-bridge send-message` needs no flag. It keeps its question at the
   terminal and refuses with `send_disabled` after `disable-send`.
 - `status.read_only` is `false` and `read_only_exceptions` is `["send"]`
@@ -307,7 +315,8 @@ helper program that works the WeChat window was compiled, not run.
 
 - A `config.json` that names a SQLCipher library file that no longer exists
   does not stop reading: the bridge uses the default library when the saved
-  one is gone and the default one exists. Before, each key capture on such an install ended with
+  one is gone and the default one exists. It switches to the default
+  location without a question. Before, each key capture on such an install ended with
   `partial_coverage`.
 - `doctor` reports `sqlcipher_available` for the library that the bridge
   will open, not for the default path. `setup prepare` refuses with

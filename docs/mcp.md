@@ -1168,9 +1168,12 @@ After that, the bridge checks in this order and stops at the first failure:
    more than 30 seconds for the lock returns `refused_busy`. Under the lock:
    the block list, one send every 3 seconds, 30 per hour, and the same text
    to the same chat at most once in 10 minutes.
-6. A re-check: the call is still wanted (the client did not cancel it or
+6. A re-check. The bridge first reads the recipient from the databases
+   again, then looks at the rest, so that those answers are fresh after the
+   read: the call is still wanted (the client did not cancel it or
    disconnect), sending is still on, the allowlist still holds the
-   conversation, and it still resolves to the same unique name and kind.
+   conversation, and the conversation still resolves to the same unique name
+   and kind.
 7. Accessibility permission, exactly one running WeChat, and that WeChat
    holds the configured account's databases open (checked with
    `/usr/sbin/lsof`).
@@ -1210,8 +1213,8 @@ send is then refused.
 ### Limits, duplicates and cancelled calls
 
 The bridge never retries a send. The send log counts each attempt. A refusal
-after WeChat came to the front also counts, because it moved the mouse and
-could mark a chat read. Both count toward the limit of one send every
+after WeChat came to the front also counts, whatever its code, because it
+moved the mouse and could mark a chat read. Both count toward the limit of one send every
 3 seconds (`throttled`) and 30 per hour (`throttled`). The same text to the
 same chat within 10 minutes returns `duplicate_send`; an attempt that ended
 in a refusal before the press does not count toward this rule, because
@@ -1219,8 +1222,10 @@ nothing was pressed.
 
 When the MCP client cancels the call or closes its connection, the bridge
 stops at the next re-check (steps 6, 9 and 10) and returns `send_cancelled`;
-nothing more is written or pressed. A cancel that arrives after the press
-does not take the message back.
+nothing more is written or pressed. A cancel that arrives after the last
+re-check does not stop the press: the message may go out while the client
+gets no result. Only the duplicate rule (same text, same chat, 10 minutes)
+blocks a retry of it.
 
 ### What the recipient checks do not do
 
@@ -1280,8 +1285,9 @@ There are two ways to turn sending off:
 
 The switch file has three states. With no file, sending is on (the default).
 A valid file means what its `enabled` value says. Any other file (unreadable,
-malformed, another version, a symlink, or wrong permissions), or a state
-directory that cannot be searched, counts as off, so a damaged file never
+malformed, another version, or wrong permissions), a switch path that is not
+a regular file (a symlink, a folder, a pipe), or a state directory that
+cannot be searched counts as off (`switch_unreadable`), so a damaged file never
 turns sending on. A switch file written by 0.3.x keeps its meaning:
 `enable-send` wrote on, `disable-send` wrote off.
 
@@ -1393,8 +1399,16 @@ helper again.
   account check. Every send test uses synthetic databases and a stand-in for
   the WeChat window and the helper. The helper was compiled for this
   release; it was not run.
+- No allowlist exists by default. Without the `send_allowed_conversations`
+  key every chat can be reached, so an assistant that follows injected text
+  can send up to 30 messages of up to 2000 characters in an hour, to any
+  chat. Read-only mode and the allowlist are the two controls a person has;
+  see [Allowlist](#allowlist) and [Read-only mode](#read-only-mode).
 - No MCP client's permission prompt for `send_message` has been verified.
   A prompt depends on the client and its settings.
+- A client cancel that arrives after the last re-check does not stop the
+  press. The message may be sent while the client gets no result. Only the
+  10-minute duplicate rule (same text, same chat) blocks a retry.
 - A call that names another real chat, with that chat's own ID and display
   name, passes every check. Only the allowlist limits it (see
   [What the recipient checks do not do](#what-the-recipient-checks-do-not-do)).
@@ -1404,7 +1418,10 @@ helper again.
 - The helper matches the WeChat window by display name and the group or
   direct label only. The databases, not the window, prove which conversation
   the ID names. A second chat with the same name that WeChat shows and the
-  databases do not hold yet cannot be ruled out.
+  databases do not hold yet cannot be ruled out. A group with no stored name,
+  which WeChat shows under a title it computes, is not counted as a second
+  holder of a name, even when that title equals the target group's name.
+  This case was not checked against WeChat.
 - The helper finds the open chat by its title label in WeChat's Accessibility
   tree. If your WeChat build hides that label, the helper refuses every send.
 - A send brings WeChat to the front and moves the mouse. Keys you type in
