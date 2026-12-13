@@ -16,6 +16,7 @@ The switch is not a security boundary against a process that runs as the same ma
 can write or remove the file.
 """
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -72,11 +73,13 @@ def send_state(state_dir: Path | None) -> str:
         return "unreadable"
     path = Path(state_dir) / SEND_STATE_FILE
     try:
-        os.lstat(path)   # lstat: a dangling link is a file here, and a folder that cannot be searched is an error
+        info = os.lstat(path)   # lstat: a dangling link is a file here, and a folder that cannot be searched is an error
     except FileNotFoundError:
         return "default"
     except OSError:
         return "unreadable"
+    if not stat.S_ISREG(info.st_mode):
+        return "unreadable"   # a link, a folder or a pipe; a pipe would also block the read
     try:
         state = read_private_json(path)
     except (BridgeError, OSError):

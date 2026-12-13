@@ -68,6 +68,22 @@ def test_a_switch_file_written_by_0_3_keeps_its_meaning(state, written, expected
     assert (send_state(state), send_allowed(state)) == expected
 
 
+def test_a_switch_path_that_is_not_a_regular_file_is_off_and_does_not_block(tmp_path):
+    """A pipe at the switch path would block a plain read for ever. A folder or a pipe there is read as off."""
+    import os
+    import threading
+    from wechat_bridge.core.switches import SEND_STATE_FILE, send_allowed, send_state
+    for make in (os.mkfifo, os.mkdir):
+        state_dir = tmp_path / make.__name__
+        state_dir.mkdir(mode=0o700)
+        make(state_dir / SEND_STATE_FILE, 0o600)
+        seen = []
+        reader = threading.Thread(target=lambda: seen.append((send_state(state_dir), send_allowed(state_dir))), daemon=True)
+        reader.start()
+        reader.join(5)
+        assert seen == [('unreadable', False)]
+
+
 def test_a_state_folder_that_cannot_be_searched_is_off(state):
     """No answer about the switch file is not the same as no switch file."""
     state.mkdir(mode=0o700)

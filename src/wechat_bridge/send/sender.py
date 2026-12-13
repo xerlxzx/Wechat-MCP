@@ -47,7 +47,6 @@ UI_REFUSALS = {
     "helper_unavailable": "send_helper_unavailable",
     "helper_untrusted": "send_helper_untrusted",
 }
-WITHDRAWN = ("send_cancelled", "send_disabled")   # reasons to stop after the chat was opened; counted like a refusal
 SENT = {"state": "sent", "evidence": "window_shows_message", "next_action": "none"}
 UNCONFIRMED = {"state": "unconfirmed", "blocked": True, "next_action": "ask_user",
                "note": ("The message may or may not have been sent. Do not resend. Ask the user to check the chat in "
@@ -186,11 +185,13 @@ class Sender:
         """Before the first window step, before the text is written and before Send is pressed: the call is still
         wanted, sending is still on, the allowlist still holds the conversation and it still resolves to the same
         unique name and kind."""
+        # The database read comes first: it can wait behind a read call, and the other three must be fresh after it.
+        resolved = self._resolved(target.conversation_id)
         if self.abandoned():
             raise BridgeError("send_cancelled")
         self.check_enabled()
         self.check_allowlist(target.conversation_id)
-        if self._resolved(target.conversation_id) != (target.name, target.kind):
+        if resolved != (target.name, target.kind):
             raise BridgeError("refused_state_changed")
 
     def _state(self, pid) -> WindowState:
@@ -217,9 +218,8 @@ class Sender:
             raise BridgeError(ui_refusal(error.code)) from None
         try:
             return self._after_open(target, pid)
-        except BridgeError as error:
-            if error.code.startswith("refused_") or error.code in WITHDRAWN:
-                self._note_refused(conversation_id)   # opening the chat already touched WeChat (it marks the chat read)
+        except BridgeError:
+            self._note_refused(conversation_id)   # opening the chat already touched WeChat (it marks the chat read)
             raise
 
     def _note_refused(self, conversation_id):

@@ -26,7 +26,7 @@ class World:
         self.chats = {ALICE: Recipient('Alice', 'direct', 1), BOB: Recipient('Bob', 'direct', 1)}
         self.messages = {IN_ALICE: ALICE, IN_BOB: BOB}
         self.allowed, self.enabled, self.gone, self.time = None, True, False, 1000.0
-        self.resolved, self.held, self.on_lock = [], 0, None
+        self.resolved, self.held, self.on_lock, self.on_resolve = [], 0, None, {}
         self.driver = Fake()
         ticks = iter(range(10 ** 6))   # the sender's own clock moves at each look, so its waits end
         self.log = SendLog(tmp_path, KEY, clock=lambda: self.time)
@@ -37,6 +37,8 @@ class World:
 
     def resolve(self, conversation_id):
         self.resolved.append(conversation_id)
+        if len(self.resolved) in self.on_resolve:
+            self.on_resolve[len(self.resolved)]()   # what happens while this read waits for the databases
         if conversation_id not in self.chats:
             raise BridgeError('conversation_not_found')
         return self.chats[conversation_id]
@@ -306,8 +308,7 @@ def test_a_change_while_the_chat_opens_writes_nothing(tmp_path, change, expected
     assert code(world.send) == expected
     assert world.driver.calls == ['pid', 'activate', 'open'] and world.driver.composer == ''
     assert world.log.blocks() == {}
-    counted = expected.startswith('refused_') or expected in ('send_cancelled', 'send_disabled')
-    assert [e['event'] for e in events(world.log)] == (['refused'] if counted else [])   # the chat was opened
+    assert [e['event'] for e in events(world.log)] == ['refused']     # the chat was opened: every refusal counts
 
 
 @pytest.mark.parametrize('change, expected', LATE_CHANGES)
@@ -333,6 +334,19 @@ def test_a_change_after_the_text_is_written_presses_nothing(tmp_path, change, ex
     world.chats[ALICE] = Recipient('Alice', 'direct', 1)
     world.time += 5
     assert world.send()['state'] == 'sent'
+
+
+@pytest.mark.parametrize('change, expected', [(cancel, 'send_cancelled'), (turn_off, 'send_disabled'),
+                                              (empty_allowlist, 'refused_recipient_not_allowed')])
+@pytest.mark.parametrize('read, calls', [(2, []), (3, ['pid', 'activate', 'open']),
+                                         (4, ['pid', 'activate', 'open', 'set:hello', 'clear'])])
+def test_a_change_during_the_database_read_of_a_check_is_seen_by_that_check(tmp_path, change, expected, read, calls):
+    """The read of the recipient can wait behind another reader. The switch, the allowlist and the caller are
+    looked at after it, so a change in that time stops the send at this check and not at the next one."""
+    world = World(tmp_path)
+    world.on_resolve[read] = lambda: change(world)
+    assert code(world.send) == expected
+    assert world.driver.calls == calls and world.driver.bubbles == ['older'] and world.log.blocks() == {}
 
 
 def test_the_recipient_is_read_again_before_each_window_step(tmp_path):
