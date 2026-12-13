@@ -546,8 +546,13 @@ def test_a_payload_that_is_too_large_for_the_decoder_still_counts_against_a_proo
     from compression import zstd
     add_chat(world, 'fictional-frank', 'Frank Moss', [P, 'kept'])
     add_chat(world, 'fictional-gail', 'Gail Reed', ['placeholder'])
-    xml = f'<msg><appmsg><title>{P}</title><des>{"x" * (1 << 20)}</des></appmsg></msg>'.encode()
-    put(world, 'fictional-gail', LINK, zstd.compress(xml) if flag else xml, flag)
+    import random
+    chance = random.Random(4)
+    filler = ' '.join(''.join(chance.choice('abcdefghijklmnopqrstuvwxyz') for _ in range(chance.randint(2, 9))) for _ in range(190_000))
+    xml = f'<msg><appmsg><des>{filler}</des><title>{P}</title></appmsg></msg>'.encode()
+    stored = zstd.compress(xml) if flag else xml
+    assert len(xml) > 1 << 20 and (not flag or P.encode() not in stored)      # the compressed row does not show the words
+    put(world, 'fictional-gail', LINK, stored, flag)
     assert proofs(live)['Frank Moss'] == ('kept',)
 
 
@@ -679,6 +684,7 @@ def test_what_the_one_pass_reader_gives_for_markup():
     assert 'two parts' in stored_texts(b'<t>two <!-- c -->parts</t>') and 'two parts' in stored_texts(b'<t>two <![CDATA[parts]]></t>')
     assert 'all of it' in stored_texts(b'<t>all <b>of</b> it</t>') and 'all of it' in stored_texts(b'<t>all <b>of</b> it')
     assert 'a < b & c' in stored_texts(b'<t>a &lt; <![CDATA[b & c]]></t>')
+    assert 'a < b &amp; c' in stored_texts(b'<t>a &lt; <![CDATA[b &amp; c]]></t>')       # CDATA keeps its "&amp;" as it is
     assert 'one two' in stored_texts(b'<t a="one\ntwo"/>') and 'one two' in stored_texts(b'<t a="one\r\ntwo"/>')
     assert 'one\ntwo' in stored_texts(b'<t>one\r\ntwo</t>') and 'one\ntwo' in stored_texts(b'<t>one\rtwo</t>')
     assert 'the value' in stored_texts(b'<t a = "the value"/>') and 'the value' in stored_texts(b"<t a\n=\n'the value'/>")

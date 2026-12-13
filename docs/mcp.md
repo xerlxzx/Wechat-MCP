@@ -1588,8 +1588,9 @@ helper again.
     write the text and press Send each scroll it to its end first (steps 8
     to 10). On 13 December 2026 a test build of the helper did that on
     chats without unread messages, also after a chat was scrolled up. It
-    has not run on a chat with unread messages. A wheel step that WeChat
-    ignores looks the same as the end of the chat.
+    has not run on a chat with unread messages, and not with the reversed
+    ("natural") scroll direction of macOS. A wheel step that WeChat ignores
+    looks the same as the end of the chat.
   - The comparison covers the conversations that the databases list as a
     chat or a group. A message table with no such entry is not compared.
     A message whose stored time is not valid counts as the oldest, so it is
