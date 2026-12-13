@@ -1216,7 +1216,10 @@ After that, the bridge checks in this order and stops at the first failure:
 10. The re-check of step 6 again, then the helper checks chat, kind, a proof
     text and the text once more and clicks Send. A refusal at this point
     takes the text back out of the message box, closes the attempt as
-    refused and leaves no block.
+    refused and leaves no block. The text comes out only while the named
+    chat is still the open chat. When the window changed to another chat,
+    the bridge does not touch that chat, and the text stays as a draft in
+    the named chat.
 11. For up to 3 seconds the bridge looks for the new message in the chat:
     `sent` when the window shows it, `unconfirmed` when it does not.
 
@@ -1501,14 +1504,18 @@ helper again.
   with `refused_chat_unverified`. A taller window shows more messages.
 - The proof texts cost time on a large account. The first send after the
   server starts reads the newest messages of every conversation. On synthetic
-  accounts that read took about 1 second with 500 conversations, 5 to 9
-  seconds with 2,000 and about 12 seconds with 5,000. After that, when a
-  message database has changed, the bridge reads a checksum of the compared
-  messages of every conversation and reads again only the conversations
-  whose messages changed. One such read took 0.05 seconds, 0.3 seconds and 1
-  second on the three accounts, and one send makes up to four of them. The
-  `wechat-bridge send` command starts a new process, so each run pays for
-  the first read.
+  accounts with 60 messages in each conversation, that read took about 1
+  second with 500 conversations, 5 to 19 seconds with 2,000 and 12 to 27
+  seconds with 5,000; the higher figures are from a Mac that was busy with
+  other work. A client that stops waiting before the read ends gets no
+  send. After the first read, when a message database has changed, the
+  bridge reads a checksum of the compared messages of every conversation and
+  reads again only the conversations whose messages changed. One such read
+  took 0.06 seconds, 0.3 seconds and 1.6 seconds on the three accounts, and
+  0.04 seconds on an account of 100 conversations with 20,000 messages each.
+  One send makes up to four of them. The `wechat-bridge send` command starts
+  a new process, so each run pays for the first read. None of these times is
+  from a large real account.
 - No allowlist exists by default. Without the `send_allowed_conversations`
   key every chat can be reached, so an assistant that follows injected text
   can send up to 30 messages of up to 2000 characters in an hour, to any
@@ -1537,27 +1544,40 @@ helper again.
     as a file name, a reply or a notice, but it does not know the label of
     every message type.
   - The comparison covers the newest 40 bubble messages of every other
-    conversation. A chat that is scrolled up more than that can show an
-    older message. A window that shows more than 40 bubbles at once could
-    show one without a scroll, so the helper refuses such a window with
+    conversation. A window that shows more than 40 bubbles at once could
+    show an older one, so the helper refuses such a window with
     `refused_chat_unverified`; a smaller WeChat window makes the send
     possible.
+  - The helper cannot read how far a chat is scrolled: WeChat 4.2.1 gives
+    the message list no scroll position. The check assumes that a chat that
+    the helper opens shows its newest messages. The helper run of 13
+    December 2026 saw that for chats without unread messages. It was not
+    checked for a chat with unread messages, and a chat that shows older
+    messages than its newest 40 is outside the comparison.
+  - The comparison covers the conversations that the databases list as a
+    chat or a group. A message table with no such entry is not compared.
+    A message whose stored time is not valid counts as the oldest, so it is
+    compared only when the conversation has fewer than 40 newer bubble
+    messages.
   - The list of message types that show as a bubble is an assumption for
     every type that the helper run of 13 December 2026 did not see. That run
     saw text messages as bubbles, and time labels and notices as other
     elements. A type on the list that WeChat shows as a line would shorten
     the comparison by one message each time it occurs.
   - After the first read, the bridge keeps what it read from another
-    conversation while a checksum of those messages stays the same. The
-    checksum holds the ID, type, time and length of each message. A text
-    that changes in place to another text of the same length is seen only
-    when that conversation gets a new message. WeChat has no function that
-    changes the text of a sent message.
+    conversation for up to 10 minutes, while a checksum of those messages
+    stays the same. The checksum holds the ID, type, time and length of each
+    message. Two changes get past it until the 10 minutes end or that
+    conversation gets a new message: a text that changes in place to another
+    text of the same length, and an old message whose stored time moves into
+    the compared range.
   - A message that WeChat shows and the databases do not hold yet is not in
     the comparison.
-  - When another chat with the same title comes first in the list, the
-    helper opens that one and the check refuses. The chat you named cannot
-    be reached until you open it in WeChat yourself.
+  - When the chat list shows two rows with the title, the helper refuses
+    with `refused_chat_ambiguous`. When it shows only the row of another
+    chat with that title, the helper opens that one and the check refuses.
+    The chat you named cannot be reached until you open it in WeChat
+    yourself.
   - A conversation with no proof text cannot be sent to
     (`refused_recipient_unverifiable`).
 - The send lock and the send log belong to one state folder. Two servers

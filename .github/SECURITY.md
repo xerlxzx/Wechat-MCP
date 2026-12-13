@@ -257,9 +257,11 @@ not vulnerabilities:
   system chat), so a title and a kind can fit a second chat, and the count
   of holders of a name does not see it. The proof text tells the two apart.
   Its limits: a message of another type whose label equals the text, a chat
-  that is scrolled up past its newest 40 bubble messages, an assumed list of
-  the message types that show as a bubble, and a message that WeChat shows
-  and the databases do not hold yet. See the known limits in
+  that shows messages older than its newest 40 bubble messages (the helper
+  cannot read the scroll position, and how WeChat opens a chat with unread
+  messages was not checked), an assumed list of the message types that show
+  as a bubble, and a message that WeChat shows and the databases do not hold
+  yet. See the known limits in
   [docs/mcp.md](../docs/mcp.md#known-limits).
 - No allowlist by default: a missing `send_allowed_conversations` key means
   every chat can be reached. Within the rate limits, an assistant that
