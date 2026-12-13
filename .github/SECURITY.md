@@ -234,8 +234,10 @@ not vulnerabilities:
   chat's own display name passes every check, and the message goes there.
   `context_message_id` (optional) and the result, which names the chat,
   reduce this. With no allowlist (the default), nothing on the server limits
-  which chat a call names. The allowlist is the only hard bound on where a
-  send can go.
+  which chat a call names. The allowlist is the only setting that limits
+  which conversations a send may name. It does not check the window, which
+  the helper matches by title, and a program that runs as the user can edit
+  `config.json`.
 - A process of the same macOS user: the switch is a 0600 file in the
   private folder. A program that runs as the user can delete it, and no file
   means sending is on. Such a program can also edit `config.json`, lift a

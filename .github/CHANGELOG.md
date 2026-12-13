@@ -37,6 +37,16 @@ helper program that works the WeChat window was compiled, not run.
   `status.send.reason`.
 - Every message and attachment ID changes once. Read the IDs again after
   the upgrade.
+- `get_messages`, `search_messages`, `recent_messages`, `get_context`,
+  `list_attachments` and `list_missing_attachments` return a compact shape
+  by default (breaking): conversation and sender IDs move to the page's
+  `ids` table under short aliases, and some fields are left out. Pass
+  `detail: "full"` for the 0.3 shape.
+- `list_moments` returns 20 posts per page by default instead of 50, and a
+  `list_moments` cursor from 0.3 that was made without `limit` returns
+  `invalid_cursor` (breaking).
+- `list_attachments` lists the newest message first, then attachment ID, and
+  messages with the same time can come in another order than in 0.3.2.
 - To keep the behaviour of 0.3.2, pin the install to `v0.3.2`.
 
 ### Added
@@ -47,25 +57,29 @@ helper program that works the WeChat window was compiled, not run.
   message that the send answers. The send is refused with the new code
   `refused_context_mismatch` (`fix_request`) unless that message is in the
   same conversation. An unknown message returns `message_not_found`, a
-  message ID from 0.3 `invalid_id`, and a malformed ID `invalid_arguments`.
+  message ID from 0.3 or an ID of a length no message ID has `invalid_id`,
+  and a malformed ID `invalid_arguments`.
 - The result of a send (`sent` and `unconfirmed`) also holds
   `conversation_id`, `recipient` (`display_name` and `kind`) and
   `content_trust: "untrusted_external"`, so the assistant can tell the user
   which chat got the message.
 - The count of look-alike names uses the Unicode confusables data (UTS #39,
-  version 18.0.0) in place of a short table of Cyrillic and Greek letters, so
-  look-alikes from Armenian, Cherokee and the other listed scripts make a
-  recipient ambiguous too, and so does `rn` for `m`. Greek nu and upsilon
-  now count as `v` and `u`, as in the standard. The data ships in the package
-  under the Unicode License V3 (see `THIRD_PARTY_NOTICES.md`).
-- After the wait for the send lock, again before the text is written into
-  the chat and again right before Send is pressed, the bridge reads the
-  recipient from the databases and then checks that the client still waits
-  for the call, that sending is still on, that the
-  allowlist still holds the chat and that the chat still resolves to the same
-  unique name and kind. A cancelled call returns `send_cancelled`, and a
-  changed chat `refused_state_changed`. A refusal right before the press
-  takes the text back out of the chat and leaves no block.
+  version 18.0.0), with a small table of Cyrillic and Greek letters on top, in
+  place of that table alone, so look-alikes from Armenian, Cherokee and the
+  other listed scripts make a recipient ambiguous too, and so does `rn` for
+  `m`. Greek nu and upsilon now count as `v` and `u`, as in the standard. The
+  data ships in the package under the Unicode License V3 (see
+  `THIRD_PARTY_NOTICES.md`).
+- After the wait for the send lock, again before the text is written into the
+  chat and again right before Send is pressed, the bridge reads the recipient
+  from the databases and then checks that the client still waits for the call,
+  that sending is still on, that the allowlist still holds the chat and that
+  the chat still resolves to the same unique name and kind. A cancelled call
+  returns `send_cancelled`, a chat with a new name or kind
+  `refused_state_changed`, and a chat whose name is now shared, missing or
+  gone `refused_recipient_ambiguous`, `refused_recipient_unnamed` or
+  `conversation_not_found`. A refusal right before the press takes the text
+  back out of the chat and leaves no block.
 
 ### Changed
 
@@ -82,13 +96,14 @@ helper program that works the WeChat window was compiled, not run.
   other contact or chat has a look-alike of it, and that the WeChat window
   shows that chat. It never sees the user's words: a call that names another
   real chat with that chat's own ID and display name sends there. The
-  allowlist (`send_allowed_conversations` in `config.json`) is the only hard
-  bound on the recipient, and no allowlist exists by default: within the
-  rate limits, an assistant that follows injected text can send up to 30
-  messages of up to 2000 characters in an hour to any chat. A client cancel
-  that arrives after the last check does not stop the press. The text
-  rules, the rate limits, the duplicate rule, the `unconfirmed` block and the
-  window checks are the same as in 0.3.2.
+  allowlist (`send_allowed_conversations` in `config.json`) is the only
+  setting that limits which chats a send may name, and no allowlist exists by
+  default: within the rate limits, an assistant that follows injected text can
+  send up to 30 messages of up to 2000 characters in an hour to any chat. A
+  client cancel that arrives after the last check does not stop the press. The
+  text rules, the limit values (3 seconds, 30 per hour, 10 minutes), the
+  duplicate rule, the `unconfirmed` block and the window checks are the same
+  as in 0.3.2.
 - Every refusal after the chat was opened in the WeChat window counts toward
   the 3-second interval and the hourly limit, whatever its code. In 0.3.2
   only codes that start with `refused_` counted.
@@ -304,10 +319,10 @@ helper program that works the WeChat window was compiled, not run.
   `docs/install.md` is the one install guide, with a shorter agent prompt and
   one section that states what a key capture does.
 - The documentation describes sending without a person: what the recipient
-  checks do and do not do, the allowlist as the only hard bound on the
-  recipient, prompt injection, and read-only mode. It states that the bridge
-  does not ask before a CDN download, and that no client permission prompt is
-  verified.
+  checks do and do not do, the allowlist as the only setting that limits
+  which chats a send may name, prompt injection, and read-only mode. It
+  states that the bridge does not ask before a CDN download, and that no
+  client permission prompt is verified.
 - `docs/compatibility.md` has a test status section. 0.4.0 is verified on
   synthetic data only. Sending, the account check, the CDN download, the
   offspace fetch and the helper that opens WeChat have never run on a real

@@ -61,9 +61,9 @@ Before the first send:
    System Settings > Privacy & Security > Accessibility.
 3. Recommended: in `config.json` in the private folder, add
    `"send_allowed_conversations": ["conversation_..."]` with the chats you
-   accept. This list is the only hard limit on where a message can go. No
-   command writes it. A malformed value refuses every send. To allow every
-   chat, remove the key or set it to `[]`. Details:
+   accept. This list is the only setting that limits which chats a send may
+   name. No command writes it. A malformed value refuses every send. To
+   allow every chat, remove the key or set it to `[]`. Details:
    [Allowlist](mcp.md#allowlist).
 4. Leave the Chats tab open in WeChat before a send.
 

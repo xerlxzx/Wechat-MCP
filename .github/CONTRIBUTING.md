@@ -63,9 +63,9 @@ an issue before you write code.
 1. **Read-only, except sending and what the person turns on.** Source
    databases are never written. Sending is on by default and asks nobody, so
    the recipient checks, the allowlist, the rate limits and the window checks
-   must never weaken: a send goes only to the one chat that the ID names,
-   under a name that no other contact or chat shares, and only while the
-   window shows that name and kind. `serve --read-only` and `disable-send`
+   must never weaken: the bridge refuses a send unless the ID names one
+   chat, no other contact or chat shares its name, and the window shows that
+   name and kind. `serve --read-only` and `disable-send`
    turn sending off, an unreadable switch file counts as off, and a
    read-only `serve` never loads the send code. UI automation has its own switch (`ui-automation on`).
    `enable-send` and `ui-automation on` need a typed phrase in a terminal,

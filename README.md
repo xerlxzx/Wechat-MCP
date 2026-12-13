@@ -15,7 +15,8 @@ you ask.
 >   the message goes out from your account. See [Sending](#sending) to limit
 >   it to a few chats or turn it off. A WeChat-opening helper, raw SQL and an
 >   untested CDN download are separate switches, all off. With them off, the
->   bridge talks to no cloud service.
+>   bridge itself opens no network connection; a message it sends goes out
+>   through WeChat.
 > - **Your assistant's model sees what it reads.** Messages the tools return go
 >   to the AI provider behind your client.
 > - **Setup runs a re-signed copy of WeChat under a debugger** to read the
@@ -92,8 +93,8 @@ checks sends at once.
 - Text in your messages, Moments or files can try to steer your assistant
   into a send.
 - Without a send allowlist, your assistant can send to any chat. The
-  allowlist in `config.json` is the only hard limit on where a message can
-  go; [Allowlist](docs/mcp.md#allowlist) shows how to set it.
+  allowlist in `config.json` is the only setting that limits which chats a
+  send may name; [Allowlist](docs/mcp.md#allowlist) shows how to set it.
 - The WeChat terms of use forbid unauthorized third-party tools. Tencent may
   limit, log out or ban the account.
 

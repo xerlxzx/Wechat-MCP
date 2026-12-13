@@ -1100,10 +1100,19 @@ tools keep working. A chat that is not on a valid list is refused with
 
 `context_message_id` ties a reply to the message it answers. An assistant
 that read a message in one chat and then took the ID and name of another chat
-gets `refused_context_mismatch`, and nothing is sent. An ID that names no
-message of the configured account returns `message_not_found`, a message ID
-from 0.3 returns `invalid_id`, and an ID that is not in the `message_` form
-returns `invalid_arguments`. The argument is
+gets `refused_context_mismatch`, and nothing is sent. The other codes of
+this argument:
+
+- `invalid_arguments`: the value fails the input schema, which takes
+  `message_` and 64 to 160 lower-case hex characters.
+- `invalid_id`: 64 hex characters (a message ID from 0.3, with the reason
+  `id_from_older_version`), or a length that no message ID has (65 to 73, or
+  an odd number).
+- `message_not_found`: a well-formed ID that names no message of the
+  configured account, such as an ID of another account, an ID with a changed
+  character or a message that is gone.
+
+The bridge checks this argument after the recipient (step 4 below). It is
 optional, so a caller can leave it out, also after a refusal.
 
 A send that went out returns:
@@ -1140,7 +1149,9 @@ may not have gone out. Do not send it again; see
 Every refusal is an error with a code from [Send codes](#send-codes), or a
 code from reading the databases for the recipient, such as
 `conversation_not_found`, `message_not_found` or `source_busy`. Those reading
-codes arrive before WeChat is touched, so nothing was sent. The bridge never
+codes arrive before Send is pressed, so nothing was sent. At the re-checks of
+steps 9 and 10 they can come after WeChat came to the front and opened the
+chat. The bridge never
 retries a send, and no send code maps to `retry_later`.
 
 ### Order of the checks
@@ -1188,6 +1199,8 @@ After that, the bridge checks in this order and stops at the first failure:
 9. The re-check of step 6 again. Then the helper fills the message box and
    the bridge reads it back: the window must still show this chat and this
    text. The bridge blocks the chat and writes the attempt to the send log.
+   A refusal or an error in this step takes the text back out of the message
+   box.
 10. The re-check of step 6 again, then the helper checks chat, kind and text
     once more and clicks Send. A refusal at this point takes the text back
     out of the message box, closes the attempt as refused and leaves no
@@ -1213,7 +1226,11 @@ Greek, Armenian, Cherokee and the other scripts the standard lists.
 
 Small `i` and small `l` stay two letters, so `Mei` and `Mel` are two names. A
 mark over or under a letter stays a difference, so `Jose` and `José` are two
-names. A pair that the data does not list is not caught. The keys only find
+names. Some Chinese and Japanese characters that the standard lists as
+look-alikes count as one character, such as `未` and `末`, `土` and `士`,
+`日` and `曰`, and the katakana `カ` and the character `力`; variant forms such
+as `吴` and `吳` count as one too. A pair that the data does not list is not
+caught. The keys only find
 other holders of a name; the comparison of `recipient_name` with the display
 name and with the window title stays exact.
 
@@ -1230,7 +1247,9 @@ moved the mouse and could mark a chat read. Both count toward the limit of one s
 3 seconds (`throttled`) and 30 per hour (`throttled`). The same text to the
 same chat within 10 minutes returns `duplicate_send`; an attempt that ended
 in a refusal before the press does not count toward this rule, because
-nothing was pressed.
+nothing was pressed. The exception is a helper that fails at the press with
+`send_helper_unavailable` or `send_helper_untrusted`: that attempt still
+counts for 10 minutes.
 
 When the MCP client cancels the call or closes its connection, the bridge
 stops at the next re-check (steps 6, 9 and 10) and returns `send_cancelled`;
@@ -1257,8 +1276,10 @@ Three things reduce the risk:
   passes it.
 - The result names the chat that got the message, so the user can see a
   wrong send. By then the message is sent.
-- The allowlist limits sends to the chats on it. It is the only hard bound on
-  where a send can go.
+- The allowlist limits sends to the chats on it. It is the only setting that
+  limits which conversations a send may name. It does not check the window,
+  which the helper matches by title (see [Known limits](#known-limits)), and
+  a program that runs as you can edit `config.json`.
 
 Text inside messages, Moments posts, names and files can tell an assistant to
 send something. The server instructions and the tool description tell the
@@ -1328,9 +1349,13 @@ The `status` tool reports sending in `send` and `read_only`:
   (the server runs with `--read-only`), `switch_unreadable` (the switch file
   cannot be read, so off) or `restart_needed` (sending is on, but this server
   started without the tool).
-- While sending is on and `config.json` can be read, `send` also holds
-  `allowlist` (`none`, `set` or `invalid`), `allowed_conversation_count` and
-  `blocked_conversation_count`. It never holds IDs or names.
+- While `send.enabled` is `true` and the server has loaded `config.json`,
+  `send` also holds `allowlist` (`none`, `set` or `invalid`),
+  `allowed_conversation_count` and `blocked_conversation_count`. With
+  `allowlist` `invalid`, `error` holds the code (`invalid_send_allowlist`).
+  When the block list cannot be read, `blocked_conversation_count` is `null`
+  and `blocked_error` holds the code (`send_log_unavailable`). `send` never
+  holds IDs or names.
 - `read_only` is `false` and `read_only_exceptions` is `["send"]` on a default
   server. With `--read-only`, or after `disable-send` before the server
   started, they are `true` and `[]`, unless the CDN download adds
@@ -1366,7 +1391,11 @@ length and the result of each attempt, never the text. `send/blocked.json`
 lists blocked chats and `send/send.lock` serializes sends.
 `send-helper/` holds the compiled helper, a copy of its source and a record of
 the binary's SHA-256. The bridge compiles the helper at the first send with
-`/usr/bin/xcrun swiftc` and a fixed `PATH`. Before each run it checks that
+`/usr/bin/xcrun swiftc` and a fixed `PATH`. It stops the build after 300
+seconds, the opening of a chat after 120 seconds, each other helper step
+after 20 seconds and the `lsof` account check after 10 seconds. For the MCP
+tool the build runs under the send lock, so a second send that waits more
+than 30 seconds for it returns `refused_busy`. Before each run it checks that
 the binary is a regular file owned by the user, not a symlink, not writable
 by others, and matches the recorded digest. If any check fails, it builds the
 helper again.
@@ -1380,7 +1409,7 @@ helper again.
 | `send_enable_cancelled` | The person did not type the `enable-send` phrase exactly | `ask_user` |
 | `send_confirmation_unavailable` | `send-message` only: no controlling terminal to ask the person in | `ask_user` |
 | `send_cancelled` | `send_message`: the client cancelled the call or closed its connection before the press. `send-message` and `send-unblock`: the person did not type the confirmation word. Nothing was sent. Do not call again unless the user asks | `stop_and_report` |
-| `invalid_text` | Empty, longer than 2000 characters, invalid UTF-8 on stdin, or a character that can hide or reorder text. That is every Unicode default-ignorable code point and every character in the categories Cc (control characters other than newline), Cf (format, including bidi controls and zero-width characters), Zl, Zp, Co (private use), Cn (unassigned in the bridge's Python Unicode data, so a newer emoji is refused) and Cs (lone surrogates). Two exceptions: U+FE0E or U+FE0F directly after a symbol (So) or in a keycap, and the zero-width joiner between two emoji | `fix_request` |
+| `invalid_text` | Empty or only whitespace, longer than 2000 characters, invalid UTF-8 on stdin, or a character that can hide or reorder text. That is every Unicode default-ignorable code point and every character in the categories Cc (control characters other than newline), Cf (format, including bidi controls and zero-width characters), Zl, Zp, Co (private use), Cn (unassigned in the bridge's Python Unicode data, so a newer emoji is refused) and Cs (lone surrogates). Two exceptions: U+FE0E or U+FE0F directly after a symbol (So) or in a keycap, and the zero-width joiner between two emoji | `fix_request` |
 | `invalid_send_allowlist` | `send_allowed_conversations` is present but is not a list of at most 1000 conversation IDs | `ask_user` |
 | `refused_recipient_not_allowed` | The list is set and does not hold this chat | `ask_user` |
 | `refused_recipient_unnamed` | The chat has no display name, or its kind is unknown | `ask_user` |
@@ -1400,7 +1429,7 @@ helper again.
 | `refused_chat_list_not_showing` | The chat list is not on screen. The helper never presses a tab it cannot identify, so it does not switch tabs | `ask_user` |
 | `refused_chat_not_in_list`, `refused_row_not_visible`, `refused_chat_ambiguous` | The chat is not in the list, cannot be scrolled into view, or two exposed rows show the name | `ask_user` |
 | `refused_draft_present` | The message box already holds text | `ask_user` |
-| `refused_wrong_chat`, `refused_composer_mismatch`, `refused_state_changed` | The window changed between checks, or the conversation no longer resolves to the same unique name and kind at a re-check | `stop_and_report` |
+| `refused_wrong_chat`, `refused_composer_mismatch`, `refused_state_changed` | The window changed between checks, or at a re-check the conversation has a new name or kind. A re-check that finds the name shared, missing or gone returns the code of step 3 (`refused_recipient_ambiguous`, `refused_recipient_unnamed` or `conversation_not_found`) | `stop_and_report` |
 | `refused_send_control_not_found`, `refused_ui_unavailable` | The helper could not find or read a control | `stop_and_report` |
 | `send_helper_unavailable` | `/usr/bin/xcrun swiftc` is missing or the build failed, usually at the first send. Install the Apple Command Line Tools with `xcode-select --install` | `install_requirements` |
 | `send_helper_untrusted` | The helper folder or binary failed its checks after a rebuild | `stop_and_report` |

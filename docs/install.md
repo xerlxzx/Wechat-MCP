@@ -74,8 +74,8 @@ checks, the message goes out at once.
   another real chat and gives that chat's own ID and name, the message goes
   there.
 - Without a send allowlist, your assistant can send to any chat. The
-  allowlist is the only hard limit on where a message can go; see
-  [Allowlist](mcp.md#allowlist).
+  allowlist is the only setting that limits which chats a send may name;
+  see [Allowlist](mcp.md#allowlist).
 - The WeChat terms of use forbid unauthorized third-party tools. Tencent may
   limit, log out or ban the account.
 
@@ -323,6 +323,20 @@ Every message and attachment ID changes once in v0.4.0. An old ID returns
 `invalid_id` with the reason `id_from_older_version`, and an old cursor that
 holds such an ID returns `cursor_expired`. Ask your assistant to list or
 search again to get new IDs.
+
+Results have a new shape. Scripts that read them need a change:
+
+- `get_messages`, `search_messages`, `recent_messages`, `get_context`,
+  `list_attachments` and `list_missing_attachments` return a compact shape
+  by default (breaking). Conversation and sender IDs move to the page's
+  `ids` table under short aliases, and some fields are left out. Pass
+  `detail: "full"` for the 0.3 shape. See
+  [Compact and full message results](mcp.md#compact-and-full-message-results).
+- `list_moments` returns 20 posts per page by default instead of 50. A
+  `list_moments` cursor from 0.3 that was made without `limit` returns
+  `invalid_cursor` (breaking).
+- `list_attachments` lists the newest message first, then attachment ID.
+  Messages with the same time can come in another order than in 0.3.
 
 Sending is on by default in v0.4.0. What changes depends on your setup:
 

@@ -68,18 +68,18 @@ but they do not limit what it reads.
 Sending is on by default, and the bridge does not ask you before a send. A
 message from someone else can tell your assistant to send something, and the
 bridge then sends a real message from your account that you cannot take back.
-The bridge checks that the call names one real chat and that the name
-matches it and no other chat, but it never sees what you asked for: a call
-that names another real chat, with that chat's own ID and name, sends there.
-The result names the chat that got the message. Without an allowlist,
-nothing on the server stops a send to any chat; the allowlist is the only
-hard limit. Whether your client asks before a tool call depends on the
-client and its settings, and it may not ask. If your client offers a prompt,
-keep it on for `send_message` and do not choose "always allow". A program
-that runs as you, or an assistant with a shell or screen control, can turn
-sending on again or use WeChat directly. The WeChat terms of use forbid
-unauthorized third-party tools, and Tencent may limit, log out or ban the
-account. Sending has not been run against a real WeChat account.
+The bridge checks that the call names one real chat and that the name matches
+it and no other chat, but it never sees what you asked for: a call that names
+another real chat, with that chat's own ID and name, sends there. The result
+names the chat that got the message. Without an allowlist, nothing on the
+server stops a send to any chat; the allowlist is the only setting that limits
+which chats a send may name. Whether your client asks before a tool call
+depends on the client and its settings, and it may not ask. If your client
+offers a prompt, keep it on for `send_message` and do not choose "always
+allow". A program that runs as you, or an assistant with a shell or screen
+control, can turn sending on again or use WeChat directly. The WeChat terms of
+use forbid unauthorized third-party tools, and Tencent may limit, log out or
+ban the account. Sending has not been run against a real WeChat account.
 
 To keep the bridge read-only, add `--read-only` after `serve` in your client
 configuration, or run `uv run wechat-bridge disable-send`; a read-only server
