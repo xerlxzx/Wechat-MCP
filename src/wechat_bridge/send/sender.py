@@ -35,6 +35,9 @@ from .names import emoji_joiner, ignorable, unsafe_name
 MAX_TEXT_CHARACTERS = 2000
 CONFIRM_SECONDS = 3.0
 PROOF_SECONDS = 2.0   # how long the window may take to show the bubbles of a chat that was just opened
+# The databases compare a proof text with this many messages of every other chat (PROOF_TAIL of search/live.py). A
+# window that shows more bubbles than that can show an older message of another chat, so it proves nothing.
+PROOF_MAX_BUBBLES = 40
 CONVERSATION_ID = re.compile(r"conversation_[0-9a-f]{64}")
 
 # Helper codes and the public code each one maps to. Every helper code is reported before anything is pressed.
@@ -113,8 +116,9 @@ def title_matches(state: WindowState, name: str, kind: str) -> bool:
 
 
 def shows_proof(state: WindowState, proof: tuple) -> bool:
-    """A visible bubble equals one of the proof texts, compared code point by code point like the helper."""
-    return any(bubble in proof for bubble in state.bubbles)
+    """A visible bubble equals one of the proof texts, compared code point by code point like the helper, in a
+    window that shows no more than PROOF_MAX_BUBBLES bubbles."""
+    return len(state.bubbles) <= PROOF_MAX_BUBBLES and any(bubble in proof for bubble in state.bubbles)
 
 
 @dataclass(frozen=True)

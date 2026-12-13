@@ -1476,7 +1476,7 @@ helper again.
 | `refused_chat_not_in_list`, `refused_row_not_visible`, `refused_chat_ambiguous` | The chat is not in the list, cannot be scrolled into view, or two exposed rows show the name | `ask_user` |
 | `refused_draft_present` | The message box already holds text | `ask_user` |
 | `refused_recipient_unverifiable` | The conversation has no proof text: no text message among its newest 12 bubble messages that only it holds (see [Order of the checks](#order-of-the-checks)). The window was not used. A new text message in the chat, sent or received in WeChat, makes a send possible | `ask_user` |
-| `refused_chat_unverified` | The chat that the helper opened has the name and the kind, but it shows none of the conversation's proof texts. It can be another chat with the same title, the chat is scrolled up, or the proof texts are above the part that the window shows. Nothing was sent | `stop_and_report` |
+| `refused_chat_unverified` | The chat that the helper opened has the name and the kind, but it shows none of the conversation's proof texts. It can be another chat with the same title, the chat is scrolled up, the proof texts are above the part that the window shows, or the window shows more than 40 messages at once. Nothing was sent | `stop_and_report` |
 | `refused_wrong_chat`, `refused_composer_mismatch`, `refused_state_changed` | The window changed between checks, or at a re-check the conversation has a new name or kind. A re-check that finds the name shared, missing or gone returns the code of step 3 (`refused_recipient_ambiguous`, `refused_recipient_unnamed` or `conversation_not_found`) | `stop_and_report` |
 | `refused_send_control_not_found`, `refused_ui_unavailable` | The helper could not find or read a control | `stop_and_report` |
 | `send_helper_unavailable` | `/usr/bin/xcrun swiftc` is missing or the build failed, usually at the first send. Install the Apple Command Line Tools with `xcode-select --install` | `install_requirements` |
@@ -1538,7 +1538,10 @@ helper again.
     every message type.
   - The comparison covers the newest 40 bubble messages of every other
     conversation. A chat that is scrolled up more than that can show an
-    older message.
+    older message. A window that shows more than 40 bubbles at once could
+    show one without a scroll, so the helper refuses such a window with
+    `refused_chat_unverified`; a smaller WeChat window makes the send
+    possible.
   - The list of message types that show as a bubble is an assumption for
     every type that the helper run of 13 December 2026 did not see. That run
     saw text messages as bubbles, and time labels and notices as other

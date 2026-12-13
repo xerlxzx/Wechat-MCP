@@ -9,7 +9,7 @@ from tests.unit.test_send import CONV, Fake, build, code, events
 from tests.unit.test_send_recipient import ALICE, World
 from wechat_bridge.send.driver import WindowState
 from wechat_bridge.send.recipient import Recipient
-from wechat_bridge.send.sender import shows_proof, ui_refusal
+from wechat_bridge.send.sender import PROOF_MAX_BUBBLES, shows_proof, ui_refusal
 
 OPENED = ['pid', 'activate', 'open']
 MINE = 'a line of this chat'
@@ -138,6 +138,31 @@ def test_shows_proof_compares_whole_texts_code_point_by_code_point():
     for near in (MINE.upper(), MINE + '\n', ' ' + MINE, MINE[:-1], MINE + MINE, 'café'):
         assert not shows_proof(window(near), (MINE, 'café'))
     assert shows_proof(window('café'), (MINE, 'café'))
+
+
+def test_a_window_that_shows_more_bubbles_than_the_databases_compare_proves_nothing(tmp_path):
+    """Another chat can hold the text under 40 newer messages. A window that shows 41 bubbles can show it."""
+    def window(count):
+        return WindowState('Alice', None, '', False, (MINE,) + tuple(f'line {n}' for n in range(count - 1)))
+    assert shows_proof(window(PROOF_MAX_BUBBLES), (MINE,)) and not shows_proof(window(PROOF_MAX_BUBBLES + 1), (MINE,))
+    driver = Fake(); driver.bubbles = list(window(PROOF_MAX_BUBBLES + 1).bubbles)
+    sender, driver, _, _ = build(tmp_path, driver, proof=(MINE,))
+    assert code(lambda: sender.send(CONV, 'Alice', 'hello')) == 'refused_chat_unverified'
+    assert driver.calls == OPENED and driver.composer == ''
+    driver = Fake(); driver.bubbles = list(window(PROOF_MAX_BUBBLES).bubbles)
+    sender, driver, _, _ = build(tmp_path / 'second', driver, proof=(MINE,))
+    assert sender.send(CONV, 'Alice', 'hello')['state'] == 'sent'
+
+
+def test_the_bubble_limit_is_the_number_of_messages_that_the_databases_compare():
+    import re
+    from pathlib import Path
+    import wechat_bridge.send.sender as sender_module
+    from wechat_bridge.search.live import PROOF_TAIL
+    source = (Path(sender_module.__file__).parent / 'wechat_ui.swift').read_text(encoding='utf-8')
+    assert [int(n) for n in re.findall(r'^let proofWindow = (\d+)$', source, re.M)] == [PROOF_TAIL] == [PROOF_MAX_BUBBLES]
+    assert 'guard let shown = s?["bubble_count"] as? Int, shown <= proofWindow else { return false }' in source
+    assert '"bubble_count": shown' in source and 'shown = items.count' in source
 
 
 def test_the_helper_code_for_an_unproven_chat_has_its_own_refusal():

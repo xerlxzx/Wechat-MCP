@@ -128,10 +128,13 @@ func chatState(_ w: AXUIElement) -> [String: Any]? {
     let composer = findFresh(w) { ident($0) == "chat_input_field" }
     let send = composer.flatMap(frameOf).flatMap { sendButton(w, $0) }
     var bubbles: [String] = []
+    var shown = 0
     if let list = findFresh(w, { ident($0) == "chat_message_list" }) {
-        bubbles = children(list).filter { ident($0) == "chat_bubble_item_view" }.compactMap { str($0, kAXTitleAttribute) }
+        let items = children(list).filter { ident($0) == "chat_bubble_item_view" }
+        shown = items.count
+        bubbles = items.compactMap { str($0, kAXTitleAttribute) }
     }
-    var r: [String: Any] = ["title": str(label) ?? NSNull(), "bubbles": bubbles]
+    var r: [String: Any] = ["title": str(label) ?? NSNull(), "bubbles": bubbles, "bubble_count": shown]
     r["count_label"] = str(findFresh(w) { ident($0) == "current_chat_count_label" }) ?? NSNull()
     r["composer_text"] = composer.flatMap { str($0) } ?? NSNull()
     r["send_enabled"] = send.flatMap { attr($0, kAXEnabledAttribute) as? Bool } ?? NSNull()
@@ -139,9 +142,13 @@ func chatState(_ w: AXUIElement) -> [String: Any]? {
 }
 /// The named chat is open, with the right kind, in this same run.
 func chatIs(_ s: [String: Any]?) -> Bool { same(s?["title"] as? String, name) && (s?["count_label"] is String) == group }
+/// The databases compare a proof text with this many messages of every other chat (PROOF_TAIL in search/live.py).
+/// A window that shows more bubbles than that can show an older message of another chat, so it proves nothing.
+let proofWindow = 40
 /// The open chat shows a bubble equal, scalar by scalar, to one of the proof texts. No proof text means no proof.
 func proven(_ s: [String: Any]?) -> Bool {
     guard !proof.isEmpty, let bubbles = s?["bubbles"] as? [String] else { return false }
+    guard let shown = s?["bubble_count"] as? Int, shown <= proofWindow else { return false }
     return bubbles.contains { b in let bs = scalars(b); return proof.contains { $0 == bs } }
 }
 
