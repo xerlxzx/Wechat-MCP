@@ -1206,9 +1206,11 @@ class Wechat41Adapter:
         # A start bounds create_time inclusively: its keys are the ones after (start, before every local_id).
         origin = BEGIN if start is None else ((-1 if descending else 1) * start, -math.inf)
         stream = ("valid", schema.relative_path, table, descending, tuple(where), tuple(params), lower, upper)
-        # Ascending and unbounded, the keys after (start, before every local_id) are the valid keys of the ascending
-        # stream there, as an invalid time sorts below every start: its kept run (an oldest-first first page) serves.
-        shared = self._ascending_stream(schema, table, where, params) if not descending and lower is upper is None else None
+        # Ascending and unbounded from a start, the keys after (start, before every local_id) are the valid keys of the
+        # ascending stream there, as an invalid time sorts below every start: its kept run (an oldest-first first page)
+        # serves. Without a start the ascending stream also holds the invalid times, so it never serves.
+        shared = (self._ascending_stream(schema, table, where, params)
+                  if not descending and lower is upper is None and start is not None and start != NO_TIME else None)
         yield from self._kept_keys(schema, table, stream, descending, origin, statement, batch_size, shared)
 
     def _ascending_keys(self, schema, table, where, params, batch_size):

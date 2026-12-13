@@ -362,3 +362,19 @@ def test_a_reopened_connection_never_serves_an_ascending_run_of_the_closed_one_t
         write(cfg, "message/message_0.db", insert_sql([(7000, 1700000100), (7001, None)]))
         start = {"start": 1700000000}
         assert list(adapter.message_keys(schema, table, **start)) == fresh_keys(cfg, schema, table, start)
+
+
+@pytest.mark.parametrize("start", [None, 1600000000, 1700000075, 1800000000])
+def test_valid_keys_read_after_an_ascending_read_hold_no_invalid_time(tmp_path, monkeypatch, start):
+    # An ascending run from the beginning holds the invalid times first; a valid-time read without a start must not
+    # take them from it, and a start below or above every stored time gives the keys of a fresh read.
+    from wechat_bridge.adapters.wechat_4_1 import NO_TIME, open_adapter
+    cfg = account_case(tmp_path, changes={"message/message_0.db": insert_sql(message_rows())})
+    arguments = (False, start, None, None, 200)
+    with open_adapter(cfg, build="270102") as fresh:
+        schema, table = fresh.message_tables(CHAT)[0]
+        expected = list(fresh._valid_keys(schema, table, [], [], *arguments))
+    with open_adapter(cfg, build="270102") as adapter:
+        assert any(sort == NO_TIME for sort, _ in adapter.message_keys(schema, table))  # the run holds invalid times
+        assert list(adapter._valid_keys(schema, table, [], [], *arguments)) == expected
+        assert all(sort != NO_TIME for sort, _ in expected) and (expected or start == 1800000000)
