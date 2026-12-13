@@ -1115,7 +1115,7 @@ class Wechat41Adapter:
                 continue
             yield from stream(schema, table, where, params, descending, start, lower, upper, batch_size)
 
-    def _kept_keys(self, schema, table, stream, descending, origin, statement, batch_size):
+    def _kept_keys(self, schema, table, stream, descending, origin, statement, batch_size, shared=None):
         """Yield the keys of one stream strictly after origin, at most batch_size per read transaction.
 
         Keys compare by their order key, (sort, local_id) negated when descending, so that stream order is
@@ -1128,6 +1128,9 @@ class Wechat41Adapter:
         is what the statement would return in that transaction. A run that ends before the batch continues with
         a statement of KEY_RUN_LIMITS[1] keys when its last statement took less than WIDE_RUN_SHARE of the
         statement limit, else of KEY_RUN_LIMITS[0]; any other miss reads a new run of KEY_RUN_LIMITS[0].
+        shared is (stream, statement) of another stream that gives the same keys in the same order after every
+        position of this one: when this stream has no usable run, a batch the other stream's run can serve or
+        extend comes from that run.
         """
         sign = -1 if descending else 1
         position = origin
@@ -1135,11 +1138,17 @@ class Wechat41Adapter:
             while True:
                 with reader.transaction() as tx:
                     version = tx.query("PRAGMA data_version", max_rows=1)[0]["data_version"]
+                    using, read = stream, statement
                     run = self._runs.get(stream)
                     if run is not None and (run.reader is not reader or run.version != version):
                         run = None
-                    elif run is not None:
-                        self._runs.move_to_end(stream)  # a read keeps the run as the newest used one
+                    if run is None and shared is not None:
+                        other = self._runs.get(shared[0])
+                        if (other is not None and other.reader is reader and other.version == version
+                                and (other.after(position, batch_size, sign) is not None or other.ends_at(position, sign))):
+                            (using, read), run = shared, other
+                    if run is not None:
+                        self._runs.move_to_end(using)  # a read keeps the run as the newest used one
                     keys = run.after(position, batch_size, sign) if run is not None else None
                     complete = run is not None and run.complete
                     if keys is None:
@@ -1148,7 +1157,7 @@ class Wechat41Adapter:
                         limit = KEY_RUN_LIMITS[1] if wide else KEY_RUN_LIMITS[0]
                         began = budget.now()
                         after = None if position is origin else (sign * position[0], sign * position[1])
-                        rows = tx.keys(*statement(after, limit), max_rows=limit)
+                        rows = tx.keys(*read(after, limit), max_rows=limit)
                         seconds = budget.now() - began
                         for row in rows:
                             if type(row[1]) is not int:
@@ -1157,7 +1166,7 @@ class Wechat41Adapter:
                         complete = len(rows) < limit
                         target = run if extend else _Run(reader, version, position)
                         target.seconds = seconds
-                        self._keep_run(stream, target, found, complete, sign)
+                        self._keep_run(using, target, found, complete, sign)
                         keys = found[:batch_size]
                     self.observations[schema.database_id] = now_utc()
                 yield from keys
@@ -1197,10 +1206,18 @@ class Wechat41Adapter:
         # A start bounds create_time inclusively: its keys are the ones after (start, before every local_id).
         origin = BEGIN if start is None else ((-1 if descending else 1) * start, -math.inf)
         stream = ("valid", schema.relative_path, table, descending, tuple(where), tuple(params), lower, upper)
-        yield from self._kept_keys(schema, table, stream, descending, origin, statement, batch_size)
+        # Ascending and unbounded, the keys after (start, before every local_id) are the valid keys of the ascending
+        # stream there, as an invalid time sorts below every start: its kept run (an oldest-first first page) serves.
+        shared = self._ascending_stream(schema, table, where, params) if not descending and lower is upper is None else None
+        yield from self._kept_keys(schema, table, stream, descending, origin, statement, batch_size, shared)
 
     def _ascending_keys(self, schema, table, where, params, batch_size):
         """The ascending keys of _invalid_keys then _valid_keys, unbounded, in the same order: one scan per run."""
+        stream, statement = self._ascending_stream(schema, table, where, params)
+        yield from self._kept_keys(schema, table, stream, False, BEGIN, statement, batch_size)
+
+    def _ascending_stream(self, schema, table, where, params):
+        """(stream, statement) of _ascending_keys."""
         quoted = schema.quote_table(table)
         order = f" ORDER BY {TIME_VALID},CASE WHEN {TIME_VALID} THEN create_time END,local_id LIMIT ?"
 
@@ -1213,8 +1230,7 @@ class Wechat41Adapter:
                 arguments += [after[0], after[0], after[1]]
             return (f"SELECT CASE WHEN {TIME_VALID} THEN create_time END,local_id FROM " + quoted
                     + (" WHERE " + " AND ".join(clauses) if clauses else "") + order, (*arguments, limit))
-        stream = ("ascending", schema.relative_path, table, tuple(where), tuple(params))
-        yield from self._kept_keys(schema, table, stream, False, BEGIN, statement, batch_size)
+        return ("ascending", schema.relative_path, table, tuple(where), tuple(params)), statement
 
     def _invalid_keys(self, schema, table, where, params, descending, start, lower, upper, batch_size):
         later, order = ("<", "DESC") if descending else (">", "ASC")
