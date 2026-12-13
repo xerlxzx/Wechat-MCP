@@ -256,11 +256,12 @@ not vulnerabilities:
   a title that the databases do not hold (a group with no stored name, a
   system chat), so a title and a kind can fit a second chat, and the count
   of holders of a name does not see it. The proof text tells the two apart.
-  Its limits: a message of another type whose label equals the text, a chat
-  that shows messages older than its newest 40 bubble messages (the helper
-  cannot read the scroll position, and how WeChat opens a chat with unread
-  messages was not checked), an assumed list of the message types that show
-  as a bubble, and a message that WeChat shows and the databases do not hold
+  Its limits: a label that WeChat makes itself for a bubble that is no text
+  message (a fixed word for an image, a line built from several stored texts
+  for a link, a reply or a call) and that equals the text; the scroll to the
+  end of the chat, which the helper does with the mouse wheel because WeChat
+  gives no scroll position, and which has not run on a chat with unread
+  messages; and a message that WeChat shows and the databases do not hold
   yet. See the known limits in
   [docs/mcp.md](../docs/mcp.md#known-limits).
 - No allowlist by default: a missing `send_allowed_conversations` key means
