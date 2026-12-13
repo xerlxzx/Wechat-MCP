@@ -8,8 +8,94 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## [0.4.0] - 2026-12-13
 
+Sending is on by default in this release, and the bridge asks nobody before
+a send: when the assistant calls `send_message` and the recipient checks
+pass, the message goes out. `serve --read-only` and `disable-send` keep the
+bridge read-only. Reads are faster on large accounts, and message and
+attachment IDs change once. `main` and the `v0.4.x` tags are the stable
+channel. 0.3.2 stays available as the legacy release on the `legacy/v0.3.2`
+branch and gets no further changes.
+
+Sending was tested with synthetic databases and a simulated WeChat window
+only. It was not run against a real WeChat account for this release, and the
+helper program that works the WeChat window was compiled, not run.
+
+### Upgrading from 0.3.2
+
+- `serve` lists `send_message` unless the server runs in read-only mode. A
+  client configuration that starts plain `wechat-bridge serve`, without
+  `--enable-send`, gets the send tool after the upgrade, and the assistant
+  can send without asking anyone. To stay read-only, start the server with
+  `serve --read-only`, or run `wechat-bridge disable-send` once.
+- Switch files written by 0.3.x keep their meaning: after `disable-send` the
+  bridge stays read-only, and after `enable-send` sending stays on.
+- `serve --enable-send` and `send-message --enable-send` are accepted and
+  ignored, so a client configuration from 0.3.2 still starts.
+- `status.read_only` is `false` by default, and `status.send` has other
+  fields. A script that reads `status.send.serve_flag` or
+  `status.send.turned_on` must read `status.send.enabled` and
+  `status.send.reason`.
+- Every message and attachment ID changes once. Read the IDs again after
+  the upgrade.
+- To keep the behaviour of 0.3.2, pin the install to `v0.3.2`.
+
+### Added
+
+- `serve --read-only` starts a server without `send_message`; it does not
+  load the send code.
+- `send_message` takes an optional `context_message_id`: the full ID of the
+  message that the send answers. The send is refused with the new code
+  `refused_context_mismatch` (`fix_request`) unless that message is in the
+  same conversation. An unknown message returns `message_not_found`, and a
+  malformed ID `invalid_arguments`.
+- The result of a send (`sent` and `unconfirmed`) also holds
+  `conversation_id`, `recipient` (`display_name` and `kind`) and
+  `content_trust: "untrusted_external"`, so the assistant can tell the user
+  which chat got the message.
+- After the wait for the send lock, again before the text is written into
+  the chat and again right before Send is pressed, the bridge checks that the
+  client still waits for the call, that sending is still on, that the
+  allowlist still holds the chat and that the chat still resolves to the same
+  unique name and kind. A cancelled call returns `send_cancelled`, and a
+  changed chat `refused_state_changed`. A refusal right before the press
+  takes the text back out of the chat and leaves no block.
+
 ### Changed
 
+- Sending is on by default (breaking). No switch file means on;
+  `disable-send` turns it off for `serve` and for `wechat-bridge
+  send-message`, also in a server that is already running; `enable-send` (a
+  typed phrase in a terminal) turns it on again, and a server that started
+  without the tool needs a restart. A switch file or state folder that
+  cannot be read counts as off. Any program that runs as the same user can
+  delete the switch file, and no file means on.
+- No person is asked before a send of the `send_message` tool. The bridge
+  checks that the ID names one chat, that the name matches it exactly and no
+  other contact or chat has a look-alike of it, and that the WeChat window
+  shows that chat. It never sees the user's words: a call that names another
+  real chat with that chat's own ID and display name sends there. The
+  allowlist (`send_allowed_conversations` in `config.json`) is the only hard
+  bound on the recipient. The text rules, the rate limits, the duplicate
+  rule, the `unconfirmed` block and the window checks are the same as in
+  0.3.2.
+- `wechat-bridge send-message` needs no flag. It keeps its question at the
+  terminal and refuses with `send_disabled` after `disable-send`.
+- `status.read_only` is `false` and `read_only_exceptions` is `["send"]`
+  while `send_message` is listed. `status.send` is `{"enabled", "reason"}`
+  plus the allowlist and blocked counts while sending is on; `reason` is one
+  of `default`, `turned_on`, `turned_off`, `read_only_flag`,
+  `switch_unreadable` or `restart_needed`. The fields `serve_flag` and
+  `turned_on` are gone.
+- The help text of `send_disabled` names `wechat-bridge enable-send` and a
+  start without `--read-only`. `refused_recipient_mismatch` says to take the
+  ID and the name from one result and to ask the user when more than one
+  chat fits. `send_cancelled` means that the client cancelled the call or
+  disconnected before the press (and, for the terminal commands, that the
+  person did not type the word).
+- The helper program for the WeChat window is compiled at the first send
+  instead of at server start, so a server that only reads never runs the
+  compiler. Without the Apple Command Line Tools the first send returns
+  `send_helper_unavailable`. `send-message` builds the helper before it asks.
 - Message and attachment IDs are self-locating: a lookup by ID reads one row
   and no ID index is built. Every message and attachment ID changes once. An
   ID from 0.3 returns `invalid_id` with the reason `id_from_older_version`,
@@ -93,13 +179,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   is about 19.4 KB instead of 24.8 KB in 0.3.2.
 - Every tool error also carries a fixed `message`, and a `fix_command` when a
   terminal command fixes the state. The text of an error reply is about 40 to 160
-  bytes larger than in 0.3.2. `send_disabled` names both `wechat-bridge enable-send`
-  and `serve --enable-send`.
+  bytes larger than in 0.3.2.
 - Every tool argument has a description in the input schema. The schemas no
   longer carry the `title` that the SDK made from each argument name. A rule
   that links two arguments (for example `before` + `after` at most 100) is
-  stated at each of them. The `tools/list` reply is about 15.5 KB instead of
-  12.4 KB in 0.3.2; about 0.7 KB of the difference is the `detail` argument.
+  stated at each of them. Measured as the size of the `tools/list` reply and
+  of the server instructions over stdio: a default server (15 tools, with
+  `send_message`) sends about 17.3 KB and 1.5 KB, a `serve --read-only`
+  server (14 tools) about 15.4 KB and 0.8 KB, and 0.3.2 sent 12.3 KB and
+  0.5 KB. About 0.7 KB of the difference is the `detail` argument.
 - Message and attachment IDs are longer than in 0.3 (74 to 92 and 76 to 126
   hex characters instead of 64), so with `detail: "full"` a page of 50
   attachments is about 6% larger than in 0.3.2.
@@ -187,8 +275,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   for each cell. Values, types, order and limits are the same; a row over the
   size limit, invalid text or a statement error is read again cell by cell.
   The `sql` tool keeps the cell path.
-- `send_message` and `wechat-bridge reveal` close their database connections
-  after the one read they need, before the Accessibility steps run.
+- `wechat-bridge send-message` and `wechat-bridge reveal` close their
+  database connections after each read of the recipient, before the
+  Accessibility steps run. `send_message` reads the recipient through the
+  server's live source, outside the read tools' call budget and retries.
 - The source distribution lists its content explicitly, and both packages
   exclude key, identity, database and `.env` file names, also in a checkout
   where the build does not read `.gitignore`. `scripts/check_sdist.py` builds
@@ -199,25 +289,30 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   `docs/install.md`, `docs/cli.md`, `docs/features.md` and `docs/privacy.md`.
   `docs/install.md` is the one install guide, with a shorter agent prompt and
   one section that states what a key capture does.
-- The documentation states that the bridge does not ask before a
-  `send_message` call or a CDN download, and that no client permission prompt
-  is verified. A call that names another chat, with that chat's valid ID and
-  display name, passes every server check unless an allowlist is set, and the
-  send result does not name the chat. The send checks are the same as in
-  0.3.2.
+- The documentation describes sending without a person: what the recipient
+  checks do and do not do, the allowlist as the only hard bound on the
+  recipient, prompt injection, and read-only mode. It states that the bridge
+  does not ask before a CDN download, and that no client permission prompt is
+  verified.
 - `docs/compatibility.md` has a test status section. 0.4.0 is verified on
-  synthetic data only. Sending, the CDN download, the offspace fetch and the
-  helper that opens WeChat have never run on a real account.
+  synthetic data only. Sending, the account check, the CDN download, the
+  offspace fetch and the helper that opens WeChat have never run on a real
+  account.
 - Known limits of setup, unchanged from 0.3.2, with their workarounds in
   `docs/troubleshooting.md`: `discover` stops when more than one account
-  folder exists, and no option selects one; a SQLCipher path that `discover`
-  saved before SQLCipher was installed stays in `config.json`, and each key
-  capture then ends with `partial_coverage`; `doctor` checks the default
-  SQLCipher path, not the saved one, and does not check the Apple developer
-  tools that `setup prepare` needs.
+  folder exists, and no option selects one; `doctor` does not check the
+  Apple developer tools that `setup prepare` and the first send need.
 
 ### Fixed
 
+- A `config.json` that names a SQLCipher library file that no longer exists
+  does not stop reading: the bridge uses the default library when the saved
+  one is gone and the default one exists. Before, each key capture on such an install ended with
+  `partial_coverage`.
+- `doctor` reports `sqlcipher_available` for the library that the bridge
+  will open, not for the default path. `setup prepare` refuses with
+  `sqlcipher_unavailable` before any key capture when that library does not
+  load.
 - `list_attachments` and `list_missing_attachments` no longer leave out an
   attachment that is stored below a chat's newest message, or a message that
   changes into an attachment in place, after an earlier page of the same
