@@ -30,7 +30,7 @@ features on.
 The bridge reaches no network service by itself, except the experimental CDN
 download below and the optional, checksum-verified SQLCipher build script
 above. A message that your assistant sends goes out through the WeChat app,
-as if you had typed it. Your AI client does send data. Whatever the assistant retrieves goes to
+as if you had typed it. Your MCP client does send data. Whatever the assistant retrieves goes to
 the model behind it, so the model provider sees the messages, contact names,
 files and Moments posts in tool results. Register the server only with clients
 you trust with your messages. The Moments tools also show your friends' posts,

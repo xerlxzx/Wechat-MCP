@@ -221,28 +221,28 @@ and its settings, and no client prompt has been verified.
 These are outside what the bridge can stop. They are the documented design,
 not vulnerabilities:
 
-- **Prompt injection.** Messages, Moments posts, contact and group names and
+- Prompt injection: messages, Moments posts, contact and group names and
   files come from other people. Text in them can tell the assistant to send
   something. The bridge never sees the user's words, and no person stands
   between such an instruction and a send. The tool description and the server
   instructions tell the assistant to send only what the user asked for; the
   bridge cannot enforce that.
-- **Another real chat.** A call that gives another chat's valid ID with that
+- Another real chat: a call that gives another chat's valid ID with that
   chat's own display name passes every check, and the message goes there.
   `context_message_id` (optional) and the result, which names the chat,
   reduce this. With no allowlist (the default), nothing on the server limits
   which chat a call names. The allowlist is the only hard bound on where a
   send can go.
-- **A process of the same macOS user.** The switch is a 0600 file in the
+- A process of the same macOS user: the switch is a 0600 file in the
   private folder. A program that runs as the user can delete it, and no file
   means sending is on. Such a program can also edit `config.json`, lift a
   block, change the bridge's own Python code, or fake a terminal for
   `send-message`.
-- **An assistant with a shell or screen control.** An MCP client that also
+- An assistant with a shell or screen control: an MCP client that also
   gives the assistant a shell or control of the screen on the same Mac lets
   it run `wechat-bridge` itself or work the WeChat window directly, without
   the bridge and its checks. Read-only mode does not stop that.
-- **The window match.** The helper matches the WeChat window by display name
+- The window match: the helper matches the WeChat window by display name
   and the group or direct label only. The databases, not the window, prove
   which conversation the ID names. A second chat with the same name that
   WeChat shows and the databases do not hold yet cannot be ruled out.

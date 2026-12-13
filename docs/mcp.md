@@ -1094,7 +1094,7 @@ tools keep working. A chat that is not on a valid list is refused with
 | Argument | Rule |
 | --- | --- |
 | `conversation_id` | `conversation_<64 hex>`, from `list_conversations` |
-| `recipient_name` | The conversation's full display name, exactly as the bridge reads it, from the same result as `conversation_id` |
+| `recipient_name` | 1 to 256 characters: the conversation's full display name, exactly as the bridge reads it, from the same result as `conversation_id` |
 | `text` | 1 to 2000 characters; no control character except newline, and no character that hides or reorders text (see `invalid_text`) |
 | `context_message_id` | Optional. The full `message_` ID of the message this send answers. The send is refused unless that message is in this conversation |
 
@@ -1145,7 +1145,12 @@ retries a send, and no send code maps to `retry_later`.
 
 ### Order of the checks
 
-The bridge checks in this order and stops at the first failure:
+Before these steps, the tool's input schema rejects a malformed
+`conversation_id` or `context_message_id`, an empty text or one over 2000
+characters, and an empty `recipient_name` or one over 256 characters, with
+`invalid_arguments`. Then the server checks that sending is on, so a call
+made while sending is off returns `send_disabled` whatever its arguments.
+After that, the bridge checks in this order and stops at the first failure:
 
 1. The text, the form of the conversation ID, and that `recipient_name` is
    present and holds no character that hides or reorders text.

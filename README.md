@@ -26,7 +26,8 @@ you ask.
 Status: experimental. Live reading was run read-only on a real account for a
 v0.4.0 release candidate. This release is verified on synthetic data only.
 Sending was tested with synthetic databases and a simulated WeChat window; it
-has not been run against a real WeChat account.
+has not been run against a real WeChat account, and the helper program that
+works the WeChat window was compiled, not run.
 [Test status](docs/compatibility.md#test-status) gives the details.
 
 ## What you can ask
