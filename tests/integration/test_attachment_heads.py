@@ -3,9 +3,9 @@ import pytest
 
 from tests.integration.test_attachment_paging import kept_tables
 from tests.integration.test_live_repository import COLUMNS, conversation, factory, live_case, without_times, write
-from tests.support.golden import DIRECT_TABLE
+from tests.support.golden import DIRECT_TABLE, FILE_TYPE
 from tests.support.schemas import TABLE
-from wechat_bridge.adapters.wechat_4_1 import ATTACHMENT_TYPE_SQL
+from wechat_bridge.adapters.wechat_4_1 import ATTACHMENT_TYPE_SQL, SUM_MODULUS
 
 IMAGE = "'<msg><img /></msg>'"
 SHARDS = {"message/message_0.db": (TABLE, DIRECT_TABLE), "message/message_1.db": (TABLE,)}
@@ -316,3 +316,49 @@ def test_a_time_change_of_the_newest_image_with_an_append_after_it_is_seen(tmp_p
           f"UPDATE {DIRECT_TABLE} SET create_time=1700000990 WHERE local_id=8;"
           f"INSERT INTO {DIRECT_TABLE}({COLUMNS}, sort_seq) VALUES(9,2009,1,1,1600000003,'new text',0,1600000003000)")
     assert without_times(repository.list_attachments(limit=1)) == without_times(fresh(cfg, limit=1))
+
+def checksum_value(local_id, local_type, create_time, sort_seq, path):
+    """The value that attachment_sums squares for one attachment row on the given path."""
+    value = (local_id % SUM_MODULUS) * 1000003 + (local_type % SUM_MODULUS) * 999983 + sort_seq % SUM_MODULUS
+    if path == "table":
+        value += (create_time % SUM_MODULUS) * 1000033 + 7
+    return value % SUM_MODULUS
+
+
+@pytest.mark.parametrize("path", ["index", "table"])
+def test_an_image_above_the_newest_row_is_listed_when_the_same_write_keeps_the_checksum_equal(tmp_path, monkeypatch, path):
+    # The checksum is a sum, so a write that adds a row and deletes a row of the same value leaves it equal (by
+    # chance about 1 in 2**31; the local_id here is solved for it). The read of the rows above the newest row is
+    # then the only check, and the new image must still be listed.
+    cfg, repository = heads_case(tmp_path, monkeypatch, path)
+    sort_seq = (lambda time: time * 1000) if path == "index" else (lambda time: 0)  # the golden tables hold no sort_seq
+    old, new_time = (3, 3, 1600000000), 1700001000  # the direct chat's old image; a time above every row
+    target = checksum_value(*old, sort_seq(old[2]), path)
+    rest = checksum_value(0, 3, new_time, sort_seq(new_time), path)
+    local_id = (target - rest) * pow(1000003, -1, SUM_MODULUS) % SUM_MODULUS
+    while local_id <= 7:
+        local_id += SUM_MODULUS
+    assert checksum_value(local_id, 3, new_time, sort_seq(new_time), path) == target
+    first = repository.list_attachments(limit=200)  # keeps a head for every table
+    assert first["items"]
+    stored = sort_seq(new_time) if path == "index" else "NULL"
+    write(cfg, "message/message_0.db",
+          f"DELETE FROM {DIRECT_TABLE} WHERE local_id={old[0]};"
+          f"INSERT INTO {DIRECT_TABLE}({COLUMNS},sort_seq) VALUES({local_id},2900,3,1,{new_time},{IMAGE},0,{stored})")
+    assert without_times(repository.list_attachments(limit=1)) == without_times(fresh(cfg, limit=1))
+    expected = fresh(cfg, limit=200)
+    assert any(item["message_id"] not in {i["message_id"] for i in first["items"]} for item in expected["items"])
+    assert without_times(repository.list_attachments(limit=200)) == without_times(expected)
+
+
+@pytest.mark.parametrize("new_type, content", [
+    ((1 << 32) | 3, None), (FILE_TYPE, "'<msg><appmsg><type>6</type><title>plan.txt</title></appmsg></msg>'")])
+def test_a_type_and_time_change_below_the_newest_row_gives_the_page_of_a_fresh_read(tmp_path, monkeypatch, new_type, content):
+    # The index checksum leaves out create_time, so the change of local_type is what shows this write.
+    cfg, repository = heads_case(tmp_path, monkeypatch, "index")
+    before = repository.list_attachments(limit=1)  # keeps the heads
+    changed = f"local_type={new_type},create_time=1700000999" + (f",message_content={content}" if content else "")
+    write(cfg, "message/message_0.db", f"UPDATE {DIRECT_TABLE} SET {changed} WHERE local_id=3")  # 7 stays the newest row
+    expected = fresh(cfg, limit=1)
+    assert without_times(expected["items"]) != without_times(before["items"])
+    assert without_times(repository.list_attachments(limit=1)) == without_times(expected)
