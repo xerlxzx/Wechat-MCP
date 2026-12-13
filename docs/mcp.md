@@ -1209,12 +1209,13 @@ After that, the bridge checks in this order and stops at the first failure:
     `sent` when the window shows it, `unconfirmed` when it does not.
 
 Two names are look-alikes when a person could not tell them apart on screen.
-The bridge makes two keys from each name, and one equal key is enough. For
-both keys it applies NFKC normalization, removes every space, control, format,
+The bridge makes three keys from each name, and one equal key is enough. For
+each key it applies NFKC normalization, removes every space, control, format,
 private-use, unassigned and default-ignorable character, and maps each
-look-alike character to its prototype. The look-alike characters come from the
-Unicode confusables data (UTS #39, version 18.0.0), which covers Cyrillic,
-Greek, Armenian, Cherokee and the other scripts the standard lists.
+look-alike character to its prototype. For the first two keys the look-alike
+characters come from the Unicode confusables data (UTS #39, version 18.0.0),
+which covers Cyrillic, Greek, Armenian, Cherokee and the other scripts the
+standard lists.
 
 - The first key ignores case. `Mom`, `mom`, `MOM`, `Mom ` and `Mom` followed
   by a zero-width space are look-alikes, and so is `Мом` written with Cyrillic
@@ -1223,6 +1224,10 @@ Greek, Armenian, Cherokee and the other scripts the standard lists.
 - The second key keeps the case. In it capital `I`, small `l`, the digit `1`
   and the bar `|` are one letter, and `rn` counts as `m`: `Iris` and `lris`
   are look-alikes, and so are `Tom` and `Torn`.
+- The third key is the key of 0.3, unchanged: a short table of Cyrillic and
+  Greek letters, with capital `I`, the digit `1` and the bar written as `l`
+  before the case is ignored. It keeps every pair that 0.3 counted, such as
+  `IAN` and `LAN`, or `Team 10` and `Team lo`.
 
 Small `i` and small `l` stay two letters, so `Mei` and `Mel` are two names. A
 mark over or under a letter stays a difference, so `Jose` and `José` are two
@@ -1230,9 +1235,11 @@ names. Some Chinese and Japanese characters that the standard lists as
 look-alikes count as one character, such as `未` and `末`, `土` and `士`,
 `日` and `曰`, and the katakana `カ` and the character `力`; variant forms such
 as `吴` and `吳` count as one too. A pair that the data does not list is not
-caught. The keys only find
-other holders of a name; the comparison of `recipient_name` with the display
-name and with the window title stays exact.
+caught. The keys only find other holders of a name; the comparison of
+`recipient_name` with the display name and with the window title stays exact.
+The bridge checks the data file against its SHA-256 when it reads it. With a
+changed file `serve` does not start and reports `internal_error`;
+`serve --read-only` still starts.
 
 The helper types no keystrokes and does not use the clipboard. It moves the
 mouse and brings WeChat to the front, so keystrokes typed into another app at

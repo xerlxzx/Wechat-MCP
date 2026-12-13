@@ -67,9 +67,10 @@ helper program that works the WeChat window was compiled, not run.
   version 18.0.0), with a small table of Cyrillic and Greek letters on top, in
   place of that table alone, so look-alikes from Armenian, Cherokee and the
   other listed scripts make a recipient ambiguous too, and so does `rn` for
-  `m`. Greek nu and upsilon now count as `v` and `u`, as in the standard. The
-  data ships in the package under the Unicode License V3 (see
-  `THIRD_PARTY_NOTICES.md`).
+  `m`. Greek nu and upsilon also count as `v` and `u`, as in the standard.
+  Every pair that 0.3.2 counted still counts. The data ships in the package
+  under the Unicode License V3 (see `THIRD_PARTY_NOTICES.md`), and the bridge
+  checks the file against its SHA-256 when it reads it.
 - After the wait for the send lock, again before the text is written into the
   chat and again right before Send is pressed, the bridge reads the recipient
   from the databases and then checks that the client still waits for the call,
