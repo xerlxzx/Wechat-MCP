@@ -1260,7 +1260,8 @@ same chat within 10 minutes returns `duplicate_send`; an attempt that ended
 in a refusal before the press does not count toward this rule, because
 nothing was pressed. The exception is a helper that fails at the press with
 `send_helper_unavailable` or `send_helper_untrusted`: that attempt still
-counts for 10 minutes.
+counts for 10 minutes. It also counts twice toward the hourly limit, once as
+the attempt and once as the refusal.
 
 When the MCP client cancels the call or closes its connection, the bridge
 stops at the next re-check (steps 6, 9 and 10) and returns `send_cancelled`;
