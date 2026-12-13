@@ -199,21 +199,78 @@ def test_a_chat_that_cannot_be_wheeled_to_its_end_gets_nothing(tmp_path):
     assert driver.calls == OPENED and driver.composer == '' and log.blocks() == {}
 
 
-def test_the_helper_wheels_the_named_chat_to_its_end_on_both_ways_to_open_it():
-    """The helper is Swift, which these tests do not run. They hold the lines that make the open step wheel the
-    chat to its end: when the chat is already open, and after the click on its row."""
+class ShowsLate(Fake):
+    """The open step ends, and then WeChat shows another chat with the same title and kind, scrolled up at an old
+    line that equals the proof text. `late_title` models a title that shows only after the open step gave up its
+    wait: that step then wheels nothing."""
+    late_title = False
+    def open_chat(self, pid, name, kind):
+        self.pids.append(pid); self.calls.append('open')
+        self.title = 'the chat before' if self.late_title else name
+        self.pending = name
+    def state(self, pid):
+        if self.pending:
+            self.title, self.pending = self.pending, None
+            self.bubbles = ['the newest line of the other chat']; self.scrolled = [MINE]
+        return super().state(pid)
+
+
+@pytest.mark.parametrize('late_title', [False, True])
+def test_a_chat_that_shows_after_the_open_step_is_wheeled_to_its_end_by_the_step_that_writes(tmp_path, late_title):
+    driver = ShowsLate(); driver.late_title = late_title; driver.bubbles = ['a line of the chat that was open']
+    sender, driver, log, _ = build(tmp_path, driver, proof=(MINE,))
+    assert code(lambda: sender.send(CONV, 'Alice', 'hello')) == 'refused_chat_unverified'
+    assert driver.composer == '' and 'click' not in driver.calls and log.blocks() == {}
+
+
+def test_a_chat_that_is_scrolled_up_after_the_write_is_wheeled_to_its_end_by_the_step_that_presses(tmp_path):
+    """Between the write and the press the window comes to show an old line that equals the proof text, over
+    newest messages that do not. The step that presses wheels the chat to its end and refuses."""
+    class Scrolled(Fake):
+        def set_composer(self, pid, name, kind, text, proof):
+            super().set_composer(pid, name, kind, text, proof)
+            self.bubbles = ['the newest line of the other chat']; self.scrolled = [MINE]
+    driver = Scrolled(); driver.bubbles = [MINE]
+    sender, driver, log, _ = build(tmp_path, driver, proof=(MINE,))
+    assert code(lambda: sender.send(CONV, 'Alice', 'hello')) == 'refused_chat_unverified'
+    assert driver.calls[-2:] == ['click', 'clear'] and driver.composer == '' and log.blocks() == {}
+
+
+def test_the_named_chat_that_a_person_scrolls_up_after_the_write_still_gets_the_message(tmp_path):
+    class Scrolled(Fake):
+        def set_composer(self, pid, name, kind, text, proof):
+            super().set_composer(pid, name, kind, text, proof)
+            self.scrolled = [MINE]       # the proof is still on the screen, so the checks of the bridge pass
+    driver = Scrolled(); driver.bubbles = ['an older line', MINE]
+    sender, driver, _, _ = build(tmp_path, driver, proof=(MINE,))
+    assert sender.send(CONV, 'Alice', 'hello')['state'] == 'sent' and driver.bubbles == ['an older line', MINE, 'hello']
+
+
+def test_the_helper_wheels_the_chat_to_its_end_in_each_step_that_opens_writes_or_presses():
+    """The helper is Swift, which these tests do not run. They hold the lines that make each step wheel the chat to
+    its end: the open step on both of its ways, and the steps that write and press right before they look for a
+    proof text, in the same run."""
     from pathlib import Path
     import wechat_bridge.send.sender as sender_module
     source = (Path(sender_module.__file__).parent / 'wechat_ui.swift').read_text(encoding='utf-8')
-    assert 'if chatIs(chatState(w)), matches(rows()).count <= 1 { scrollToEnd(); out(["ok": true]) }' in source
-    assert 'if chatIs(chatState(w)) { scrollToEnd() }\n            out(["ok": true])' in source
-    assert source.count('out(["ok": true])') == source.count('scrollToEnd()') - 1 + 4     # every ok of open comes after a scroll
-    body = source[source.index('    func scrollToEnd() {'):source.index('    if chatIs(chatState(w)), matches(rows()).count <= 1 {')]
-    for line in ('guard var last = shown() else { fail("chat_unverified") }', 'guard let l = messageList(), let f = frameOf(l) else { fail("chat_unverified") }',
+    assert 'if chatIs(chatState(w)), matches(rows()).count <= 1 { scrollToEnd(w); out(["ok": true]) }' in source
+    assert 'if chatIs(chatState(w)) { scrollToEnd(w) }\n            out(["ok": true])' in source
+    wheel = ('    guard chatIs(chatState(w)) else { fail("state_changed") }\n'
+             '    scrollToEnd(w)   // in this run: the proof below is read from the end of the chat that is open now\n')
+    write = source[source.index('case "set_composer":'):source.index('case "click_send":')]
+    press = source[source.index('case "click_send":'):source.index('case "clear_composer":')]
+    assert wheel + '    let s = chatState(w)\n    if chatIs(s), !proven(s) { fail("chat_unverified") }\n' in write
+    assert wheel + '    let first = chatState(w)\n    if chatIs(first), !proven(first) { fail("chat_unverified") }\n    guard verified() else { fail("state_changed") }\n' in press
+    assert write.index('scrollToEnd(w)') < write.index('AXUIElementSetAttributeValue') and write.count('chatState(w)') == 2
+    assert press.index('scrollToEnd(w)') < press.index('mouseClick(b') and 'return chatIs(s) && proven(s) &&' in press
+    assert source.count('scrollToEnd(w)') == 4 and 'let scrollSteps = 24\n' in source
+    body = source[source.index('func scrollToEnd(_ w: AXUIElement) {'):source.index('switch command {')]
+    for line in ('guard var last = shown() else { fail("chat_unverified") }', 'for _ in 0..<scrollSteps {',
+                 'guard let l = messageList(), let f = frameOf(l) else { fail("chat_unverified") }',
                  'moveMouse(p, within: l); usleep(40_000)', 'guardPoint(p, within: l)', 'wheel1: -30', 'usleep(250_000)',
                  'guard let now = shown() else { fail("chat_unverified") }', 'still = now == last ? still + 1 : 0', 'if still >= 3 { return }'):
         assert line in body, line
-    assert body.rstrip().endswith('fail("chat_unverified")\n    }')
+    assert body.rstrip().endswith('    fail("chat_unverified")\n}')
 
 
 def test_the_bubble_limit_is_the_number_of_messages_that_the_databases_compare():

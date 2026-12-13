@@ -87,11 +87,15 @@ RESOURCE_DB, HARDLINK_DB = 'message/message_resource.db', 'hardlink/hardlink.db'
 
 
 _STORED_ATTRIBUTE = re.compile(r"""="([^"]*)"|='([^']*)'""")
-STORED_DEPTH = 3   # markup inside a text (escaped XML, XML in a CDATA section) is read again this many times
+_TAG_STOP = re.compile(r"""[>"']""")
+STORED_DEPTH = 3     # markup inside a text (escaped XML, XML in a CDATA section) is read again this many times
+STORED_JOIN = 5000   # a text that is joined from pieces has at most this many characters before entities are replaced
+STORED_PIECES = 64   # and at most this many pieces
 
 
 def _stored_parts(text: str) -> list:
-    """The CDATA sections, text nodes and attribute values of one text. Every step is linear in its length."""
+    """The CDATA sections, text nodes and attribute values of one text, found by their marks alone, so that a text
+    with markup that no parser accepts still gives its parts. Every step is linear in the length."""
     parts = [piece.split(']]>', 1)[0] for piece in text.split('<![CDATA[')[1:]]
     for piece in text.split('<')[1:]:
         if '>' in piece:
@@ -102,15 +106,110 @@ def _stored_parts(text: str) -> list:
     return [part for part in parts if part]
 
 
+def _markup_parts(text: str) -> list:
+    """What an XML parser gives for one text, read in one pass that refuses nothing.
+
+    Each piece of character data and each CDATA section; the pieces between two tags joined, so a comment or a
+    second CDATA section does not split a text; all the text inside an element joined; and each attribute value,
+    which may have white space around its "=", as written and with its tabs and line breaks as spaces. A joined
+    text is given as written and with the entities of its character data replaced. A join over STORED_JOIN
+    characters or STORED_PIECES pieces is left out. A tag that never ends is character data.
+    """
+    parts, pieces, ends, opened, gone = [], [], [0], [], set()
+
+    def find(mark, start):
+        if mark in gone:
+            return -1
+        at = text.find(mark, start)
+        if at < 0:
+            gone.add(mark)      # no later search for this mark reads the rest of the text again
+        return at
+
+    def data(raw, plain):
+        if raw:
+            pieces.append((raw, raw if plain else html.unescape(raw)))
+            ends.append(ends[-1] + len(raw))
+            parts.append(raw)
+
+    def joined(start):
+        if 2 <= len(pieces) - start <= STORED_PIECES and ends[-1] - ends[start] <= STORED_JOIN:
+            parts.append(''.join(raw for raw, _ in pieces[start:]))
+            parts.append(''.join(proper for _, proper in pieces[start:]))
+
+    run = at = 0      # the first piece since the last tag; the place in the text
+    while at < len(text):
+        mark = find('<', at)
+        if mark < 0:
+            data(text[at:], False)
+            break
+        data(text[at:mark], False)
+        if text.startswith('<!--', mark):
+            end = find('-->', mark + 4)
+            if end < 0:
+                break
+            at = end + 3
+        elif text.startswith('<![CDATA[', mark):
+            end = find(']]>', mark + 9)
+            data(text[mark + 9:] if end < 0 else text[mark + 9:end], True)
+            if end < 0:
+                break
+            at = end + 3
+        elif text.startswith('<?', mark):
+            end = find('?>', mark + 2)
+            if end < 0:
+                break
+            at = end + 2
+        elif mark + 1 < len(text) and (text[mark + 1].isalpha() or text[mark + 1] in '_:/!'):
+            close, look = -1, mark + 1
+            while True:
+                stop = _TAG_STOP.search(text, look)
+                if stop is None:
+                    break
+                if stop.group() == '>':
+                    close = stop.start()
+                    break
+                end = find(stop.group(), stop.end())
+                if end < 0:
+                    look = stop.end()        # a quote that never closes is no quote
+                    continue
+                value = text[stop.end():end]
+                parts.append(value)
+                if '\t' in value or '\n' in value or '\r' in value:
+                    parts.append(value.replace('\r\n', ' ').replace('\t', ' ').replace('\n', ' ').replace('\r', ' '))
+                look = end + 1
+            if close < 0:
+                data(text[mark:], False)
+                break
+            joined(run)
+            if text[mark + 1] == '/':
+                if opened:
+                    joined(opened.pop())
+            elif text[mark + 1] != '!' and text[close - 1] != '/':
+                opened.append(len(pieces))
+            run, at = len(pieces), close + 1
+        else:
+            data('<', False)     # a "<" that starts no markup is a character
+            at = mark + 1
+    joined(run)
+    last = None
+    for start in reversed(opened):       # elements that never close
+        if len(pieces) - start > STORED_PIECES:
+            break
+        if start != last:
+            joined(start)
+            last = start
+    return [part for part in parts if part]
+
+
 def stored_texts(data: bytes | None) -> tuple:
     """The texts that the payload of a message row holds and that a chat could show for it as a label.
 
-    The whole payload, the payload without a leading "sender:" line, and each text node, CDATA section and attribute
-    value of its XML, each as stored and with its XML entities replaced, and each without the white space around it.
-    A text that holds markup itself (escaped XML, XML in a CDATA section) is read in the same way, STORED_DEPTH
-    times. Bytes that are not UTF-8 are replaced and also left out, and NUL is removed, so a row that the message
-    decoder refuses still gives its text. Only texts of PROOF_MIN_CHARACTERS to PROOF_MAX_CHARACTERS characters are
-    kept: no other text can equal a proof text.
+    The whole payload, the payload without a leading "sender:" line, and what its markup holds (_markup_parts and
+    _stored_parts), each as stored and with its XML entities replaced, each also with CR LF and CR as LF, and each
+    without the white space around it. A text that holds markup itself (escaped XML, XML in a CDATA section) is
+    read in the same way, STORED_DEPTH times. Bytes that are not UTF-8 are replaced and also left out, and NUL is
+    removed, so a row that the message decoder refuses still gives its text. Only texts of PROOF_MIN_CHARACTERS to
+    PROOF_MAX_CHARACTERS characters are kept: no other text can equal a proof text.
     """
     if not data:
         return ()
@@ -124,11 +223,15 @@ def stored_texts(data: bytes | None) -> tuple:
     for depth in range(STORED_DEPTH + 2):
         inner = []
         for text in level:
-            for form in (text, html.unescape(text)):
+            forms = [text, html.unescape(text)]
+            forms += [form.replace('\r\n', '\n').replace('\r', '\n') for form in forms if '\r' in form]
+            for form in forms:
                 if form not in found:
                     found[form] = None
                     if depth <= STORED_DEPTH and ('<' in form or '=' in form):
                         inner.extend(_stored_parts(form))
+                        if '<' in form:
+                            inner.extend(_markup_parts(form))
         level = inner
     texts = {}
     for text in found:
@@ -257,7 +360,7 @@ PROOF_MAX_CHARACTERS = 500
 # out of the comparison. So every row of another type that is not older than the oldest counted text message is
 # compared too, by every text that it stores (stored_texts), and the comparison reaches at least as far back as the
 # newest PROOF_TAIL bubbles of any kind.
-PROOF_TEXT_SQL = "((local_type & 4294967295)=1)"
+PROOF_TEXT_SQL = "(local_type=1)"
 # A proof text must be near the end of its chat, or the window does not show it. This list only chooses which texts
 # are asked for, so a wrong entry costs a refused send and nothing else: the types that are likely to show as a
 # bubble (a type 49 row without a subtype can be a pat).
@@ -1667,6 +1770,8 @@ class LiveRepository:
             # A group text is stored as "sender:" and a line break before the words, and the chat shows the words
             # alone. The decoder keeps a prefix that it cannot tie to the sender, so the words count on their own too.
             texts += [text.split(':\n', 1)[1] for text in texts if ':\n' in text and text.split(':\n', 1)[1]]
+            # The exact text stays first: it is the proof text. A chat may show a text without the white space around it.
+            texts += [text.strip() for text in texts if text.strip() != text and text.strip()]
             return tuple(texts)
 
         def stored(keys):

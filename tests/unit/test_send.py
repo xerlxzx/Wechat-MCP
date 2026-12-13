@@ -38,7 +38,11 @@ class Fake:
         self.pids.append(pid); self.calls.append('activate')
     def open_chat(self, pid, name, kind):
         self.pids.append(pid); self.calls.append('open'); self.title = self.open_title or name
-        if self._is(name, kind):   # like the helper: the named chat is wheeled to its end, another chat is left alone
+        self._wheel(name, kind)
+    def _wheel(self, name, kind):
+        """Like the helper: each step that opens, writes or presses wheels the named chat to its end first, in the
+        step itself. Another chat is left alone."""
+        if self._is(name, kind):
             if self.scroll_error:
                 raise self.scroll_error
             self.scrolled = None
@@ -56,6 +60,7 @@ class Fake:
         return len(self._visible()) + self.untitled <= 40 and any(bubble in proof for bubble in self._visible())
     def set_composer(self, pid, name, kind, text, proof):
         self.calls.append('set:' + text); self.proofs.append(proof)
+        self._wheel(name, kind)
         if self._is(name, kind) and not self._shows(proof):
             raise UiError('chat_unverified')   # like the helper: the open chat shows none of the proof texts
         if not self._is(name, kind) or self.composer != '':
@@ -71,6 +76,7 @@ class Fake:
         self.calls.append('click'); self.proofs.append(proof)
         if self.press_error:
             raise self.press_error
+        self._wheel(name, kind)
         if self._is(name, kind) and not self._shows(proof):
             raise UiError('chat_unverified')   # like the helper: every check runs again in the step that presses
         if not self._is(name, kind) or self.composer != text or not (self.composer and self.send_enabled):

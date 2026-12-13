@@ -1355,12 +1355,12 @@ class Wechat41Adapter:
     def payloads_at(self, schema, table, local_ids):
         """{local_id: the payload bytes of the row} for the given rows of one message table that still exist.
 
-        zstd is removed as decode_message does and nothing else is changed. The value is None for a payload that
-        decode_payload refuses. Rows are read 200 at a time, and a batch over the reader's result limit is split in
+        zstd is removed as decode_message does and nothing else is changed. For a payload that decode_payload
+        refuses, the value is what readable_payload still gives, which can be None. Rows are read 200 at a time, and a batch over the reader's result limit is split in
         half and read again, as messages_at does; only a single row that is itself too large raises
         result_too_large.
         """
-        from .messages import decode_payload
+        from .messages import decode_payload, readable_payload
         found = {}
         ids = sorted({i for i in local_ids if type(i) is int})
         pending = [ids[i:i + 200] for i in range(0, len(ids), 200)]
@@ -1381,7 +1381,7 @@ class Wechat41Adapter:
                     try:
                         found[row["local_id"]] = decode_payload(row["content"], row["flag"])
                     except BridgeError:
-                        found[row["local_id"]] = None
+                        found[row["local_id"]] = readable_payload(row["content"], row["flag"])
             self.observations[schema.database_id] = now_utc()
         return found
 

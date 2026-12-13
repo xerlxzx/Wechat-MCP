@@ -16,6 +16,7 @@ from tests.integration.test_send_recipient_independent import (
 from tests.support.errors import tool_error
 from tests.support.golden import COLUMNS, FILE_TYPE, TABLE_SQL
 from tests.unit.test_send import code
+from wechat_bridge.core.errors import BridgeError
 from wechat_bridge.search.live import (
     PROOF_MAX_CHARACTERS, PROOF_MAX_TEXTS, PROOF_MIN_CHARACTERS, PROOF_NEAR, PROOF_OTHERS, PROOF_TAIL, LiveRepository,
     stored_texts)
@@ -480,6 +481,147 @@ def test_a_text_message_that_the_decoder_refuses_still_counts_against_a_proof(wo
     assert proofs(live)['Frank Moss'] == expected
 
 
+LINK, PLACE = (5 << 32) | 49, 48
+HALVES = ('a line that ', 'two chats could show')
+PARSER_FORMS = {
+    'white space around the equals sign': (PLACE, f'<msg><location x="1" label = "{P}" /></msg>'),
+    'line break before the value': (PLACE, f'<msg><location x="1" label=\n\'{P}\' /></msg>'),
+    'two CDATA sections in one title': (LINK, f'<msg><appmsg><title><![CDATA[{HALVES[0]}]]><![CDATA[{HALVES[1]}]]></title></appmsg></msg>'),
+    'text and a CDATA section in one title': (LINK, f'<msg><appmsg><title>{HALVES[0]}<![CDATA[{HALVES[1]}]]></title></appmsg></msg>'),
+    'comment inside a title': (LINK, f'<msg><appmsg><title>{HALVES[0]}<!-- note -->{HALVES[1]}</title></appmsg></msg>'),
+    'processing instruction inside a title': (LINK, f'<msg><appmsg><title>{HALVES[0]}<?x y?>{HALVES[1]}</title></appmsg></msg>'),
+    'element inside a title': (LINK, f'<msg><appmsg><title>{HALVES[0]}<b>{HALVES[1]}</b></title></appmsg></msg>'),
+    'entity and CDATA in one title': (LINK, '<msg><appmsg><title>a line &#116;hat <![CDATA[two chats could show]]></title></appmsg></msg>'),
+    'line break in an attribute': (PLACE, f'<msg><location label="{P.replace(" two", chr(10) + "two")}" /></msg>'),
+    'tab in an attribute': (PLACE, f'<msg><location label="{P.replace(" two", chr(9) + "two")}" /></msg>'),
+    'quote in a text before the attribute': (PLACE, f'<msg><d>x="</d><location label="{P}" /></msg>'),
+    'greater-than sign in an attribute before the title': (LINK, f'<msg><appmsg a="1 > 0"><title>{P}</title></appmsg></msg>'),
+}
+WRAPPERS = {
+    'as it is': lambda xml: xml,
+    'after 5,000 elements': lambda xml: xml.replace('<msg>', '<msg>' + '<n/>' * 5000, 1),
+    'under 40 levels': lambda xml: '<w>' * 40 + xml + '</w>' * 40,
+    'after a document type': lambda xml: '<!DOCTYPE msg [<!ELEMENT msg ANY>]>' + xml,
+    'before text that is no markup': lambda xml: xml + ' and < then more " text',
+    'after a sender line': lambda xml: 'fictional-sender:\n' + xml,
+    'as escaped markup in a record': lambda xml: '<msg><appmsg><recorditem>' + html.escape(xml) + '</recorditem></appmsg></msg>',
+    'in a CDATA section of a record': lambda xml: '<msg><appmsg><recorditem><![CDATA[' + xml.replace(']]>', ']]]]><![CDATA[>') + ']]></recorditem></appmsg></msg>',
+    'in a root that never closes': lambda xml: '<open><more>' + xml,
+}
+
+
+def put(world, username, local_type, payload: bytes, flag=0, local_id=1):
+    table = 'Msg_' + hashlib.md5(username.encode()).hexdigest()
+    write_sql(world, 'message/message_0.db', f"UPDATE {table} SET local_type={local_type}, message_content=X'{payload.hex()}', "
+                                             f"WCDB_CT_message_content={flag} WHERE local_id={local_id}")
+
+
+# A CDATA section cannot hold a CDATA section; the escaped wrapper covers those forms.
+PARSER_CASES = [(form, wrapper) for form in sorted(PARSER_FORMS) for wrapper in sorted(WRAPPERS)
+                if not (wrapper == 'in a CDATA section of a record' and 'CDATA' in form)]
+
+
+@pytest.mark.parametrize('form, wrapper', PARSER_CASES)
+def test_a_text_that_an_xml_parser_reads_from_a_row_of_another_chat_is_no_proof(world, live, form, wrapper):
+    """A member of the other chat chooses the markup. Whatever a parser would read from it as one text counts, also
+    when the markup around it is more than the parser of the bridge accepts."""
+    local_type, xml = PARSER_FORMS[form]
+    add_chat(world, 'fictional-frank', 'Frank Moss', [P, 'kept'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['placeholder'])
+    put(world, 'fictional-gail', local_type, WRAPPERS[wrapper](xml).encode())
+    assert proofs(live)['Frank Moss'] == ('kept',)
+
+
+@pytest.mark.parametrize('ending', ['\r\n', '\r'])
+def test_a_line_end_that_a_parser_reads_as_a_line_feed_counts_against_a_proof(world, live, ending):
+    words = 'first line\nsecond line'
+    add_chat(world, 'fictional-frank', 'Frank Moss', [words, 'kept'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['placeholder'])
+    put(world, 'fictional-gail', LINK, f'<msg><appmsg><title>first line{ending}second line</title></appmsg></msg>'.encode())
+    assert proofs(live)['Frank Moss'] == ('kept',)
+
+
+@pytest.mark.parametrize('flag', [0, 4])
+def test_a_payload_that_is_too_large_for_the_decoder_still_counts_against_a_proof(world, live, flag):
+    from compression import zstd
+    add_chat(world, 'fictional-frank', 'Frank Moss', [P, 'kept'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['placeholder'])
+    xml = f'<msg><appmsg><title>{P}</title><des>{"x" * (1 << 20)}</des></appmsg></msg>'.encode()
+    put(world, 'fictional-gail', LINK, zstd.compress(xml) if flag else xml, flag)
+    assert proofs(live)['Frank Moss'] == ('kept',)
+
+
+def test_known_limit_a_row_that_is_too_large_to_read_stops_the_proof_texts(world, live):
+    """Known limit: one row over the size that the reader gives back makes the read fail. No proof text is given,
+    so no send goes out."""
+    add_chat(world, 'fictional-frank', 'Frank Moss', [P, 'kept'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['placeholder'])
+    table = 'Msg_' + hashlib.md5(b'fictional-gail').hexdigest()
+    write_sql(world, 'message/message_0.db', f"UPDATE {table} SET local_type={LINK}, message_content=zeroblob(9 * 1024 * 1024) WHERE local_id=1")
+    with pytest.raises(BridgeError) as raised:
+        proofs(live)
+    assert raised.value.code == 'result_too_large'
+
+
+def test_a_payload_with_a_flag_that_the_decoder_refuses_still_counts_against_a_proof(world, live):
+    add_chat(world, 'fictional-frank', 'Frank Moss', [P, 'kept'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['placeholder'])
+    put(world, 'fictional-gail', LINK, f'<msg><appmsg><title>{P}</title></appmsg></msg>'.encode(), flag=9)
+    assert proofs(live)['Frank Moss'] == ('kept',)
+
+
+@pytest.mark.parametrize('around', ['{}\n', '  {}', '\t{} \n'])
+def test_a_text_message_of_another_chat_with_white_space_around_it_counts_against_a_proof(world, live, around):
+    add_chat(world, 'fictional-frank', 'Frank Moss', [P, 'kept'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['placeholder'])
+    put(world, 'fictional-gail', 1, around.format(P).encode())
+    assert proofs(live)['Frank Moss'] == ('kept',)
+
+
+def test_text_rows_with_a_subtype_do_not_count_toward_the_compared_messages(world, live):
+    """Only a plain text message counts toward the 40. A row of type 1 with a subtype is a row of another type, so
+    40 of them do not move an older link out of the comparison."""
+    add_chat(world, 'fictional-frank', 'Frank Moss', [P, 'kept'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', [OTHER_FORMS['link title']] + [((7 << 32) | 1, f'line {i}') for i in range(PROOF_TAIL)])
+    assert proofs(live)['Frank Moss'] == ('kept',)
+
+
+def test_the_reader_of_stored_texts_gives_what_an_xml_parser_gives():
+    """Random documents: every text, tail, joined text and attribute value that the standard parser reads, of a
+    length that could be a proof text, is among the stored texts."""
+    import random
+    import xml.etree.ElementTree as ET
+    chance = random.Random(20261213)
+    words = ['alpha', 'beta & gamma', 'one < two', 'three > two', 'say "hi"', "it's", 'tab\there', 'line\nbreak', ' edge ', ']] not the end', 'x=y']
+    def text():
+        return ' '.join(chance.choice(words) for _ in range(chance.randint(1, 3)))
+    def written(value):
+        cut = chance.randint(0, len(value))
+        if chance.random() < 0.3 and ']]>' not in value[cut:]:
+            return html.escape(value[:cut], quote=False) + '<![CDATA[' + value[cut:] + ']]>'
+        value = html.escape(value, quote=False)
+        return value.replace('h', '&#104;', 1) if chance.random() < 0.3 else value
+    def element(depth):
+        attributes = ''.join(f' a{n}{chance.choice(["=", " = ", "\n="])}"{html.escape(text())}"' for n in range(chance.randint(0, 2)))
+        body = written(text()) if chance.random() < 0.8 else ''
+        for _ in range(chance.randint(0, 3) if depth < 4 else 0):
+            body += chance.choice(['', '<!-- c -->', '<?p i?>']) + element(depth + 1) + (written(text()) if chance.random() < 0.5 else '')
+        return f'<e{depth}{attributes}>{body}</e{depth}>' if body or chance.random() < 0.5 else f'<e{depth}{attributes}/>'
+    checked = 0
+    for _ in range(300):
+        document = element(0)
+        root = ET.fromstring(document)
+        found = set(stored_texts(document.encode()))
+        for node in root.iter():
+            pieces = [piece for piece in node.itertext()]
+            wanted = [node.text, node.tail, *node.attrib.values()] + ([''.join(pieces)] if len(pieces) <= 64 else [])
+            for value in wanted:
+                if value is not None and 4 <= len(value) <= 500:
+                    assert value in found, (document, value)
+                    checked += 1
+    assert checked > 3000
+
+
 def test_a_label_with_a_greater_than_sign_counts_against_a_proof(world, live):
     add_chat(world, 'fictional-frank', 'Frank Moss', [GREATER, 'kept'])
     add_chat(world, 'fictional-gail', 'Gail Reed', [((5 << 32) | 49, f'<msg><appmsg><title>{GREATER}</title></appmsg></msg>')])
@@ -496,7 +638,11 @@ def test_a_text_message_that_the_decoder_refuses_is_no_proof_itself(world, live)
 
 
 @pytest.mark.parametrize('payload', [b'<![CDATA[' * 110_000, b'>' * 1_000_000, b'="' * 500_000 + b'x', b"='" * 500_000, b'<a>' * 330_000,
-                                     b'&lt;' * 250_000, b'&amp;' * 200_000, b'<a b="' + b'&lt;c d=&quot;' * 70_000, b'x:\n' * 330_000])
+                                     b'&lt;' * 250_000, b'&amp;' * 200_000, b'<a b="' + b'&lt;c d=&quot;' * 70_000, b'x:\n' * 330_000,
+                                     b'<a>x' * 250_000, (b'<a>x' * 64 + b'</a>' * 64) * 1900, b'<a b=\'' * 160_000, b'<!--' * 250_000,
+                                     b'<?' * 500_000, b'<a k="<![CDATA[' * 60_000 + b'x' + b']]>">' * 60_000,
+                                     b''.join(b'<a b="&lt;c d=&quot;%d&quot;&gt;<![CDATA[<e f=\'%d\'>]]>">' % (i, i) for i in range(16_000)),
+                                     b'<a>' + b'&amp;lt;b&amp;gt;' * 60_000 + b'</a>', b''.join(b'<%d>%d>' % (i, i) for i in range(60_000))])
 def test_a_large_payload_is_read_in_a_bounded_time(payload):
     """A member of a chat chooses the payload. About 1 MB of it must not hold the read for long."""
     started = time.monotonic()
@@ -518,6 +664,27 @@ def test_what_a_payload_gives_as_texts():
     assert 'third level' in stored_texts(deep)
     assert PROOF_OTHERS == 1000      # the number that the documents give
     assert 'text after it' in stored_texts(b'<a b="x > y">text after it</a>')
+
+
+def test_markup_that_no_parser_accepts_still_gives_its_parts():
+    """After a comment that never ends, a parser reads nothing. The parts are still found by their marks."""
+    assert 'the inner words' in stored_texts(b'<!-- <![CDATA[the inner words]]>')
+    assert 'the inner words' in stored_texts(b'<!-- a="the inner words"') and 'the inner words' in stored_texts(b"<!-- a='the inner words'")
+    assert 'the inner words' in stored_texts(b'<!-- <a b="x > y">the inner words</a>')
+    assert 'one > two' in stored_texts(b'<!-- <t>one > two</t>')
+    assert 'the inner words' in stored_texts(b'<1>the inner words<2>')
+
+
+def test_what_the_one_pass_reader_gives_for_markup():
+    assert 'two parts' in stored_texts(b'<t>two <!-- c -->parts</t>') and 'two parts' in stored_texts(b'<t>two <![CDATA[parts]]></t>')
+    assert 'all of it' in stored_texts(b'<t>all <b>of</b> it</t>') and 'all of it' in stored_texts(b'<t>all <b>of</b> it')
+    assert 'a < b & c' in stored_texts(b'<t>a &lt; <![CDATA[b & c]]></t>')
+    assert 'one two' in stored_texts(b'<t a="one\ntwo"/>') and 'one two' in stored_texts(b'<t a="one\r\ntwo"/>')
+    assert 'one\ntwo' in stored_texts(b'<t>one\r\ntwo</t>') and 'one\ntwo' in stored_texts(b'<t>one\rtwo</t>')
+    assert 'the value' in stored_texts(b'<t a = "the value"/>') and 'the value' in stored_texts(b"<t a\n=\n'the value'/>")
+    pieces = b''.join(b'<b>%d</b>' % n for n in range(10, 10 + 64))
+    assert ''.join(str(n) for n in range(10, 74)) in stored_texts(b'<t>' + pieces + b'</t>')              # 64 pieces: joined
+    assert ''.join(str(n) for n in range(10, 75)) not in stored_texts(b'<t>' + pieces + b'<b>74</b></t>')   # known limit: 65
 
 
 def test_known_limit_how_deep_markup_inside_a_text_is_read():

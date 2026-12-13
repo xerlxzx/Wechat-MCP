@@ -152,6 +152,36 @@ func proven(_ s: [String: Any]?) -> Bool {
     return bubbles.contains { b in let bs = scalars(b); return proof.contains { $0 == bs } }
 }
 
+/// The window gives no scroll position, and a chat that is scrolled up shows old messages, which the proof check does
+/// not cover. So the message list is wheeled down until three steps in a row change nothing that it shows: the chat
+/// is then at its end. Each step waits for the list to draw. A missing list or a list that still changes after
+/// scrollSteps steps ends the command with chat_unverified; a covered list ends it with the code of guardPoint.
+/// Nothing is written or pressed after any of them. 24 steps take about 9 seconds, inside the time that the driver
+/// gives each command. The steps that write and press call this in their own run, right before they look for a
+/// proof text, so the proof is always read from the end of the chat that is open at that moment.
+let scrollSteps = 24
+func scrollToEnd(_ w: AXUIElement) {
+    func messageList() -> AXUIElement? { findFresh(w) { ident($0) == "chat_message_list" } }
+    func shown() -> String? {
+        messageList().map { l in children(l).map { ident($0) + "\u{1}" + (str($0, kAXTitleAttribute) ?? "") }.joined(separator: "\u{2}") }
+    }
+    guard var last = shown() else { fail("chat_unverified") }
+    var still = 0
+    for _ in 0..<scrollSteps {
+        guard let l = messageList(), let f = frameOf(l) else { fail("chat_unverified") }
+        let p = CGPoint(x: f.midX, y: f.midY)
+        moveMouse(p, within: l); usleep(40_000)
+        guardPoint(p, within: l)
+        CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -30, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
+        usleep(250_000)
+        guard let now = shown() else { fail("chat_unverified") }
+        still = now == last ? still + 1 : 0
+        last = now
+        if still >= 3 { return }
+    }
+    fail("chat_unverified")
+}
+
 switch command {
 case "activate":
     if !isFront() { run("/usr/bin/open", ["-b", "com.tencent.xinWeChat"]) }
@@ -184,32 +214,8 @@ case "open":
     // The chat list must already show. The helper never presses a tab or other control it cannot identify, so
     // it does not switch tabs to find the list: the user opens the Chats tab.
     guard list() != nil else { fail("chat_list_not_showing") }
-    // The window gives no scroll position, and a chat that is scrolled up shows old messages, which the proof check
-    // does not cover. So the message list is wheeled down until three steps in a row change nothing that it shows:
-    // the chat is then at its end. Each step waits for the list to draw. A missing list, a covered list or a list
-    // that keeps changing ends the command with chat_unverified, and nothing is written.
-    func messageList() -> AXUIElement? { findFresh(w) { ident($0) == "chat_message_list" } }
-    func shown() -> String? {
-        messageList().map { l in children(l).map { ident($0) + "\u{1}" + (str($0, kAXTitleAttribute) ?? "") }.joined(separator: "\u{2}") }
-    }
-    func scrollToEnd() {
-        guard var last = shown() else { fail("chat_unverified") }
-        var still = 0
-        for _ in 0..<60 {   // at most about 20 seconds, inside the time that the driver gives this command
-            guard let l = messageList(), let f = frameOf(l) else { fail("chat_unverified") }
-            let p = CGPoint(x: f.midX, y: f.midY)
-            moveMouse(p, within: l); usleep(40_000)
-            guardPoint(p, within: l)
-            CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -30, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
-            usleep(250_000)
-            guard let now = shown() else { fail("chat_unverified") }
-            still = now == last ? still + 1 : 0
-            last = now
-            if still >= 3 { return }
-        }
-        fail("chat_unverified")
-    }
-    if chatIs(chatState(w)), matches(rows()).count <= 1 { scrollToEnd(); out(["ok": true]) }
+    // The named chat is wheeled to its end here too, so that the caller reads the proof from the end of the chat.
+    if chatIs(chatState(w)), matches(rows()).count <= 1 { scrollToEnd(w); out(["ok": true]) }
     func scroll(_ lines: Int32) {
         guard let l = list(), let f = frameOf(l) else { return }
         let p = CGPoint(x: f.midX, y: f.midY)
@@ -222,7 +228,8 @@ case "open":
     func diag(_ code: String) -> Never { out(["error": code, "diag": "rows_now=\(rows().count) rows_max=\(seen) steps=\(steps) at_end=\(atEnd) list=\(list() != nil) front=\(isFront())"]) }
     for _ in 0..<12 { scroll(30) }
     // Progress is the exposed rows' ids and positions: when three wheel steps change neither, the list has ended.
-    // The deadline stays under the driver's timeout so the failure still reports its counts.
+    // The deadline leaves time for the steps after it (the row, the title wait, the scroll of the chat) under the
+    // driver's timeout, so the failure still reports its counts.
     func signature(_ rs: [AXUIElement]) -> String {
         guard let f = rs.first else { return "" }
         return rs.map { ident($0) }.joined(separator: "|") + "@\(Int(frameOf(f)?.minY ?? 0))"
@@ -236,7 +243,7 @@ case "open":
         still = sig == lastSignature ? still + 1 : 0
         lastSignature = sig
         if still >= 3 { atEnd = true; break }
-        if Date().timeIntervalSince(started) > 90 { break }
+        if Date().timeIntervalSince(started) > 70 { break }
         scroll(-4); steps += 1
     }
     guard row() != nil else { diag("chat_not_in_list") }
@@ -247,7 +254,7 @@ case "open":
             // The caller checks which chat the click opened. Only the named chat is scrolled; another chat is left
             // as it is, and the caller refuses it.
             for _ in 0..<20 { if chatIs(chatState(w)) { break }; usleep(100_000) }
-            if chatIs(chatState(w)) { scrollToEnd() }
+            if chatIs(chatState(w)) { scrollToEnd(w) }
             out(["ok": true])
         }
         scroll(rf.maxY > lf.maxY ? -1 : 1)
@@ -257,6 +264,8 @@ case "set_composer":
     // Writes only if, in this same run, the named chat is open, shows a proof text and the composer is still empty,
     // so a chat switch or a draft typed since the last read is never overwritten.
     guard !name.isEmpty, let w = window() else { fail("usage") }
+    guard chatIs(chatState(w)) else { fail("state_changed") }
+    scrollToEnd(w)   // in this run: the proof below is read from the end of the chat that is open now
     let s = chatState(w)
     if chatIs(s), !proven(s) { fail("chat_unverified") }
     guard chatIs(s), (s?["composer_text"] as? String) == "", let c = findFresh(w, { ident($0) == "chat_input_field" }) else { fail("state_changed") }
@@ -270,6 +279,8 @@ case "click_send":
         let s = chatState(w)
         return chatIs(s) && proven(s) && same(s?["composer_text"] as? String, text) && (s?["send_enabled"] as? Bool) == true
     }
+    guard chatIs(chatState(w)) else { fail("state_changed") }
+    scrollToEnd(w)   // in this run: the proof below is read from the end of the chat that is open now
     let first = chatState(w)
     if chatIs(first), !proven(first) { fail("chat_unverified") }
     guard verified() else { fail("state_changed") }
