@@ -1122,8 +1122,10 @@ class LiveRepository:
     def _find_message(self, adapter, people, message_id):
         """The decoded Message that a message ID names; raises message_not_found.
 
-        The ID carries its shard, table and row, so one row is read. The row's recomputed ID must equal the ID, so a
-        row that was replaced, or an ID of another account, is never returned.
+        The ID carries its shard, table and row, so one row is read. An ID of another account, or one with a changed
+        character, fails its seal and locates nothing. The ID names a place, not a content: a row that WeChat wrote
+        again at the same row ID is returned. The recomputed ID is compared as a second check; it is equal while the
+        ID seals only the place.
         """
         located = adapter.identities.self_ids.locate('message', message_id)
         if located is None:
