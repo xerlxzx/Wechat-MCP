@@ -1230,7 +1230,7 @@ the interface language. So one title and kind can fit two chats. A proof text
 ties the window to the conversation ID. It is a text message among the newest
 12 messages of the conversation, 4 to 500 characters long, that no other
 conversation holds among its newest 40 messages, as the text of a message of
-any type or as the text that a reply quotes. Only a message that WeChat shows
+any type that the bridge can read or as the text that a reply quotes. Only a message that WeChat shows
 as a bubble counts toward the 12 and the 40. A notice (a recalled message, a
 change of the group name) and a pat show as a line between the bubbles, so
 they do not count, however many there are. The text of a notice in another
@@ -1505,10 +1505,9 @@ helper again.
 - The proof texts cost time on a large account. The first send after the
   server starts reads the newest messages of every conversation. On synthetic
   accounts with 60 messages in each conversation, that read took about 1
-  second with 500 conversations, 5 to 19 seconds with 2,000 and 12 to 27
-  seconds with 5,000; the higher figures are from a Mac that was busy with
-  other work. A client that stops waiting before the read ends gets no
-  send. After the first read, when a message database has changed, the
+  second with 500 conversations, 19 seconds with 2,000 and 27 seconds with
+  5,000, on an 8-core Mac that ran other work at the same time. A client
+  that stops waiting before the read ends gets no send. After the first read, when a message database has changed, the
   bridge reads a checksum of the compared messages of every conversation and
   reads again only the conversations whose messages changed. One such read
   took 0.06 seconds, 0.3 seconds and 1.6 seconds on the three accounts, and
@@ -1569,8 +1568,9 @@ helper again.
     stays the same. The checksum holds the ID, type, time and length of each
     message. Two changes get past it until the 10 minutes end or that
     conversation gets a new message: a text that changes in place to another
-    text of the same length, and an old message whose stored time moves into
-    the compared range.
+    text of the same length, and a write to a message that is older than the
+    compared messages, for example one that moves its stored time into
+    their range.
   - A message that WeChat shows and the databases do not hold yet is not in
     the comparison.
   - When the chat list shows two rows with the title, the helper refuses
