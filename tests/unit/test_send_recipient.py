@@ -387,6 +387,25 @@ def test_a_call_the_client_gave_up_on_before_the_first_step_touches_nothing(tmp_
     assert world.driver.calls == [] and events(world.log) == []
 
 
+@pytest.mark.parametrize('error', [RuntimeError('window gone'), KeyboardInterrupt()])
+def test_an_unexpected_error_after_the_text_is_written_takes_the_text_back_out(tmp_path, error):
+    """Between the write and the press only known refusals are expected. Any other error still leaves no text of
+    ours in the chat, presses nothing and leaves no block."""
+    world = World(tmp_path)
+    state, looks = world.driver.state, []
+
+    def fail_after_the_write(pid):
+        looks.append(world.driver.composer)
+        if world.driver.composer == 'hello':
+            raise error
+        return state(pid)
+    world.driver.state = fail_after_the_write
+    with pytest.raises(type(error)):
+        world.send()
+    assert world.driver.calls == ['pid', 'activate', 'open', 'set:hello', 'clear']
+    assert world.driver.composer == '' and world.driver.bubbles == ['older'] and world.log.blocks() == {}
+
+
 # Unintended and repeated sends -----------------------------------------------------------------------------------------
 
 

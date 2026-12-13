@@ -261,7 +261,8 @@ class Sender:
         except UiError as error:
             self._clear_if_ours(pid, name, kind, text)
             raise BridgeError(ui_refusal(error.code)) from None
-        except BridgeError:
+        except BaseException:
+            # A refusal, an interrupt or an error nobody expected: nothing was pressed, so our text comes back out.
             self._clear_if_ours(pid, name, kind, text)
             raise
         try:
