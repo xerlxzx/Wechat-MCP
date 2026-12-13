@@ -364,11 +364,12 @@ def test_a_reopened_connection_never_serves_an_ascending_run_of_the_closed_one_t
         assert list(adapter.message_keys(schema, table, **start)) == fresh_keys(cfg, schema, table, start)
 
 
-@pytest.mark.parametrize("start", [None, 1600000000, 1700000075, 1800000000])
+@pytest.mark.parametrize("start", [None, "no time", 1600000000, 1700000075, 1800000000])
 def test_valid_keys_read_after_an_ascending_read_hold_no_invalid_time(tmp_path, monkeypatch, start):
     # An ascending run from the beginning holds the invalid times first; a valid-time read without a start must not
     # take them from it, and a start below or above every stored time gives the keys of a fresh read.
     from wechat_bridge.adapters.wechat_4_1 import NO_TIME, open_adapter
+    start = NO_TIME if start == "no time" else start
     cfg = account_case(tmp_path, changes={"message/message_0.db": insert_sql(message_rows())})
     arguments = (False, start, None, None, 200)
     with open_adapter(cfg, build="270102") as fresh:
@@ -378,3 +379,28 @@ def test_valid_keys_read_after_an_ascending_read_hold_no_invalid_time(tmp_path, 
         assert any(sort == NO_TIME for sort, _ in adapter.message_keys(schema, table))  # the run holds invalid times
         assert list(adapter._valid_keys(schema, table, [], [], *arguments)) == expected
         assert all(sort != NO_TIME for sort, _ in expected) and (expected or start == 1800000000)
+
+
+def test_a_commit_after_an_ascending_read_keeps_its_run_from_a_read_from_a_start(tmp_path):
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = account_case(tmp_path, changes={"message/message_0.db": insert_sql(message_rows())})
+    with open_adapter(cfg, build="270102") as adapter:
+        schema, table = adapter.message_tables(CHAT)[0]
+        list(adapter.message_keys(schema, table))
+        write(cfg, "message/message_0.db", insert_sql([(7000, 1700000050)]))
+        start = {"start": 1700000000}
+        assert list(adapter.message_keys(schema, table, **start)) == fresh_keys(cfg, schema, table, start)
+
+
+def test_an_ascending_run_that_ends_before_the_start_leaves_the_read_to_its_own_statement(tmp_path, monkeypatch):
+    from itertools import islice
+    from wechat_bridge.adapters import wechat_4_1
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    monkeypatch.setattr(wechat_4_1, "KEY_RUN_LIMITS", (3, 4))
+    cfg = account_case(tmp_path, changes={"message/message_0.db": insert_sql(message_rows())})
+    with open_adapter(cfg, build="270102") as adapter:
+        schema, table = adapter.message_tables(CHAT)[0]
+        next(adapter.message_keys(schema, table, batch_size=1))  # a run of 3 keys, all before the start
+        start = {"start": 1700000100}
+        expected = fresh_keys(cfg, schema, table, start)
+        assert expected and list(islice(adapter.message_keys(schema, table, **start), len(expected) + 1)) == expected
