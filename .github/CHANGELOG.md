@@ -19,9 +19,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   later page reads only the message tables near its place. Messages with the
   same time can come in another order in `get_messages`, `recent_messages`,
   `list_missing_attachments` and search results, because the order of equal
-  times follows the new IDs. On the synthetic
-  account the first page took 1.8 s instead of 5.0 s, a lookup by attachment
-  ID 0.35 s instead of 4.9 s, and 40 pages 3.9 s instead of 8.2 s.
+  times follows the new IDs. On a synthetic account with many chats the
+  first page took about 0.8 s of CPU time instead of 1.9 s in 0.3.2, a lookup
+  by attachment ID in a new process 0.2 s instead of 1.8 s, and 41 pages 1.5 s
+  instead of 7.4 s. On a synthetic chat of 1 million messages the first page
+  took 0.4 s instead of 4.6 s.
 - On a large account, any page of `list_attachments` without `message_id`
   or of `list_missing_attachments` can return `index_building` while it reads
   message tables that the server has not kept yet: in a new process, with a
@@ -35,11 +37,21 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   `source_changed`, which the server retries. After a write to a database,
   the server compares a checksum of the attachment rows of each kept table,
   so a new, deleted or changed attachment row below the newest message also
-  makes that table be read again; the other tables stay kept.
+  makes that table be read again; the other tables stay kept. This check
+  costs time on a large table: on a synthetic table of 1 million rows, a page
+  after a write to its database took about 0.32 s of CPU time instead of
+  0.09 s in 0.3.2, and on 3 million rows about 0.9 s instead of 0.09 s.
 - Known limit: a `list_attachments` or `list_missing_attachments` page that
   must read one message table of more than about 12 million rows can return
   `query_timeout` on every call. `get_messages` on such a chat already fails
-  at about the same size.
+  at about the same size. The size is an estimate from tables of 1 and 3
+  million rows.
+- Known limit: a message or attachment ID names its database by 4 bytes of a
+  hash. When two message databases of one account share these 4 bytes (about
+  1 chance in 4 billion for each pair of databases), a row of one and the row
+  of the other with the same table and row ID get the same ID, and a lookup
+  by that ID returns the row of the first database. Both rows belong to the
+  same chat. The bridge does not detect this case.
 - Known limit: in a chat of about 20,000 messages or more, a write that
   changes only the time of an older attachment message and leaves its
   `sort_seq` as it was is not seen until a page reads that chat again. In
@@ -49,11 +61,17 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   does not fail the call.
 - Later pages of `list_attachments`, `list_missing_attachments`,
   `get_messages`, `get_context`, `recent_messages` and the message-scan
-  search no longer sort a message table again while its database has no new
-  commit. The server keeps the sorted keys that it read (at most 200,000,
-  about 4 MB) and checks SQLite's data version before it uses them. After a
-  commit to that database, the next page sorts the tables it needs again, as
-  before.
+  search no longer sort a message table again for every page while its
+  database has no new commit. The server keeps the sorted keys that it read
+  (at most 200,000, about 4 MB) and checks SQLite's data version before it
+  uses them. A page sorts a table again only when it passes the end of the
+  kept keys: the first read of a table keeps 200 keys, and each later read
+  2,000 (200 when the last read took more than half of the statement time
+  limit). With 50 messages per page, an oldest-first `get_messages` walk
+  sorts on page 1, on page 4 and then on one page in 40. After a commit to
+  that database, the next page sorts the tables it needs again, as before. On
+  a synthetic chat of 1 million messages, 46 pages of `get_messages` took
+  about 1.0 s of CPU time instead of 12.1 s in 0.3.2.
 - `get_messages`, `search_messages`, `recent_messages` and `get_context` return
   a compact shape by default: conversation and sender IDs are written once per
   page in the page's `ids` table, under an alias made from the ID (`c` or
@@ -74,7 +92,7 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   previous shape. On the synthetic account a default page of 50 attachments
   is about 19.4 KB instead of 24.8 KB in 0.3.2.
 - Every tool error also carries a fixed `message`, and a `fix_command` when a
-  terminal command fixes the state. The text of an error reply is about 55 to 160
+  terminal command fixes the state. The text of an error reply is about 40 to 160
   bytes larger than in 0.3.2. `send_disabled` names both `wechat-bridge enable-send`
   and `serve --enable-send`.
 - Every tool argument has a description in the input schema. The schemas no
@@ -96,8 +114,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   source keeps the connections of files that did not change. A source that
   found a database busy or unreadable is not kept, so the next call checks the
   keys again; while a database stays unreadable, each call opens a fresh
-  source, as 0.3.0 did. Warm calls on a large synthetic account took a few
-  milliseconds instead of about 100.
+  source, as 0.3.0 did. On a synthetic account with many chats a repeated
+  call took 2 to 4 ms of CPU time instead of 50 to 100 ms in 0.3.2.
 - The in-memory schema cache keys on the schema version, not on the size and
   time of the `-wal` file, so a new message no longer causes a schema
   inspection.
@@ -107,13 +125,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   next connection that opens the database reads it (standard SQLite
   behaviour, not yet tested with a real WeChat quit and restart). A database
   file that WeChat deletes or replaces keeps its disk space until the next
-  call. On the synthetic account an idle server used about 10 MB more memory
-  than 0.3.0.
+  call. On the synthetic accounts a server that is idle after one call used
+  the same memory as 0.3.2, within 1 MB.
 - A search keeps its place in WeChat's text index also when its filters (for
   example one conversation) drop the newest rows, so after a new message it
-  reads only the rows added since. On the synthetic account, with the other
-  changes of this release, a search in one chat after a new message took about
-  72 ms instead of 666 ms in 0.3.0. When WeChat
+  reads only the rows added since. On a synthetic account with many chats,
+  with the other changes of this release, a search in one chat after a new
+  message took about 31 ms instead of 307 ms in 0.3.2. When WeChat
   deletes the newest index row (for example a recalled message), a new row can
   take its rowid; the search then sees that the row at its place changed and
   reads the index again, where 0.3.0 could miss the new row.
@@ -121,25 +139,29 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   again only when a chat is added, removed or moved in WeChat's session table,
   or when the contacts change; unread counts and times are read on each call
   as before. The `observed_at` in each conversation's `sources` is the time
-  of that build, so it can be older than the call. On the synthetic account,
-  with the other changes of this release, `list_conversations` after a new
-  message took about 33 ms instead of 440 ms in 0.3.0.
+  of that build, so it can be older than the call. On a synthetic account
+  with many chats, with the other changes of this release,
+  `list_conversations` after a new message took about 96 ms instead of 228 ms
+  in 0.3.2.
 - A new process reuses the schemas saved in `adapter-schemas.json` while the
   database file and its schema version are unchanged, instead of inspecting
   every database again. Each entry of that file now also holds the database's
   salt, device, inode and schema version, and a SHA-256 of its table names and
   definitions, which is read and compared before an entry is used (a schema
   version can repeat after a lost `-wal` file); earlier versions still read
-  the file. On the synthetic account the first call of a new process took 0.5
-  to 0.6 s instead of 1.8 to 1.9 s. The first start after the upgrade, or after an
+  the file. On a synthetic account with many chats, with the other changes
+  of this release, the first `list_conversations` call of a new process took
+  about 0.2 s instead of 0.8 s in 0.3.2. The first start after the upgrade, or after an
   earlier version wrote the file, inspects once and saves the new entries; if
   that write fails (for example on a full disk), the call fails with
   `state_write_failed`, as 0.3.0 did after a schema change.
 - Search lets SQL drop the text index rows that cannot match before Python
   reads them. SQL keeps a row only when it holds a literal form of one query
   character: that character or a code point whose normalized form contains
-  it. On the synthetic account the first search of a process took 2.6 to
-  6.5 s in one call instead of 13 to 15 s in two calls; results are the same.
+  it. On a synthetic chat of 1 million messages the first search of a
+  process took 4.3 s in one call instead of 8.9 s in two calls in 0.3.2; on a
+  synthetic account with many chats, 1.2 s instead of 2.6 s. Results are the
+  same.
   The table of these forms costs about 0.15 s and 8 MB to build once per
   process. A search with fewer than 20,000 index rows to read does not build
   it; while the table does not exist, such a search reads as in 0.3.0.
@@ -155,10 +177,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   twice. An oldest-first page of messages reads each message table once
   instead of twice. The lists of message tables and shards are built once for
   each source instead of on every call, contact and conversation records are
-  copied without a JSON round trip. Results are the same. On the synthetic
-  account the first call took 0.42 s instead of 0.59 s, an oldest-first page
-  of a large chat 51 ms instead of 72 ms, and the peak memory of the server
-  was 10 to 17 MB lower.
+  copied without a JSON round trip. Results are the same. On a synthetic
+  account with many chats, with the other changes of this release, an
+  oldest-first page of a large chat in a warm process took about 16 ms of CPU
+  time instead of 132 ms in 0.3.2, and the peak memory of the server after
+  one page of messages was about 9 MB lower (123 MB instead of 131 MB).
 
 - A read returns each row from SQLite as one JSON value instead of one call
   for each cell. Values, types, order and limits are the same; a row over the
@@ -180,7 +203,7 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   process.
 - An image without a valid time no longer makes attachment lists fail.
 - Paging through `list_attachments` no longer lists some attachments twice.
-  On the synthetic test account, 0.3.2 listed 993 of about 180,000
+  On a synthetic test account, one walk in 0.3.2 listed 136 of about 36,000
   attachments twice.
 
 ## [0.3.2] - 2026-12-12
