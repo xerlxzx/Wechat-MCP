@@ -1226,9 +1226,14 @@ gets a title made from its members' names, and a system chat gets a name in
 the interface language. So one title and kind can fit two chats. A proof text
 ties the window to the conversation ID. It is a text message among the newest
 12 messages of the conversation, 4 to 500 characters long, that no other
-conversation holds among its newest 40 messages, in a message of any type.
-The bridge reads up to 6 proof texts from the databases and gives them to the
-helper. The open chat must show at least one of them, equal code point for
+conversation holds among its newest 40 messages, as the text of a message of
+any type or as the text that a reply quotes. Only a message that WeChat shows
+as a bubble counts toward the 12 and the 40. A notice (a recalled message, a
+change of the group name) and a pat show as a line between the bubbles, so
+they do not count, however many there are. The text of a notice in another
+conversation still rules a proof text out when the notice is not older than
+those 40 messages. The bridge reads up to 6 proof texts from the databases
+and gives them to the helper. The open chat must show at least one of them, equal code point for
 code point. A greeting that several chats hold proves none of them. A
 conversation has no proof text when it holds no message yet, or when its
 recent messages are all pictures, files, very short texts or texts that other
@@ -1470,7 +1475,7 @@ helper again.
 | `refused_chat_list_not_showing` | The chat list is not on screen. The helper never presses a tab it cannot identify, so it does not switch tabs | `ask_user` |
 | `refused_chat_not_in_list`, `refused_row_not_visible`, `refused_chat_ambiguous` | The chat is not in the list, cannot be scrolled into view, or two exposed rows show the name | `ask_user` |
 | `refused_draft_present` | The message box already holds text | `ask_user` |
-| `refused_recipient_unverifiable` | The conversation has no proof text: no text message among its newest 12 messages that only it holds (see [Order of the checks](#order-of-the-checks)). The window was not used. A new text message in the chat, sent or received in WeChat, makes a send possible | `ask_user` |
+| `refused_recipient_unverifiable` | The conversation has no proof text: no text message among its newest 12 bubble messages that only it holds (see [Order of the checks](#order-of-the-checks)). The window was not used. A new text message in the chat, sent or received in WeChat, makes a send possible | `ask_user` |
 | `refused_chat_unverified` | The chat that the helper opened has the name and the kind, but it shows none of the conversation's proof texts. It can be another chat with the same title, the chat is scrolled up, or the proof texts are above the part that the window shows. Nothing was sent | `stop_and_report` |
 | `refused_wrong_chat`, `refused_composer_mismatch`, `refused_state_changed` | The window changed between checks, or at a re-check the conversation has a new name or kind. A re-check that finds the name shared, missing or gone returns the code of step 3 (`refused_recipient_ambiguous`, `refused_recipient_unnamed` or `conversation_not_found`) | `stop_and_report` |
 | `refused_send_control_not_found`, `refused_ui_unavailable` | The helper could not find or read a control | `stop_and_report` |
@@ -1494,13 +1499,16 @@ helper again.
   messages, and a small WeChat window shows only the newest few. When the
   proof texts of a conversation are above that part, the send is refused
   with `refused_chat_unverified`. A taller window shows more messages.
-- The proof texts cost time on a large account. Whenever a message database
-  has changed since the last read, the bridge reads the newest 40 messages of
-  every conversation again, up to four times in one send. On synthetic
-  accounts one such read took 0.8 seconds with 500 conversations, 3.5
-  seconds with 2,000 and about 9 seconds with 5,000. With that many
-  conversations a send can take more than 30 seconds, and a second send that
-  waits for the lock then returns `refused_busy`.
+- The proof texts cost time on a large account. The first send after the
+  server starts reads the newest messages of every conversation. On synthetic
+  accounts that read took about 1 second with 500 conversations, 5 to 9
+  seconds with 2,000 and about 12 seconds with 5,000. After that, when a
+  message database has changed, the bridge reads a checksum of the compared
+  messages of every conversation and reads again only the conversations
+  whose messages changed. One such read took 0.05 seconds, 0.3 seconds and 1
+  second on the three accounts, and one send makes up to four of them. The
+  `wechat-bridge send` command starts a new process, so each run pays for
+  the first read.
 - No allowlist exists by default. Without the `send_allowed_conversations`
   key every chat can be reached, so an assistant that follows injected text
   can send up to 30 messages of up to 2000 characters in an hour, to any
@@ -1528,8 +1536,20 @@ helper again.
     counts as that text. The bridge leaves out a text that another chat holds
     as a file name, a reply or a notice, but it does not know the label of
     every message type.
-  - The comparison covers the newest 40 messages of every other
-    conversation. A chat that is scrolled far up can show an older message.
+  - The comparison covers the newest 40 bubble messages of every other
+    conversation. A chat that is scrolled up more than that can show an
+    older message.
+  - The list of message types that show as a bubble is an assumption for
+    every type that the helper run of 13 December 2026 did not see. That run
+    saw text messages as bubbles, and time labels and notices as other
+    elements. A type on the list that WeChat shows as a line would shorten
+    the comparison by one message each time it occurs.
+  - After the first read, the bridge keeps what it read from another
+    conversation while a checksum of those messages stays the same. The
+    checksum holds the ID, type, time and length of each message. A text
+    that changes in place to another text of the same length is seen only
+    when that conversation gets a new message. WeChat has no function that
+    changes the text of a sent message.
   - A message that WeChat shows and the databases do not hold yet is not in
     the comparison.
   - When another chat with the same title comes first in the list, the
