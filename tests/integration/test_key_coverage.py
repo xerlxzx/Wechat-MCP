@@ -158,3 +158,23 @@ def test_restored_id_never_collides_or_rebinds_an_unrotated_row(tmp_path):
     assert rows["hardlink/hardlink.db"]["database_id"] == hardlink
     saved = {e.relative_path: e.database_id for e in load_manifest(cfg.state_dir / "keys.json").entries}
     assert saved == {e.relative_path: e.database_id for e in manifest.entries}
+
+
+def test_saved_library_path_that_is_gone_falls_back_to_the_installed_library(tmp_path, monkeypatch):
+    """discover ran before SQLCipher was installed, so config.json names a library that does not exist.
+    Once SQLCipher is installed, the saved keys verify instead of reading as unreadable (which asks for setup)."""
+    from tests.support.encrypted import LIBRARY
+    from wechat_bridge.core import config
+    from wechat_bridge.core.config import load_config, read_private_json, write_private_json
+    from wechat_bridge.source.keys import verify_keys
+    cfg, inventory, manifest = case(tmp_path)
+    path = cfg.state_dir / "config.json"
+    write_private_json(path, read_private_json(path) | {"sqlcipher_library": str(tmp_path / "not-installed/libsqlcipher.dylib")})
+    monkeypatch.setattr(config, "DEFAULT_LIBRARY", LIBRARY)
+    loaded = load_config(cfg.state_dir)
+    assert loaded.sqlcipher_library == LIBRARY
+    assert verify_keys(inventory, manifest, loaded).ready
+    # A saved path that exists is kept, even when the default differs.
+    write_private_json(path, read_private_json(path) | {"sqlcipher_library": str(LIBRARY)})
+    monkeypatch.setattr(config, "DEFAULT_LIBRARY", tmp_path / "other/libsqlcipher.dylib")
+    assert load_config(cfg.state_dir).sqlcipher_library == LIBRARY

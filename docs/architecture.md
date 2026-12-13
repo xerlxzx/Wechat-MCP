@@ -131,7 +131,8 @@ The native SQLCipher library resolves to Homebrew's
 `/opt/homebrew/opt/sqlcipher/lib/libsqlcipher.dylib` if present, otherwise
 `~/.local/share/wechat-bridge/sqlcipher-4.19.0/lib/libsqlcipher.dylib` (built by
 `scripts/build_sqlcipher.py`, which checks the source archive's SHA-256). A saved
-`config.json` keeps its explicit path.
+`config.json` keeps its explicit path while that file exists; when it does not,
+the bridge uses the default above.
 
 ### Locks
 

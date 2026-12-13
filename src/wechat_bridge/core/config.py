@@ -168,7 +168,11 @@ def create_config(state_dir: Path, account_root: Path | None = None, *,
 
 
 def load_config(state_dir: Path = DEFAULT_STATE) -> Config:
-    """Read config.json with strict version and absolute-path checks; raises invalid_private_state."""
+    """Read config.json with strict version and absolute-path checks; raises invalid_private_state.
+
+    A saved SQLCipher path that is no longer a file gives way to DEFAULT_LIBRARY when that one is a
+    file: config.json is written once, by the first discover, which can run before SQLCipher is installed.
+    """
     ensure_private_dir(state_dir)
     data = read_private_json(state_dir / "config.json")
     try:
@@ -178,6 +182,8 @@ def load_config(state_dir: Path = DEFAULT_STATE) -> Config:
         if not root.is_absolute() or not library.is_absolute():
             raise ValueError
         reject_symlinks(root, "source_symlink")
+        if not library.is_file() and DEFAULT_LIBRARY.is_file():
+            library = DEFAULT_LIBRARY
         return Config(state_dir, root, library)
     except (KeyError, TypeError, ValueError):
         raise BridgeError("invalid_private_state") from None
