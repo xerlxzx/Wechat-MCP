@@ -377,11 +377,15 @@ LOOK_ALIKE_PAIRS = [
     ('Mia', 'M\u0406A'),                         # Cyrillic capital I, and case
     ('Iris', 'lris'), ('Iris', '1ris'), ('Iris', '|ris'), ('Ian', 'lan'), ('AI', 'Al'), ('BILL', 'B1LL'),
     ('mom', 'rnom'), ('Pam', 'Parn'), ('Tom', 'Torn'), ('Otto', '0tt0'), ('OTTO', '0TT0'),
+    # Pairs that only the key of versions 0.3 joins: capital I, the digit 1 and the bar against a capital L, and
+    # names where one letter differs in case and another in shape.
+    ('IAN', 'LAN'), ('Ian', 'Lan'), ('1ily', 'Lily'), ('AI', 'al'), ('Ia', 'lA'), ('Team 10', 'Team lo'),
+    ('\u017f\u03a5', 'sY'), ('\u03bdick', 'nick'), ('\u03c5an', 'yan'),
 ]
 # Pairs that a person can tell apart. The first row is pinyin and short names that differ in small i and small l.
 DISTINCT_PAIRS = [
     ('Mei', 'Mel'), ('Kai', 'Kal'), ('Cai', 'Cal'), ('Hai', 'Hal'), ('Sai', 'Sal'), ('Wei', 'Wel'), ('Qi', 'Ql'),
-    ('Ian', 'Lan'), ('Li', 'Ll'), ('Lin', 'Lln'), ('Tim', 'Tlm'), ('iris', 'lris'), ('Lan', '1an'),
+    ('Neil', 'Nell'), ('Lisa', 'Ilsa'), ('Li', 'Ll'), ('Lin', 'Lln'), ('Tim', 'Tlm'), ('iris', 'lris'),
     ('Alice', 'Alicia'), ('Jose', 'Jos\u00e9'), ('Ana', 'Anna'), ('Mom', 'Mum'), ('Tim', 'Tom'), ('Ivan', 'Inan'),
     ('Eva', 'Ena'), ('Yun', 'Yyn'), ('ARNE', 'AME'), ('Mom', 'rnom'), ('Wang', 'Wong'), ('Bob 1', 'Bob 2'),
     ('\u674e\u660e', '\u674e\u7ea2'), ('\u5c0f\u660e', '\u5c0f\u7ea2'), ('\u5f20\u4f1f', '\u5f20\u5049'), ('\u30de\u30de', '\u30d1\u30d1'), ('\uc5c4\ub9c8', '\uc544\ube60'),
@@ -411,7 +415,50 @@ def test_no_two_different_ascii_letters_are_look_alikes_except_the_known_ones():
     chars = string.ascii_letters + string.digits + '|'
     alike = {a + b for a, b in itertools.combinations(chars, 2)
              if a.lower() != b.lower() and look_alike('x' + a + 'x', 'x' + b + 'x')}
-    assert alike == {'lI', 'l1', 'l|', 'I1', 'I|', '1|', 'o0', 'O0'}
+    assert alike == {'lI', 'l1', 'l|', 'I1', 'I|', '1|', 'IL', 'L1', 'L|', 'o0', 'O0'}
+
+
+FIRST_KEYS = [   # name, its key in versions 0.3
+    ('Mom', 'mom'), ('M om\u200b', 'mom'), ('\u041c\u043e\u043c', 'mom'), ('M0m', 'mom'), ('Iris', 'lris'), ('lris', 'lris'), ('1ris', 'lris'),
+    ('iris', 'iris'), ('IAN', 'lan'), ('LAN', 'lan'), ('Mia', 'mia'), ('MIA', 'mla'), ('\u03bdick', 'nick'), ('\u03a5an', 'yan'),
+    ('\uff29\uff41', 'la'), ('\u674e\u660e', '\u674e\u660e'), ('Stra\u00dfe', 'strasse'), ('\u0130', 'i\u0307'),
+]
+
+
+@pytest.mark.parametrize('name, key', FIRST_KEYS)
+def test_the_key_of_versions_0_3_is_kept_as_it_was(name, key):
+    """A pair that 0.3 counted as look-alikes still counts: its key is one of the three, unchanged. This includes
+    the flaw that capital I never meets small i ("MIA" gives "mla"); the case-blind key covers that pair."""
+    from wechat_bridge.send.names import first_key, name_keys
+    assert first_key(name) == key and name_keys(name)[2] == key
+
+
+def test_one_equal_key_of_the_three_makes_a_look_alike():
+    from wechat_bridge.send.names import look_alike_keys
+    assert look_alike_keys(('a', 'b', 'c'), ('a', 'x', 'y')) and look_alike_keys(('a', 'b', 'c'), ('x', 'b', 'y'))
+    assert look_alike_keys(('a', 'b', 'c'), ('x', 'y', 'c')) and not look_alike_keys(('a', 'b', 'c'), ('b', 'c', 'a'))
+    with pytest.raises(ValueError):
+        look_alike_keys(('a', 'b', 'c'), ('x', 'y'))
+
+
+def test_a_data_file_that_is_not_the_expected_one_is_refused(tmp_path, monkeypatch):
+    """A shortened file would still parse and would find fewer look-alikes, so the file is checked by its hash."""
+    import hashlib
+    from pathlib import Path
+    from wechat_bridge.send import names
+    data = Path(names.__file__).with_name('confusables.txt').read_bytes()
+    assert hashlib.sha256(data).hexdigest() == names._DATA_SHA256
+    assert len(names._standard_confusables()) == 6704
+    for damaged in (data[:len(data) // 2], data[:data.rindex(b'\n', 0, len(data) // 2) + 1], data + b'0041;0042\n', b''):
+        copy = tmp_path / 'names.py'
+        (tmp_path / 'confusables.txt').write_bytes(damaged)
+        monkeypatch.setattr(names, '__file__', str(copy))
+        with pytest.raises(ValueError):
+            names._standard_confusables()
+    monkeypatch.undo()
+    monkeypatch.setattr(names, '_DATA_SHA256', '0' * 64)
+    with pytest.raises(ValueError):
+        names._standard_confusables()
 
 
 def test_the_confusables_data_file_is_whole_and_names_its_source():

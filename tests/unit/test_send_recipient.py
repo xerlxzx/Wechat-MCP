@@ -404,6 +404,9 @@ def test_an_unexpected_error_after_the_text_is_written_takes_the_text_back_out(t
         world.send()
     assert world.driver.calls == ['pid', 'activate', 'open', 'set:hello', 'clear']
     assert world.driver.composer == '' and world.driver.bubbles == ['older'] and world.log.blocks() == {}
+    assert [e['event'] for e in events(world.log)] == ['refused']     # the chat was opened: it counts toward the limits
+    world.time += 1
+    assert code(lambda: world.send(text='next')) == 'throttled' and world.driver.calls.count('open') == 1
 
 
 # Unintended and repeated sends -----------------------------------------------------------------------------------------

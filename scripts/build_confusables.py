@@ -5,8 +5,10 @@ Usage: python scripts/build_confusables.py path/to/confusables.txt
 The input is https://www.unicode.org/Public/security/latest/confusables.txt, downloaded by hand. The output keeps
 one line for each mapping whose source is not ASCII: the source code point, a semicolon and the code points of its
 prototype, all in hex. ASCII sources (for example the digit 1, capital I and the letter m) are left out: the name
-key of send/names.py handles them with its own small table, after case folding.
+keys of send/names.py handle them with their own entries. The script prints the SHA-256 of the output; send/names.py
+holds that value and refuses a file with another one.
 """
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -33,6 +35,7 @@ def main(source: Path) -> int:
         "# Format: source code point; prototype code points (hex).\n")
     OUT.write_text(header + "\n".join(rows) + "\n", encoding="ascii")
     print(f"{len(rows)} mappings, version {version}, {OUT.stat().st_size} bytes")
+    print(f"SHA-256 {hashlib.sha256(OUT.read_bytes()).hexdigest()}: put this value in _DATA_SHA256 of send/names.py")
     return 0
 
 

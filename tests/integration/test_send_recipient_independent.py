@@ -490,10 +490,12 @@ DOCUMENTED_PAIRS = [
     ('Mom', '\u041c\u043e\u043c', AMBIGUOUS), ('Mia', 'MIA', AMBIGUOUS), ('Bo', 'B0', AMBIGUOUS),
     ('Iris', 'lris', AMBIGUOUS), ('Iris', '1ris', AMBIGUOUS), ('Iris', '|ris', AMBIGUOUS), ('Tom', 'Torn', AMBIGUOUS),
     ('Mei', 'Mel', None), ('Jose', 'Jos\u00e9', None),
+    # Pairs that versions 0.3 refused and that stay refused: capital I, or the digit 1, against a capital L.
+    ('Ian', 'Lan', AMBIGUOUS), ('IAN', 'LAN', AMBIGUOUS), ('Team 10', 'Team lo', AMBIGUOUS),
 ]
 TWO_NAMES = [
-    ('Mei', 'Mel'), ('Kai', 'Kal'), ('Cai', 'Cal'), ('Wei', 'Wel'), ('Li', 'Ll'), ('Ian', 'Lan'), ('Neil', 'Nell'),
-    ('Lisa', 'Ilsa'), ('Lia', 'Ila'), ('Eli', 'Ell'), ('Gail', 'Gali'), ('Team 10', 'Team lo'), ('Lily2', 'Lily3'),
+    ('Mei', 'Mel'), ('Kai', 'Kal'), ('Cai', 'Cal'), ('Wei', 'Wel'), ('Li', 'Ll'), ('Neil', 'Nell'),
+    ('Lisa', 'Ilsa'), ('Lia', 'Ila'), ('Eli', 'Ell'), ('Gail', 'Gali'), ('Lily2', 'Lily3'),
     ('R2D2', 'R2O2'),
     ('\u5f20\u4f1f', '\u5f20\u4f1e'), ('\u738b\u82b3', '\u7389\u82b3'), ('\u5927\u660e', '\u592a\u660e'),
     ('\u5929\u5929', '\u592b\u592b'), ('\u4f50\u85e4', '\u4f50\u6c34'),

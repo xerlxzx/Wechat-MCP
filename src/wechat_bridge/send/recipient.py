@@ -45,7 +45,7 @@ def resolve_recipient(config, conversation_id: str, *, repository=None, adapter_
     display = record.get("display_name")
     name = display if isinstance(display, str) and display else None
     count = 0
-    keys = name_keys(name) if name is not None else ("", "")
+    keys = name_keys(name) if name is not None else ("", "", "")
     if all(keys):
         def same(value):
             return isinstance(value, str) and bool(value) and look_alike_keys(name_keys(value), keys)

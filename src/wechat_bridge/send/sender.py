@@ -218,8 +218,10 @@ class Sender:
             raise BridgeError(ui_refusal(error.code)) from None
         try:
             return self._after_open(target, pid)
-        except BridgeError:
-            self._note_refused(conversation_id)   # opening the chat already touched WeChat (it marks the chat read)
+        except BaseException:
+            # Opening the chat already touched WeChat (it marks the chat read): a refusal, an interrupt or an error
+            # nobody expected counts toward the limits.
+            self._note_refused(conversation_id)
             raise
 
     def _note_refused(self, conversation_id):
