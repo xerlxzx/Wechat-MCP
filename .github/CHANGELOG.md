@@ -52,6 +52,11 @@ helper program that works the WeChat window was compiled, not run.
   `conversation_id`, `recipient` (`display_name` and `kind`) and
   `content_trust: "untrusted_external"`, so the assistant can tell the user
   which chat got the message.
+- The count of look-alike names uses the Unicode confusables data (UTS #39,
+  version 18.0.0) in place of a short table of Cyrillic and Greek letters, so
+  look-alikes from Armenian, Cherokee and the other listed scripts make a
+  recipient ambiguous too. The data ships in the package under the Unicode
+  License V3 (see `THIRD_PARTY_NOTICES.md`).
 - After the wait for the send lock, again before the text is written into
   the chat and again right before Send is pressed, the bridge reads the
   recipient from the databases and then checks that the client still waits
@@ -322,6 +327,10 @@ helper program that works the WeChat window was compiled, not run.
   will open, not for the default path. `setup prepare` refuses with
   `sqlcipher_unavailable` before any key capture when that library does not
   load.
+- Two names that differ only in the case of the letter i, such as `Mia` and
+  `MIA`, now count as look-alikes, so a send to one of them is refused as
+  ambiguous. Before, a capital I was read as a small l and never met a
+  small i.
 - `list_attachments` and `list_missing_attachments` no longer leave out an
   attachment that is stored below a chat's newest message, or a message that
   changes into an attachment in place, after an earlier page of the same

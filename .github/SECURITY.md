@@ -193,8 +193,9 @@ The checks of every send, in the order of
   chat of the configured account, with a name and a kind. It refuses a name
   that any other contact or chat uses, or a look-alike of it, as its display
   name, remark or nickname. A look-alike differs only by case, width, hidden
-  characters, or a Cyrillic or Greek letter (or digit 0 or 1) that looks like
-  a Latin one. `recipient_name` must equal the display name exactly. Names
+  characters, or characters that the Unicode confusables data (UTS #39) lists
+  as looking the same, such as a Cyrillic or Greek letter or the digit 0 or 1
+  for a Latin letter. `recipient_name` must equal the display name exactly. Names
   with invisible, blank or text-reordering characters are refused.
 - When the call gives `context_message_id`, that message must be in the same
   chat.

@@ -1197,11 +1197,16 @@ After that, the bridge checks in this order and stops at the first failure:
 
 Two names are look-alikes when they have the same skeleton: NFKC
 normalization and case folding, every space, control, format, private-use,
-unassigned and default-ignorable character removed, and a small table of
-Cyrillic, Greek and Latin look-alike letters mapped to the Latin letter they
-resemble. So `Mom`, `mom`, `Mom ` and `Mom` followed by a zero-width space are
-look-alikes, and so is `Мом` written with Cyrillic letters. Look-alikes from a
-script outside the table (for example Armenian) are not caught. The skeleton
+unassigned and default-ignorable character removed, and every look-alike
+character mapped to its prototype. The look-alike characters come from the
+Unicode confusables data (UTS #39, version 18.0.0), which covers Cyrillic,
+Greek, Armenian, Cherokee and the other scripts the standard lists. So `Mom`,
+`mom`, `Mom ` and `Mom` followed by a zero-width space are look-alikes, and so
+is `Мом` written with Cyrillic letters. The letters `i` and `l`, the digit `1`
+and the bar `|` count as one letter, as do the digit `0` and the letter `o`,
+and `rn` counts as `m`: `Mia` and `MIA` are look-alikes, and so are `Tom` and
+`Torn`. A mark over or under a letter stays a difference, so `Jose` and `José`
+are two names. A pair that the data does not list is not caught. The skeleton
 only finds other holders of a name; the comparison of `recipient_name` with
 the display name and with the window title stays exact.
 

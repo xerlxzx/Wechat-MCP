@@ -74,6 +74,21 @@ helper build. Notices and pats are cleaned to one line. Tests use synthetic
 data only. No document, count, date or contact detail from the fork is
 included. The CHANGELOG lists each change.
 
+## Unicode confusables data
+
+`src/wechat_bridge/send/confusables.txt` is built from the Unicode
+confusables data of [UTS #39](https://www.unicode.org/reports/tr39/),
+version 18.0.0 (file date 2026-08-06), from
+`https://www.unicode.org/Public/security/latest/confusables.txt`. Copyright ©
+Unicode, Inc. The data is under the Unicode License V3; the full text is in
+`third_party/licenses/unicode-license-v3.txt` (SHA-256
+`e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96`), and the
+project wheel includes it.
+
+Changes: `scripts/build_confusables.py` keeps the mappings whose source
+character is outside ASCII, as code points in hex, and drops the comments.
+The send path uses the data to count names that look the same.
+
 ## Source-format and image dependencies
 
 The identity, protobuf/XML, resource mapping and image modules are independent

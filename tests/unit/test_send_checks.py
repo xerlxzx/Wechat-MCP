@@ -295,6 +295,50 @@ def test_look_alike_names_share_a_skeleton_and_cjk_names_stay_apart():
     assert name_key('\u30de\u30de') == '\u30de\u30de' and name_key('\uc5c4\ub9c8') == '\uc5c4\ub9c8'
 
 
+def test_names_that_differ_only_in_case_share_a_skeleton():
+    from wechat_bridge.send.names import name_key
+    for name in ('Mia', 'Quill', 'Dana Quill', 'Iris Lin', 'william', 'ILLINOIS', 'Zo\u00eb'):
+        keys = {name_key(form) for form in (name, name.upper(), name.lower(), name.swapcase(), name.title())}
+        assert len(keys) == 1, name
+    # A dotted capital I folds to i and a combining dot.
+    assert name_key('\u0130stanbul') == name_key('Istanbul') == name_key('istanbul')
+
+
+def test_look_alikes_from_the_unicode_confusables_data_share_a_skeleton():
+    from wechat_bridge.send.names import name_key
+    pairs = [('Alice Example', '\u13aalice Example'),    # Cherokee letter go for A
+             ('Bob', 'B\u0585b'),                         # Armenian oh for o
+             ('Alice', '\ua4eelice'),                     # Lisu letter a for A
+             ('Bill', 'Bi\u01c0l'),                       # dental click for l
+             ('Mom', 'rnom'), ('Pam', 'Parn'), ('Tom', 'Torn'),
+             ('Ian', 'lan'), ('Ian', '1an'), ('Ian', '|an'), ('Otto', '0tt0'),
+             ('Scope', '\u0405\u0441\u043e\u0440\u0435'),     # Cyrillic letters only
+             ('Hello', '\U0001d407\U0001d41e\U0001d425\U0001d425\U0001d428')]   # mathematical bold
+    for name, look_alike in pairs:
+        assert name != look_alike and name_key(name) == name_key(look_alike), ascii(look_alike)
+    # Names that a person can tell apart stay apart.
+    for one, other in [('Alice', 'Alicia'), ('Jose', 'Jos\u00e9'), ('Ana', 'Anna'), ('Mom', 'Mum'), ('Tim', 'Tom'),
+                       ('\u674e\u660e', '\u674e\u7ea2'), ('\u5c0f\u660e', '\u5c0f\u7ea2'), ('\u30de\u30de', '\u30d1\u30d1')]:
+        assert name_key(one) != name_key(other), ascii(other)
+
+
+def test_the_confusables_data_file_is_whole_and_names_its_source():
+    from pathlib import Path
+    from wechat_bridge.send import names
+    lines = Path(names.__file__).with_name('confusables.txt').read_text(encoding='ascii').splitlines()
+    header = [line for line in lines if line.startswith('#')]
+    rows = [line for line in lines if line and not line.startswith('#')]
+    assert any('version 18.0.0' in line for line in header) and any('Unicode License V3' in line for line in header)
+    assert len(rows) == 6704 and len({row.split(';')[0] for row in rows}) == 6704
+    assert all(int(row.split(';')[0], 16) > 0x7f for row in rows)
+    assert (Path(names.__file__).parents[3] / 'third_party/licenses/unicode-license-v3.txt').read_text().startswith('UNICODE LICENSE V3')
+
+
+def test_a_name_that_differs_only_in_the_case_of_i_makes_the_recipient_ambiguous():
+    for other in ('DANA QUILL', 'dANA qUILL', 'dana quill', 'Dana Qu1ll', 'Dana Qui\u01c0l'):
+        assert resolve_recipient(None, CONV, repository=Directory('Dana Quill', other)).name_count == 2, ascii(other)
+
+
 def test_a_look_alike_contact_makes_the_recipient_ambiguous():
     cyrillic = resolve_recipient(None, CONV, repository=Directory('Mom', '\u041c\u043e\u043c'))
     assert cyrillic.name_count == 2
