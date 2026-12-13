@@ -384,14 +384,37 @@ def test_the_confusables_data_file_is_whole_and_names_its_source():
 
 
 def test_most_pairs_of_the_confusables_data_are_look_alikes():
-    """Each source of the data against its prototype. The pairs that are not found are compatibility characters
-    that NFKC rewrites first, and a few signs; the count is fixed here so that a change shows."""
+    """Each source of the data against its prototype, where the Unicode tables of this Python know both. The pairs
+    that are not found are compatibility characters that NFKC rewrites first, and a few signs. The counts are for
+    Unicode 16.0 tables; they are fixed here so that a change shows."""
     import unicodedata
     from wechat_bridge.send import names
-    missed = [point for point, prototype in names._standard_confusables().items()
+    assert unicodedata.unidata_version == '16.0.0'   # with other tables, count again and change the numbers below
+    known = {point: prototype for point, prototype in names._standard_confusables().items()
+             if 'Cn' not in {unicodedata.category(c) for c in chr(point) + prototype}}
+    missed = [point for point, prototype in known.items()
               if not names.look_alike('x' + chr(point) + 'x', 'x' + prototype + 'x')]
-    assert len(missed) == 177
+    assert len(known) == 6527 and len(missed) == 177
     assert sum(1 for point in missed if unicodedata.normalize('NFKC', chr(point)) == chr(point)) == 9
+
+
+def test_no_visible_character_vanishes_from_a_key():
+    """A name must not lose a character that a person sees: an empty key is refused, and a shorter key would make
+    two different names look-alikes. The data is newer than the Unicode tables of this Python, so a prototype can
+    be a code point that those tables do not know."""
+    import sys
+    import unicodedata
+    from wechat_bridge.send import names
+    for point in range(sys.maxunicode + 1):
+        c = chr(point)
+        if (unicodedata.category(c) in names._DROPPED_CATEGORIES or c.isspace() or c in names._BLANKS
+                or names.ignorable(c)):
+            continue
+        assert names.name_key(c) and names.cased_key(c), hex(point)
+        assert names.name_key('x' + c + 'x') != 'xx' and names.cased_key('x' + c + 'x') != 'xx', hex(point)
+    # A well and a child: both prototypes are outside Unicode 16.0.
+    assert not names.look_alike('\u5c0f\u4e95', '\u5c0f\u5152') and not names.look_alike('\u5c0f\u4e95', '\u5c0f')
+    assert resolve_recipient(None, CONV, repository=Directory('\u4e95', 'Dad')).name_count == 1
 
 
 def test_a_name_that_differs_only_in_the_case_of_i_makes_the_recipient_ambiguous():

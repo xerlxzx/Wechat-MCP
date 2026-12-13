@@ -108,18 +108,24 @@ def _bare(text: str) -> str:
                                            or unicodedata.category(c) in _DROPPED_CATEGORIES))
 
 
+def _mapped(text: str, table: dict) -> str:
+    """The look-alike map over bare text. Nothing is removed after the map except a space that it wrote: a
+    prototype can be newer than the Unicode tables of this Python, and such a character must stay in the key."""
+    return "".join(c for c in _bare(text).translate(table) if not c.isspace())
+
+
 def name_key(value: str) -> str:
     """The case-blind look-alike key of a name; see the module docstring."""
     folded = unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", value).casefold())
-    mapped = unicodedata.normalize("NFKC", folded.translate(_FOLDED_MAP).casefold())
+    mapped = unicodedata.normalize("NFKC", _mapped(folded, _FOLDED_MAP).casefold())
     # Case folding turns a dotted capital I into i and a combining dot, which draws as a plain i.
-    return _bare(mapped).replace("i\u0307", "i")
+    return mapped.replace("i\u0307", "i")
 
 
 def cased_key(value: str) -> str:
     """The look-alike key of a name as written, with its case kept; see the module docstring."""
-    mapped = unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", value).translate(_CASED_MAP))
-    return _bare(mapped).replace("rn", "m")
+    mapped = unicodedata.normalize("NFKC", _mapped(unicodedata.normalize("NFKC", value), _CASED_MAP))
+    return mapped.replace("rn", "m")
 
 
 @lru_cache(maxsize=1 << 16)
