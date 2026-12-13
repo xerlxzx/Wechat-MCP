@@ -1177,10 +1177,10 @@ After that, the bridge checks in this order and stops at the first failure:
    chat that WeChat shows under a title the databases do not hold is not
    counted here; the message check in step 9 covers it. Then
    `recipient_name` must equal the display name code point for code point.
-   Last, the conversation must have a proof text (explained below the
-   list). Without one the call returns `refused_recipient_unverifiable` and
-   the window is not used.
 4. `context_message_id`, when given, names a message in this conversation.
+   Then the conversation must have a proof text (explained below the list).
+   Without one the call returns `refused_recipient_unverifiable` and the
+   window is not used.
 5. The send lock: one send at a time per state directory. A call that waits
    more than 30 seconds for the lock returns `refused_busy`. Under the lock:
    the block list, one send every 3 seconds, 30 per hour, and the same text
@@ -1230,10 +1230,11 @@ conversation holds among its newest 40 messages, in a message of any type.
 The bridge reads up to 6 proof texts from the databases and gives them to the
 helper. The open chat must show at least one of them, equal code point for
 code point. A greeting that several chats hold proves none of them. A
-conversation has no proof text when its recent messages are all pictures,
-files, very short texts or texts that other chats hold too. Every send to it
-is refused until the chat gets a text message of its own, sent or received in
-WeChat.
+conversation has no proof text when it holds no message yet, or when its
+recent messages are all pictures, files, very short texts or texts that other
+chats hold too. Every send to it is refused until the chat gets a text
+message of its own, sent or received in WeChat. So the bridge cannot send the
+first message of a new chat.
 
 Two names are look-alikes when a person could not tell them apart on screen.
 The bridge makes three keys from each name, and one equal key is enough. For
@@ -1493,6 +1494,13 @@ helper again.
   messages, and a small WeChat window shows only the newest few. When the
   proof texts of a conversation are above that part, the send is refused
   with `refused_chat_unverified`. A taller window shows more messages.
+- The proof texts cost time on a large account. Whenever a message database
+  has changed since the last read, the bridge reads the newest 40 messages of
+  every conversation again, up to four times in one send. On synthetic
+  accounts one such read took 0.8 seconds with 500 conversations, 3.5
+  seconds with 2,000 and about 9 seconds with 5,000. With that many
+  conversations a send can take more than 30 seconds, and a second send that
+  waits for the lock then returns `refused_busy`.
 - No allowlist exists by default. Without the `send_allowed_conversations`
   key every chat can be reached, so an assistant that follows injected text
   can send up to 30 messages of up to 2000 characters in an hour, to any

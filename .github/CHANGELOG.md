@@ -93,9 +93,10 @@ that write the text and press Send did not.
   `refused_recipient_unverifiable` (`ask_user`) when the conversation has no
   proof text, in which case the window is not used, and
   `refused_chat_unverified` (`stop_and_report`) when the open chat shows
-  none. A chat whose newest 12 messages are all pictures, files, texts
-  under 4 characters or texts that other chats hold too cannot be sent to
-  until it gets a text message of its own. The rule and its limits are in
+  none. A chat with no message, or one whose newest 12 messages are all
+  pictures, files, texts under 4 characters or texts that other chats hold
+  too, cannot be sent to until it gets a text message of its own. The rule
+  and its limits are in
   [docs/mcp.md](../docs/mcp.md#order-of-the-checks).
 
 ### Changed

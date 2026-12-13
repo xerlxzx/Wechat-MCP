@@ -50,7 +50,7 @@ version has sent a message to one.
 | 4.2.0 | 270348 | Listed, provisional | Tested on the project's test machine. Original images, files and setup not checked |
 | 4.2.0 | 270390 | Not listed, not tested here | Reported working by [@ethanyzhang](https://github.com/ethanyzhang) in [their fork](https://github.com/ethanyzhang/Wechat-MCP): live reads of all tools |
 | 4.2.1 | 270601 | Not listed, not tested here | Reported by @ethanyzhang: saved keys verified, schema checks pass, conversation, recent-message and search reads work. Setup not run |
-| 4.2.1 | 270604 | Not listed, not tested here | Reported by @ethanyzhang: LLDB setup completed with an entitlement-preserving re-sign (fork commit 39f23c9), keys verified, schema checks pass, search works. Media not checked |
+| 4.2.1 | 270604 | Not listed | Reported by @ethanyzhang: LLDB setup completed with an entitlement-preserving re-sign (fork commit 39f23c9), keys verified, schema checks pass, search works. Media not checked. On the project's test machine only the send helper's steps that read the window and open a chat ran on this build (see [Test status](#test-status)); setup and the read tools were not tested here |
 
 Build 270348 is on the list, so it does not use the provisional rule. Its
 status says that original images, files and setup are not checked on it. A
