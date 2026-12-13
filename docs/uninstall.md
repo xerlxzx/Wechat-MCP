@@ -1,8 +1,10 @@
 # Uninstall
 
-Removing Wechat-MCP takes four steps: unregister the server, delete the private
-state directory, delete the project folder, and clear any backup copy. None of
-it touches WeChat or its data. The bridge only ever read from them.
+Removing Wechat-MCP takes four steps: unregister the server, clear the Time
+Machine exclusion, delete the private folder, and confirm that nothing
+remains. Delete the project folder and any backup copies as well.
+Removing the bridge does not change WeChat or its data. See
+[What stays](#what-stays) for what the bridge did to WeChat while it ran.
 
 Paths below use `<state-dir>` for the private folder. The default is
 `~/Library/Application Support/WechatBridge`. If you set `--state-dir` or
@@ -47,13 +49,29 @@ codex mcp remove wechat_bridge
 codex mcp list
 ```
 
-The README shows `codex mcp add` and `codex mcp list`. `remove` is the matching
+[install.md](install.md#connect) shows `codex mcp add` and `codex mcp list`. `remove` is the matching
 subcommand of the same CLI.
 
 If you registered a client by hand with a JSON definition, delete the
 `wechat_bridge` entry from that client's configuration file.
 
-## 2. Delete the state directory
+## 2. Clear the Time Machine exclusion
+
+Skip this step if you never excluded the private folder from backups.
+Otherwise macOS stored the exclusion against that path. Remove it with:
+
+```sh
+tmutil removeexclusion "<state-dir>"
+```
+
+Run it before step 3. The command can fail once the folder no longer
+exists. A stale exclusion is harmless, so skip it in that case.
+
+Backups made before you added the exclusion may still hold the keys and the
+v0.2.0 archive. APFS local snapshots can hold them too. Delete those copies
+in Time Machine if you want the history gone from your backups too.
+
+## 3. Delete the state directory
 
 The directory holds your keys and the identity secret. If you used v0.2.0 and
 did not run `archive-remove`, it also holds a searchable copy of your history.
@@ -91,8 +109,8 @@ the directory and clean it up by hand.
   hand after that plan reports `recovered`.
 - **`setup/<plan-id>/captured.json`, `captured.new` and `candidates.json`.**
   Raw key copies. Current versions write only `captured.json` and delete all
-  three each time recovery runs. Older versions may have left them. Run `setup recover` for that plan, or delete
-  them by hand.
+  three each time recovery runs. Older versions may have left them. Run `setup recover` for that plan, or
+  delete them by hand.
 - **`decoded/`.** A decoded-image cache that earlier versions wrote. Version
   0.1.1 removed the cache, so the folder is safe to delete.
 - **`send/` and `send-helper/`.** The send log, the block list and the
@@ -121,22 +139,6 @@ permission to the app that ran it, for example your terminal. Remove that
 entry in System Settings > Privacy & Security > Accessibility if no other tool
 needs it.
 
-## 3. Clear the Time Machine exclusion
-
-If you excluded the state directory from backups, macOS stored the exclusion
-against that path. Remove it with:
-
-```sh
-tmutil removeexclusion "<state-dir>"
-```
-
-The command can fail once the directory no longer exists. A stale exclusion is
-harmless, so skip it in that case.
-
-Backups made before you added the exclusion may still hold the keys and the
-v0.2.0 archive. APFS local snapshots can hold them too. Delete those copies
-in Time Machine if you want the history gone from your backups too.
-
 ## 4. Confirm nothing remains
 
 ```sh
@@ -152,8 +154,16 @@ If `pgrep` prints a process, quit the client that started it. Do not run
 
 ## What stays
 
-- WeChat and its data folder. The bridge never wrote to them, and it never
-  modified or re-signed `/Applications/WeChat.app`.
+- WeChat and its data folder. The bridge reads WeChat's databases and never
+  changes their content. Opening a database can leave `-wal` and `-shm`
+  companion files beside it. The bridge never modified or re-signed
+  `/Applications/WeChat.app`.
+- Setup's separate copy of WeChat. Key setup ran a signed copy of WeChat under
+  a debugger. That copy is a full WeChat client. Like any client, it can
+  write to the account folder and sync with WeChat's servers. Current versions
+  delete it during recovery.
+- Anything that sending sent. If you turned sending on, messages went through
+  WeChat itself and stay in the chats.
 - Whatever your assistant already received. A model that read messages in an
   earlier session keeps what it saw according to that client's own policy.
 - If the keys or identity secret may have leaked, follow

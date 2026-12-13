@@ -34,7 +34,7 @@ message is visible on the next call. No import step comes first.
 v0.3.0 removed the archive that v0.2.0 kept. `serve` never reads or writes an
 archive file from an earlier version; `status` reports it as
 `legacy_archive_present`, and `wechat-bridge archive-remove` deletes it (see
-[Upgrading from v0.2.0](../README.md#upgrading-from-v020)). The v0.2.0 flag
+[Upgrading from v0.2.0](install.md#from-v02)). The v0.2.0 flag
 `serve --no-watch` is still accepted and changes nothing, so an old client
 registration keeps working.
 
@@ -85,7 +85,7 @@ args = ["--state-dir", "<home>/Library/Application Support/WechatBridge", "serve
 ```
 
 To update the project, check out a new tag and run `uv sync --locked` (see
-[Update](../README.md#update)). The registration stays valid, because the path
+[Update](install.md#update)). The registration stays valid, because the path
 does not change. Start new sessions so the clients start the new code.
 
 Each registered client starts its own `serve` process. Each process keeps its
@@ -727,7 +727,7 @@ example with `reveal`. It reports `status` `dry_run` when it finds exactly one
 download control. Run it once before the first real `fetch` on a new WeChat
 build.
 
-`fetch` is not an MCP tool in v0.3.0. It moves WeChat's chat list and presses
+`fetch` is not an MCP tool. It moves WeChat's chat list and presses
 controls in WeChat, so a person starts it from a terminal, as with `reveal`.
 
 Limits:
@@ -1314,7 +1314,7 @@ list and the table that maps each error code to one action are in
 | `none` | Nothing. The bridge is ready. |
 | `install_requirements` | Install what `doctor` reports missing: `brew install sqlcipher`, `xcode-select --install`, WeChat in `/Applications`, or a WXGF decoder. |
 | `run_discover` | Run `wechat-bridge discover`. It creates `config.json` and reads no messages. |
-| `select_account` | More than one WeChat account exists. Stop and ask the person; see [architecture.md](architecture.md#runtime-state). |
+| `select_account` | More than one WeChat account exists. v0.4.0 has no command to choose one; stop and tell the person. |
 | `run_verify_keys` | Run `wechat-bridge verify-keys` and read `issues`. |
 | `ask_user_consent_for_setup` | Key capture is needed. Explain it as [setup.md](setup.md) says and wait for the person's yes. No action runs key capture by itself. |
 | `run_setup_recover` | Run `wechat-bridge setup recover --plan-id <plan>` for the unrecovered plan. |

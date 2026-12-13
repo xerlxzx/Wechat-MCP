@@ -28,15 +28,13 @@ fix or mitigation after triage, and credits reporters in the changelog unless
 they ask otherwise.
 
 > [!CAUTION]
-> DANGER: the experimental CDN download (`enable-cdn-download`) was never
-> tested on a real WeChat account and may not work. It is off by default.
-> When it is on, the bridge sends requests to Tencent servers. That may break
-> the WeChat terms of use and put the account at risk. See
-> [docs/mcp.md](../docs/mcp.md#experimental-cdn-download).
+> The experimental CDN download is untested and can put the account at risk.
+> See [docs/privacy.md](../docs/privacy.md#cdn-download).
 
 ## Supported versions
 
-Pre-1.0: the latest commit on `main` receives fixes.
+Pre-1.0: fixes land on `main` and ship in the next release. Only the newest
+release is supported; older versions get no backports.
 
 ## Scope
 
@@ -84,7 +82,7 @@ Assets: the per-database keys (`keys.json`), the master secret
 (`master_secrets.json`), the identity secret (`identity.json`), the v0.2.0
 archive (`archive.sqlite3`) if it is still there, decoded media caches, and
 setup and proof evidence. When sending is on, the send log and the compiled
-send helper are assets too. All of them sit in the private state directory.
+send helper are assets too. All of them sit in the private folder.
 The read tools read WeChat's databases at call time and keep their caches of
 message data in memory only; the schema of each database (table names and
 definitions, no message data) is saved in `adapter-schemas.json`. While the
@@ -153,21 +151,16 @@ finding's description comes from the review.
 ## Optional sending
 
 > **DANGER: a message from someone else can tell your assistant to send
-> something.** Your assistant reads messages, Moments posts, contact names and
-> files written by other people. Any of that text can hold instructions. If
-> your assistant follows them, the bridge sends a real message from your
-> account, and you cannot take it back. Before each `send_message` call, the
-> only check that asks you is your MCP client's permission prompt. Never
-> choose "always allow" for `send_message`. Do not run the client in a mode
-> that skips permission prompts while sending is on. The steps to turn sending
-> on are in the [README](../README.md#send-messages-optional).
+> something.** The user-facing warning is in
+> [docs/privacy.md](../docs/privacy.md#sending), and the steps to turn sending
+> on are in [docs/features.md](../docs/features.md#sending).
 
 Sending is off by default, and a default server never loads the send code.
 `serve --enable-send` registers `send_message` only after a person ran
 `wechat-bridge enable-send` in a terminal and typed its phrase. The flag alone
 lists no send tool, so an agent with a shell cannot get `send_message` by
 starting `serve --enable-send` on a pipe. `disable-send` stops a running
-server at the next send. The switch is a 0600 file in the state folder. A
+server at the next send. The switch is a 0600 file in the private folder. A
 program that runs as the user can still write it, or drive a terminal and
 type the phrase, so it is not a boundary against such a program. The
 `send-message` command needs `--enable-send`, the recipient name typed at the
@@ -227,34 +220,22 @@ against such a process.
   program can fake a terminal or write `cdn-download.json` itself.
 - The check that WeChat holds the configured account has not been tested
   against a running WeChat.
-- **Older setups may leave key copies and a disabled app copy.**
-  Key capture writes `setup/<plan>/captured.json` under the private state
-  directory (versions before 0.3.2 also wrote `setup/<plan>/candidates.json`).
-  Recovery deletes both each time it runs, whatever the capture status, and
-  reports
-  `key_copies_removed`. Setups from older versions may still have them; run
-  `setup recover` for the plan or delete them by hand. Recovery now deletes
-  the app copy, and `setup recover` deletes the `WeChat.disabled` copy that
-  older versions kept. A backup tool such as Time Machine copies the state
-  directory, so exclude it from backups. Ordinary reads use `keys.json` in the
-  directory root. This matches finding H-1 in the historical
-  [v0.1.1 review](../docs/security-review.md); it is only partly resolved.
-- **The master secret outlives database rebuilds.** When capture finds a
-  passphrase that opens at least two databases, setup always saves it in
-  `master_secrets.json` (0600). Unlike a key in `keys.json`, it also opens
-  databases that WeChat rebuilds or creates later, until WeChat changes the
-  passphrase. Backups of the state directory carry it too. Only the CLI reads
-  it; `serve` never does. Delete the file to remove it. `keys.json` stays
-  valid, and `verify-keys` then stops deriving new keys.
+- **Older setups may leave key copies and a disabled app copy.** Details and
+  the recovery step are in
+  [docs/privacy.md](../docs/privacy.md#leftover-key-copies). This matches
+  finding H-1 in the historical [v0.1.1 review](../docs/security-review.md); it
+  is only partly resolved.
+- **The master secret outlives database rebuilds.** It also opens databases
+  that WeChat rebuilds or creates later, and only the CLI reads it. See
+  [docs/privacy.md](../docs/privacy.md#the-master-secret).
 - **State at rest is plaintext.** Keys, the identity secret and any v0.2.0
-  archive are readable by any process that runs as your user. From v0.3.0 the
-  bridge keeps no archive of the message history.
-  `wechat-bridge archive-remove` deletes the plaintext copy that v0.2.0 kept.
-  Copies in backups and APFS snapshots stay until you delete them.
-- **The CDN download is untested and risky.** It was never run against a real
-  account. It may not work, and it may break the WeChat terms of use. The
-  message XML is untrusted, so the URL in it is checked before any request. A
-  file it downloads comes from the network; treat it as untrusted.
+  archive are readable by any process that runs as your user. Backups and
+  APFS snapshots keep their own copies. See
+  [docs/privacy.md](../docs/privacy.md#what-stays-on-disk).
+- **The CDN download is untested and risky.** The message XML is untrusted, so
+  the URL in it is checked before any request. A file it downloads comes from
+  the network; treat it as untrusted. See
+  [docs/privacy.md](../docs/privacy.md#cdn-download).
 - `ui-automation on` asks for a typed phrase in a terminal. While the helper
   is on, any program that runs as the user can run `reveal` and `fetch`
   without a prompt. Tool results do not name these commands. Before any step,
@@ -277,19 +258,14 @@ against such a process.
   the loaded messages stop it, but a file with the same name and other content
   can be the one it finds. The live read afterwards checks size and digest
   against the message, so a wrong file is never reported as downloaded.
-- **Retrieved content can try to steer your assistant.** A message can contain
-  text written as instructions. Each returned record carries
-  `"content_trust": "untrusted_external"`, but a client must act on that
-  marker for it to help. `sql` rows, `status` and error replies carry no
-  marker, and `sql` rows are untrusted too. Run clients without write or
-  network tools when you
-  can (finding H-5).
-- **The `sql` tool can read any row.** It reads the contact, session, message,
-  resource and hardlink databases directly. Its rows hold usernames, WeChat IDs,
-  file names and paths that the other tools replace with opaque IDs or leave
-  out. Its checks stop writes, `ATTACH`, write pragmas, extensions and temporary
-  objects. They do not limit what it reads. If you do not want an assistant to
-  have this access, deny the `sql` tool in your MCP client.
+- **Retrieved content can try to steer your assistant.** Returned records carry
+  `"content_trust": "untrusted_external"`, but a client must act on it for it
+  to help, and `sql` rows, `status` and error replies carry no marker. See
+  [docs/privacy.md](../docs/privacy.md#prompt-injection) (finding H-5).
+- **The `sql` tool can read any row.** Its checks stop writes, `ATTACH`, write
+  pragmas, extensions and temporary objects. They do not limit what it reads.
+  See [docs/privacy.md](../docs/privacy.md#the-sql-tool). To deny the access,
+  deny the `sql` tool in your MCP client.
 - The Moments tools read `sns/sns.db` and show your friends' posts, likes and
   comments to the assistant. For a post they return its text, the venue name
   and city, the image and video count with width and height, and the names of
@@ -305,14 +281,14 @@ against such a process.
 ## Your responsibilities as a user
 
 - Run the tool on your own account and computer, where you have permission to.
-- Keep the state directory private. Do not sync it to cloud storage, commit it,
-  or attach it to bug reports. Default location:
-  `~/Library/Application Support/WechatBridge`.
-- Exclude the state directory from Time Machine and other backups.
-- Treat `keys.json`, `master_secrets.json` and any v0.2.0 archive like the
-  chat history itself. If you upgraded from v0.2.0, run
-  `wechat-bridge archive-remove` to delete the archive. Use FileVault and a
-  screen lock.
+- Keep the private folder out of backups and cloud sync, and treat
+  `keys.json`, `master_secrets.json` and any v0.2.0 archive like the chat
+  history itself. Never commit it or attach it to bug reports. Use FileVault
+  and a screen lock. See
+  [docs/privacy.md](../docs/privacy.md#what-stays-on-disk).
+- The v0.2.0 archive is your own copy of your history. `archive-remove` deletes
+  it after a typed confirmation, so decide whether you still want that history
+  first.
 - Register the MCP server with clients and models you trust with your
   messages, and review what a client does with retrieved content.
 - Leave sending off unless you need it. When it is on, read each
@@ -332,8 +308,9 @@ against such a process.
    Treat the chat history in the affected account as exposed, and review your
    account-security options with WeChat.
 4. If the identity secret leaked, delete `identity.json` to change derived
-   IDs, and run `wechat-bridge archive-remove` if a v0.2.0 archive is still
-   there. This changes every stable ID and invalidates cursors.
+   IDs. This changes every stable ID and invalidates cursors. If a v0.2.0
+   archive is still there, decide whether to run `wechat-bridge archive-remove`
+   (see Your responsibilities as a user).
 5. If the material reached a repository, a history rewrite does not undo the
    exposure. Rotate what you can and tell the maintainer through a private
    security advisory so the exposure is documented.

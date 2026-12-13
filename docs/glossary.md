@@ -4,8 +4,9 @@ Terms in alphabetical order. Each entry links to the document that owns the
 fact.
 
 **Account root.** The WeChat data folder for one signed-in account. The bridge
-reads its `db_storage` directory and its media folders, and never writes to it.
-See [data-flow.md](data-flow.md).
+reads its `db_storage` directory and its media folders. It never changes the
+content of the databases. A read-only open can leave `-wal` and `-shm` files
+beside them. See [data-flow.md](data-flow.md) and [privacy.md](privacy.md).
 
 **Adapter.** The code that interprets source rows for the listed WeChat builds.
 The only adapter covers 4.1.15 builds 270102 and 270135 and 4.2.0 build
@@ -27,6 +28,11 @@ bytes come from WeChat's media folders on request. See
 
 **Build.** WeChat's `CFBundleVersion` number, such as 270102. The adapter
 accepts only listed builds. See [compatibility.md](compatibility.md).
+
+**CDN.** Content delivery network. Here, Tencent's servers that hold WeChat
+files and images. The experimental `download_from_cdn` tool can fetch one
+missing original from there. It is off by default and was never tested on a
+real account. See [mcp.md](mcp.md#experimental-cdn-download).
 
 **Coverage.** What the bridge can read relative to the source: mapped message
 tables, missing tables, database count, and flags such as
@@ -62,6 +68,10 @@ over stdio. It is read-only unless sending (`enable-send` and
 `serve --enable-send`) or the experimental CDN download
 (`enable-cdn-download`) is on. See [mcp.md](mcp.md).
 
+**`next_action`.** One fixed word, in every error and in the `doctor`,
+`verify-keys`, `setup` and `status` results, that names the next step, for example `run_verify_keys` or
+`wait_for_project_update`. See [troubleshooting.md](troubleshooting.md#next-action).
+
 **Opaque ID.** An identifier of the form `<kind>_<hex>`, made with the
 identity secret. Contact, conversation and moment IDs are 64 hex characters of
 keyed HMAC-SHA256. Message and attachment IDs are self-locating IDs. An ID
@@ -84,6 +94,11 @@ copy, the databases and the recovery state. See [setup.md](setup.md#procedure).
 samples against the source. The public report omits content and identifiers.
 See [architecture.md](architecture.md#key-contracts).
 
+**Provisional build.** An installed WeChat build that is not on the supported
+list. The bridge accepts it only while its database layout matches the layout
+recorded by the last successful open. Results from it carry `provisional: true`.
+See [compatibility.md](compatibility.md#provisional-builds).
+
 **Representation.** `original`, `thumbnail`, `source` or `decoded`. The server
 keeps the label with the bytes and never substitutes one for another. See
 [mcp.md](mcp.md#attachment-delivery).
@@ -96,6 +111,10 @@ databases grows with the shard count. See
 shows. It needs a full-resolution original image and independently confirmed
 samples, and it is blocked. Results are best effort until it passes. See
 `prove` in [architecture.md](architecture.md#key-contracts).
+
+**SQLCipher.** The encrypted variant of SQLite that WeChat uses for its
+databases. The bridge loads a native SQLCipher library to read them with
+the saved keys. See [architecture.md](architecture.md#packages).
 
 **State directory.** The private folder for keys, identity, setup plans and
 locks, and the v0.2.0 archive if it is still there. The default is

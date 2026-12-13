@@ -5,8 +5,8 @@ errors as `{"error": "<code>", "next_action": "<action>"}`. MCP tools return
 the same fields with `isError` set. Source: `BridgeError` in
 `src/wechat_bridge/core/errors.py`.
 
-One rule covers every row: **an ordinary query never needs setup.** Search,
-refresh and `serve` use the keys already saved in `<state-dir>/keys.json`. Run
+One rule covers every row: **an ordinary query never needs setup.** Every
+tool and `serve` use the keys already saved in `<state-dir>/keys.json`. Run
 `setup` only when a row below says so, and only after `verify-keys` fails.
 [setup.md](setup.md) holds the procedure.
 
@@ -15,7 +15,7 @@ refresh and `serve` use the keys already saved in `<state-dir>/keys.json`. Run
 
 ## Start here
 
-Two read-only commands give most answers:
+Two commands give most answers. `doctor` only reads; `verify-keys` can update the saved keys:
 
 ```sh
 uv run wechat-bridge doctor          # environment, WeChat version and build, setup_supported
@@ -37,7 +37,7 @@ An agent can act on it without parsing the tables below. The words are:
 | `none` | Nothing to do. |
 | `install_requirements` | Install the missing tool that `doctor` shows. |
 | `run_discover` | Run `uv run wechat-bridge discover`. |
-| `select_account` | Stop. More than one account needs an explicit configuration. |
+| `select_account` | Stop and tell the person. This Mac user has more than one WeChat account folder, and v0.4.0 has no command to choose one. |
 | `run_verify_keys` | Run `uv run wechat-bridge verify-keys` and read `issues`. |
 | `ask_user_consent_for_setup` | Key capture is needed. Ask the person first, as [setup.md](setup.md) says. |
 | `run_setup_recover` | Run `uv run wechat-bridge setup recover --plan-id <plan>`. |
@@ -72,7 +72,7 @@ each word.
 | `setup_command_failed` | An Apple tool (`lldb`, `codesign` on the installed app, or the system `python3`) failed. | Run `xcode-select --install`, then start again from `setup prepare`. |
 | `status: setup_copy_failed` | `ditto` could not copy the app, most often because the disk is full. | Free disk space, then run `setup prepare` and `setup run` again. |
 | `status: setup_sign_failed`, `status: setup_entitlements_mismatch` | `codesign` could not sign the copy, or the signed copy did not keep the app's entitlements. Capture did not start, and recovery deleted the copy. | Stop and report. Do not retry. |
-| `unvalidated_build_mismatch`, `unvalidated_build_not_confirmed` | The owner's override for an unvalidated build was wrong or not typed on a terminal. Nothing was copied. | Only the owner runs this. See [setup.md](setup.md#testing-setup-on-an-unvalidated-build). |
+| `unvalidated_build_mismatch`, `unvalidated_build_not_confirmed` | The maintainer's override for an unvalidated build was wrong or not typed on a terminal. Nothing was copied. | Only the project maintainer runs this. See [setup.md](setup.md#testing-setup-on-an-unvalidated-build). |
 | `client_exit_required` | A WeChat process is running. | Quit WeChat yourself (Cmd+Q), confirm with `pgrep -x WeChat`, then rerun `setup run`. Do not kill the process. |
 | `setup_plan_stale`, `invalid_setup_plan` | The plan expired after one hour, WeChat or its databases changed, or the plan id is wrong. | Run `setup prepare` again and use the new `plan_id`. |
 | `setup_busy` | Another `setup run` or `setup recover` holds `.setup.lock`. | Wait for it to finish, then retry. The kernel frees the lock when the holder exits. |
@@ -87,7 +87,7 @@ each word.
 
 | You see | What it means | Safe next step |
 | --- | --- | --- |
-| `account_selection_required` | More than one account directory exists. | Stop. This needs an explicit private configuration; see [architecture.md](architecture.md#runtime-state). |
+| `account_selection_required` | More than one WeChat account folder has a `db_storage` directory under this Mac user's WeChat data. `discover` picks the account itself and accepts exactly one. v0.4.0 has no command or option to choose between several accounts. | Stop and report. Setup needs one signed-in WeChat account on this Mac user. |
 | `source_not_found` | No WeChat account directory exists on this Mac. | Sign in to WeChat once, then run `discover`. |
 | `required_source_missing` (in `issues`) | WeChat has not created a required database for this account. | Stop and report. Opening WeChat and loading your chats may create the files, after which `discover` can run again. |
 | `source_inventory_limit` | More than 4096 entries sit under `db_storage`. The walk stops at that limit. | Stop and report. The limit is in `source/discovery.py`. |
@@ -102,7 +102,7 @@ each word.
 v0.2.0 kept a plaintext copy of the chat history in the state folder
 (`archive.sqlite3`). v0.3.0 never reads it. Only `archive-remove` deletes it,
 and only after a person types `delete` in a terminal. See
-[Upgrading from v0.2.0](../README.md#upgrading-from-v020).
+[Upgrading from v0.2.0](install.md#from-v02).
 
 | You see | What it means | Safe next step |
 | --- | --- | --- |
@@ -195,6 +195,7 @@ WeChat.
 
 | You see | What it means | Safe next step |
 | --- | --- | --- |
+| `"sqlcipher_available": false` in `doctor` output | The native SQLCipher library is missing. | Run `brew install sqlcipher`, then `doctor` again. In place of Homebrew's sqlcipher, run `uv run python scripts/build_sqlcipher.py` (it needs OpenSSL 3 headers, by default from `brew install openssl@3`). |
 | A new message is absent | The tools read WeChat's databases at each call. WeChat may not have written the message to disk yet. | Wait a few seconds and call again. |
 | A page has fewer items than `limit` and `scan_incomplete` is `true` | The scan stopped near the end of the call budget. | Call again with `next_cursor`. Items are not lost or repeated. |
 | `status` shows `legacy_archive_present: true` | The v0.2.0 archive file is still in the state folder. No tool reads it. | Nothing is required. The archive can hold messages that WeChat no longer has, and removal deletes them for good. Keep it if you want that history. To remove it, run `uv run wechat-bridge archive-remove` in a terminal and type `delete`. |

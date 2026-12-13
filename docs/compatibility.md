@@ -11,7 +11,7 @@ and an adapter change.
 
 - Setup (key capture) runs only on WeChat 4.1.15 builds 270102 and 270135
   (`SETUP_VALIDATED_BUILDS` in `src/wechat_bridge/setup/prepare.py`). Setup
-  refuses every other build with `setup_build_unvalidated`. The owner's
+  refuses every other build with `setup_build_unvalidated`. The maintainer's
   override that tests setup on a new 4.x build does not change this list (see
   [setup.md](setup.md#testing-setup-on-an-unvalidated-build)).
 - WeChat 4.2.0 build 270348 is on the supported list, but setup is not
@@ -21,7 +21,8 @@ and an adapter change.
   recorded schema (see [Provisional builds](#provisional-builds)). Otherwise
   it is refused with `unsupported_build`.
 - A new install on any build other than 270102 or 270135 must stop. It has no
-  saved keys and no recorded schema, and setup refuses the build.
+  saved keys and no recorded schema, and setup refuses the build. Wait for a
+  project update.
 
 ## Build evidence
 
@@ -215,6 +216,36 @@ Not checked for 270348: retrieval of an original image or an ordinary file
 written by 4.2.0 (none was local), and the LLDB setup capture. Use 4.2.0 only
 with keys saved before the update. Setup refuses 4.2.0 with
 `setup_build_unvalidated`.
+
+## Current capabilities
+
+What works today:
+
+- Search messages by word or phrase, Chinese included.
+- Read conversations, contacts, groups and replies.
+- See unread counts, list chats with the newest activity first, and read the
+  newest messages of all chats at once.
+- Retrieve files that exist on your Mac, with checks that the bytes match.
+  Files up to 200 MiB are read in parts.
+- Retrieve static images (JPEG, PNG, WebP) and thumbnails, each labeled as an
+  original or a thumbnail.
+- Decode WeChat's WXGF images to JPEG when a WXGF decoder is installed (see
+  [mcp.md](mcp.md#attachment-delivery)).
+- List the files and images that never reached this Mac, with the chat, sender
+  and time, so you can open each one in WeChat to download it. An optional
+  helper, off by default, can open the chat for you.
+
+Limits to expect:
+
+- Without a WXGF decoder, WXGF originals come back as raw files with a label.
+  WXGF images with transparency or animation stay raw either way.
+- A file or image that never downloaded to this Mac is not available until you
+  open it in WeChat.
+- Messages that exist only on your phone are not available.
+- Each attachment reply holds at most 8 MiB. A larger file is read in parts.
+- The bridge has not passed its source acceptance check (see
+  [Known gaps](#known-gaps)). Treat results as best effort, and check anything
+  important in WeChat itself.
 
 ## Format support
 

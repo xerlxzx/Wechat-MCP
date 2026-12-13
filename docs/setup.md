@@ -146,11 +146,16 @@ Run every command from the repository root.
 
    `restore_original` is `true` when WeChat was running during
    `setup prepare`. Setup then reopens the original app when it finishes.
-   `unvalidated_build` is `null` unless the owner used the override.
+   `unvalidated_build` is `null` unless the maintainer used the override.
 
 5. Stop and get confirmation. Tell the person what happens next (see
    [What `setup run` does](#what-setup-run-does)), and ask them to quit WeChat
-   (Cmd+Q, or WeChat menu, Quit). Also tell them that setup saves a master
+   (Cmd+Q, or WeChat menu, Quit). Tell them the risks in
+   [Setup risk](privacy.md#setup-risk): the copy is a
+   full WeChat client on their real account data, it may conflict with
+   WeChat's terms of service, Tencent could restrict the account, getting
+   around technical protections may be restricted by law, and they should copy
+   the WeChat data folder first if they care about it. Also tell them that setup saves a master
    secret in `master_secrets.json` (mode 0600). The secret also opens
    databases that WeChat creates later. Deleting that file stops this, and
    `keys.json` keeps working. Do not continue until they confirm.
@@ -173,7 +178,8 @@ Run every command from the repository root.
    uv run wechat-bridge setup run --plan-id <plan_id>
    ```
 
-   It takes up to about four minutes. A WeChat window opens; if it asks for
+   Capture runs for up to 150 seconds. With copying, signing and clean-up the
+   whole command can take several minutes. A WeChat window opens; if it asks for
    confirmation, tell the person to confirm on their phone or press Enter
    Weixin. It prints
    `{"status": ..., "recovery_status": ..., "key_copies_removed": ...}` and
@@ -475,7 +481,7 @@ Recovery runs and deletes the copy in every case, as in a normal run.
    [troubleshooting.md](troubleshooting.md)).
 
 2. Register the MCP server with your client. Use the exact commands in
-   [mcp.md](mcp.md#launching).
+   [install.md](install.md#connect).
 
 3. Start a new client session so it loads the tool, then call the
    `wechat_bridge` `status` tool. Success: the result is not an error and

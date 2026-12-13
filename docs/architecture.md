@@ -109,7 +109,7 @@ Private state lives outside the repository, by default in
 
 | Path | Contents |
 | --- | --- |
-| `config.json`, `inventory.json` | Selected account root and native library path; discovered DB identities, written only when they change |
+| `config.json`, `inventory.json` | The account root and native library path. The account root is the one WeChat account folder that `discover` found; it refuses a Mac user with more than one. Also the discovered DB identities, written only when they change |
 | `keys.json` | Verified per-database keys. Never print, copy or commit. |
 | `master_secrets.json` | `{"version": 1, "secrets": {<account_id>: <hex>}}`, the passphrase that derives each database key. Only the CLI (`verify-keys`, `setup run`) reads it, never `serve`. Delete it to stop key derivation; `keys.json` stays valid. Never print, copy or commit. |
 | `identity.json` | Identity secret. Deleting it changes every stable ID. |
@@ -236,7 +236,7 @@ holder leaves no stale lock.
   evidence goes to private `proofs/`; the public report omits sample content,
   identifiers, hashes and paths.
 - **Errors:** every failure surfaces as a `BridgeError` code; CLI exit codes
-  are listed in the [README](../README.md#commands). MCP codes are in
+  are listed in [cli.md](cli.md#exit-codes). MCP codes are in
   [mcp.md](mcp.md#errors-and-trust).
 
 ## Tests
