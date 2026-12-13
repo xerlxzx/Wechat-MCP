@@ -3,23 +3,14 @@
 Setup captures WeChat's per-database SQLCipher keys once and saves them in the
 private state directory. Every ordinary read afterwards uses the saved keys.
 
-Supported environment: macOS on Apple silicon (arm64). The version rule:
-
-- Setup runs only on WeChat 4.1.15 builds 270102 and 270135
-  (`SETUP_VALIDATED_BUILDS` in `src/wechat_bridge/setup/prepare.py`).
-  `setup prepare` and `setup run` refuse every other build with
-  `setup_build_unvalidated`. The owner can test setup once on another 4.x
-  build with an override (see
-  [Testing setup on an unvalidated build](#testing-setup-on-an-unvalidated-build)).
-  Agents never use it.
-- WeChat 4.2.0 build 270348 works only with keys saved under 4.1.15 before
-  the update.
-- Any other 4.x build runs provisionally while its schema matches the schema
-  recorded by the last successful open (see
-  [Provisional builds](compatibility.md#provisional-builds)). Otherwise it is
-  refused with `unsupported_build`.
-- A new install on any build other than 270102 or 270135 must stop. It has no
-  keys and no recorded schema, and setup refuses the build.
+Setup runs only on macOS on Apple silicon, and only on WeChat 4.1.15 builds
+270102 and 270135 (`SETUP_VALIDATED_BUILDS` in
+`src/wechat_bridge/setup/prepare.py`). Every other build is refused with
+`setup_build_unvalidated`. [Version rules](compatibility.md#version-rules)
+gives the full rule for reading with saved keys. The maintainer can test setup
+once on another 4.x build; see
+[Testing setup on an unvalidated build](#testing-setup-on-an-unvalidated-build).
+Agents never use it.
 
 The number of required databases is four fixed databases plus one per message
 shard, so it differs between accounts (see [compatibility.md](compatibility.md)).
@@ -68,14 +59,8 @@ can still read with them.
 
 ## Prerequisites
 
-| Requirement | Check |
-| --- | --- |
-| Apple silicon Mac, macOS, not running as root | `uname -m` prints `arm64` |
-| WeChat 4.1.15 build 270102 or 270135 at `/Applications/WeChat.app`, signed in on this Mac | `uv run wechat-bridge doctor` shows `wechat_version`, `wechat_build` and `"setup_supported": true` |
-| Apple Command Line Tools (provide `/usr/bin/lldb` and a `/usr/bin/python3` that imports `lldb`) | `xcode-select -p` prints a path; install with `xcode-select --install` |
-| SQLCipher native library (Homebrew `sqlcipher`, or built with `scripts/build_sqlcipher.py`) | `doctor` shows `"sqlcipher_available": true` |
-| Project environment | `uv sync --locked` (installs Python 3.14 if missing; `requires-python` is `>=3.14,<3.15`) |
-| A phone nearby | The temporary WeChat window may ask for login confirmation on the phone |
+[Before you start](install.md#before-you-start) lists what the Mac needs and
+how to check each item. Setup also refuses to run as root.
 
 ## Procedure
 
