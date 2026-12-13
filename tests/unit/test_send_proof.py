@@ -200,3 +200,12 @@ def test_a_caller_that_needs_only_the_name_count_reads_no_proof():
     unique = Directory(twin=False)
     found = resolve_recipient(None, CONV, repository=unique, proof=False)
     assert (found.name_count, found.proof) == (1, ()) and unique.asked == []
+
+
+def test_a_window_that_changes_during_the_re_check_is_refused_before_the_write_step(tmp_path):
+    """The window is read again after the databases are, so the sender itself sees a chat with the same title that
+    took the place of the first one during that read. The step that writes is not reached."""
+    world = World(tmp_path)
+    world.on_resolve = {3: lambda: world.driver.bubbles.__setitem__(slice(None), ['a line of some other chat'])}
+    assert code(world.send) == 'refused_chat_unverified'
+    assert world.driver.calls == OPENED and world.driver.composer == ''

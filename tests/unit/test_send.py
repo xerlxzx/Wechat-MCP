@@ -54,16 +54,17 @@ class Fake:
             self.composer = text
     def clear_composer(self, pid, name, kind, text):
         self.calls.append('clear')
-        if self._is(name, kind) and self.composer == text:
-            self.composer = ''
+        if not self._is(name, kind) or self.composer != text:
+            raise UiError('state_changed')   # like the helper: only our text, in the named chat, is taken out
+        self.composer = ''
     def click_send(self, pid, name, kind, text, proof):
         self.calls.append('click'); self.proofs.append(proof)
         if self.press_error:
             raise self.press_error
         if self._is(name, kind) and not self._shows(proof):
             raise UiError('chat_unverified')   # like the helper: every check runs again in the step that presses
-        if not self._is(name, kind) or self.composer != text:
-            raise UiError('state_changed')
+        if not self._is(name, kind) or self.composer != text or not (self.composer and self.send_enabled):
+            raise UiError('state_changed')   # like the helper: chat, kind, our text and an active Send, in the same step
         if self.echo:
             self.bubbles.append(self.composer); self.composer = ''
         if self.fail_after_click:

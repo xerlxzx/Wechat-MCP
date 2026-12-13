@@ -31,6 +31,7 @@ import math
 import os
 import re
 import threading
+import time
 
 from ..adapters.identity import database_prefix, load_identity_key
 from ..adapters.wechat_4_1 import ATTACHMENT_TYPE_SQL, MAX_TIME, MIN_TIME, NO_TIME, RAW_TYPE_SQL, TEXT_INDEX_DB, open_adapter
@@ -206,6 +207,7 @@ PROOF_BUBBLE_SQL = (f"((local_type & 4294967295) IN (1,3,34,42,43,47,48) OR ((lo
 PROOF_OTHER_SQL = f"NOT coalesce({PROOF_BUBBLE_SQL},0)"
 PROOF_OTHERS = 200           # messages that are no bubble, at most, whose texts one conversation gives to the comparison
 PROOF_CHUNK = 200            # conversations read between two looks at the message database files
+PROOF_KEEP_SECONDS = 600     # a kept answer of a conversation is read again after this long, whatever its checksum says
 # Sorts after every attachment ID ('g' is not a hex digit): a scan point past all attachments of one message time.
 AFTER_ATTACHMENTS = 'attachment_g'
 # A message or attachment ID of v0.3 or earlier, as a cursor of that version holds it.
@@ -1459,12 +1461,15 @@ class LiveRepository:
 
         While no message database has changed, the last answer is given again. After a change, a conversation is
         read again unless the rows that its kept answer came from are the same rows: its tables, and a checksum
-        (adapter.window_sums) of every row not older than its oldest compared bubble message, or of every row when
-        it has fewer than PROOF_TAIL of them. A new, removed or changed row there gives another checksum. The asked
-        conversation is always read again, as its proof must be what its chat shows now. An answer is kept for the
-        next call only when the message database files were the same before its rows were read and after their
-        checksum was read, so a write between the two reads cannot hide behind the checksum. Not seen in another
-        conversation: a write that changes only the content of a message to a content of the same length.
+        (adapter.window_sums) of every row from the first row that is not older than its oldest compared bubble
+        message (adapter.window_starts), or of every row when it has fewer than PROOF_TAIL of them. The message
+        tables have no index on the time, so the range is one of row IDs, which SQLite reads without the older
+        rows. A new, removed or changed row there gives another checksum. The asked conversation is always read
+        again, as its proof must be what its chat shows now. An answer is kept for the next call only when the
+        message database files were the same before its rows were read and after their checksum was read, so a
+        write between the two reads cannot hide behind the checksum. Not seen in another conversation until its
+        answer is PROOF_KEEP_SECONDS old or it gets a new row: a write that changes only the content of a message
+        to a content of the same length, and a write that moves the time of a row below the range into it.
         """
         shards = [schema.relative_path for schema in self._shards(adapter)]
         key = (file_signature(adapter, shards), tuple(sorted(r['conversation_id'] for r in people['records'])))
@@ -1474,8 +1479,10 @@ class LiveRepository:
         kept = self._caches.get('text_tail_parts') or {}
         tables = {r['conversation_id']: tuple(adapter.message_tables(r['source_username'])) for r in people['records']}
         names = {found: tuple((schema.relative_path, table) for schema, table in tables[found]) for found in tables}
+        now = time.monotonic()
         check = [found for found in tables if found != asked and found in kept and kept[found][0] == names[found]
-                 and kept[found][2] is not None]
+                 and kept[found][1] is not None and kept[found][2] is not None
+                 and 0 <= now - kept[found][4] < PROOF_KEEP_SECONDS]
         sums = self._window_sums(adapter, {found: (tables[found], kept[found][1]) for found in check})
         parts = {found: kept[found] for found in check if sums.get(found) == kept[found][2]}
         todo = [r for r in people['records'] if r['conversation_id'] not in parts]
@@ -1483,23 +1490,43 @@ class LiveRepository:
             before = file_signature(adapter, shards)
             read = {r['conversation_id']: self._text_tail(adapter, r['source_username'], tables[r['conversation_id']])
                     for r in todo[offset:offset + PROOF_CHUNK]}
-            sums = self._window_sums(adapter, {found: (tables[found], bound) for found, (_, _, bound) in read.items()})
+            starts = self._window_starts(adapter, {found: (tables[found], bound) for found, (_, _, bound) in read.items()})
+            sums = self._window_sums(adapter, {found: (tables[found], starts[found]) for found in starts})
             quiet = file_signature(adapter, shards) == before
-            for found, (bubbles, others, bound) in read.items():
-                parts[found] = (names[found], bound, sums.get(found) if quiet else None, (bubbles, others))
+            for found, (bubbles, others, _) in read.items():
+                parts[found] = (names[found], starts.get(found), sums.get(found) if quiet else None, (bubbles, others), now)
         self._caches['text_tail_parts'] = parts
         tails = {found: part[3] for found, part in parts.items()}
         self._caches['text_tails'] = (key, tails)
         return tails
 
     @staticmethod
-    def _window_sums(adapter, wanted):
-        """{conversation ID: the adapter.window_sums value of each of its tables} for wanted, {conversation ID:
-        (tables, create_time bound)}; a conversation with a table whose checksum could not be read is left out."""
+    def _window_starts(adapter, wanted):
+        """{conversation ID: for each of its tables the first local_id of the checksum range, or None for every row}
+        for wanted, {conversation ID: (tables, create_time bound or None)}; a conversation with a table whose start
+        could not be read is left out."""
         by_shard = {}
         for tables, bound in wanted.values():
-            for schema, table in tables:
-                by_shard.setdefault(schema.relative_path, (schema, {}))[1][table] = bound
+            if bound is not None:
+                for schema, table in tables:
+                    by_shard.setdefault(schema.relative_path, (schema, {}))[1][table] = bound
+        found = {path: adapter.window_starts(schema, times) for path, (schema, times) in by_shard.items()}
+        starts = {}
+        for conversation_id, (tables, bound) in wanted.items():
+            got = tuple(None if bound is None else found[schema.relative_path].get(table, False) for schema, table in tables)
+            if False not in got:
+                starts[conversation_id] = got
+        return starts
+
+    @staticmethod
+    def _window_sums(adapter, wanted):
+        """{conversation ID: the adapter.window_sums value of each of its tables} for wanted, {conversation ID:
+        (tables, the first local_id of each table's range or None)}; a conversation with a table whose checksum
+        could not be read is left out."""
+        by_shard = {}
+        for tables, starts in wanted.values():
+            for (schema, table), start in zip(tables, starts):
+                by_shard.setdefault(schema.relative_path, (schema, {}))[1][table] = start
         found = {path: adapter.window_sums(schema, lowers) for path, (schema, lowers) in by_shard.items()}
         sums = {}
         for conversation_id, (tables, _) in wanted.items():
@@ -1543,7 +1570,11 @@ class LiveRepository:
             if message is None:
                 return ()
             quoted = message.reply.quoted_text if message.reply is not None else None
-            return tuple(text for text in (message.text, quoted) if isinstance(text, str) and text)
+            texts = [text for text in (message.text, quoted) if isinstance(text, str) and text]
+            # A group text is stored as "sender:" and a line break before the words, and the chat shows the words
+            # alone. The decoder keeps a prefix that it cannot tie to the sender, so the words count on their own too.
+            texts += [text.split(':\n', 1)[1] for text in texts if ':\n' in text and text.split(':\n', 1)[1]]
+            return tuple(texts)
 
         keys = newest(PROOF_BUBBLE_SQL, PROOF_TAIL)
         bubbles = []

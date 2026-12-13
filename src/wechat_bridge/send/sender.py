@@ -274,7 +274,7 @@ class Sender:
         if state.composer_text != "":
             raise BridgeError("refused_draft_present")
         proof = self._check_again(target)   # opening the chat took time: nothing is written if anything changed
-        state = self._proven(pid, name, kind, proof, state)
+        state = self._proven(pid, name, kind, proof, self._state(pid))   # the window as it is after that check
         baseline = state.bubbles
         try:
             driver.set_composer(pid, name, kind, text, proof)

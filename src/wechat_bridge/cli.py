@@ -245,7 +245,9 @@ def send_unblock_command(args, *, terminal=None, resolve=None) -> dict:
             return {"status": "not_blocked", "conversation_id": args.conversation_id}
         try:
             if resolve is None:
-                from .send.recipient import resolve_recipient as resolve
+                from functools import partial
+                from .send.recipient import resolve_recipient
+                resolve = partial(resolve_recipient, proof=False)   # only the name is shown; no proof text is read
             name = resolve(cfg, args.conversation_id).display_name
         except BridgeError:
             name = None

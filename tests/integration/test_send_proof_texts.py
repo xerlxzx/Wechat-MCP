@@ -325,9 +325,9 @@ def test_an_old_message_of_another_chat_that_gets_the_text_in_place_is_seen(worl
     assert live.proof_texts(frank) == ()
 
 
-def test_a_content_of_the_same_length_written_in_place_in_another_chat_is_seen_late(world, live):
+def test_a_content_of_the_same_length_written_in_place_in_another_chat_is_seen_late(world, live, monkeypatch):
     """A stated limit: with the same length and nothing else changed, the kept answer of the other chat stays until
-    that chat gets a new message. WeChat has no function that changes the text of a sent message."""
+    it is PROOF_KEEP_SECONDS old or that chat gets a new message."""
     add_chat(world, 'fictional-frank', 'Frank Moss', ['shared text'])
     add_chat(world, 'fictional-gail', 'Gail Reed', ['same length', 'bbbb'])
     frank = next(c['conversation_id'] for c in live.directory()[0] if c['display_name'] == 'Frank Moss')
@@ -336,6 +336,24 @@ def test_a_content_of_the_same_length_written_in_place_in_another_chat_is_seen_l
     write_sql(world, 'message/message_0.db', f"UPDATE {table} SET message_content='shared text' WHERE local_id=1")
     assert live.proof_texts(frank) == ('shared text',)
     more(world, 'fictional-gail', 'a new line')
+    assert live.proof_texts(frank) == ()
+
+
+def test_a_kept_answer_is_read_again_when_it_is_old(world, live, monkeypatch):
+    import time
+    import wechat_bridge.search.live as live_module
+    add_chat(world, 'fictional-frank', 'Frank Moss', ['shared text'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['same length', 'bbbb'])
+    add_chat(world, 'fictional-hugo', 'Hugo Lane', ['Only Hugo has this'])
+    frank = next(c['conversation_id'] for c in live.directory()[0] if c['display_name'] == 'Frank Moss')
+    assert live.proof_texts(frank) == ('shared text',)
+    start = time.monotonic()
+    table = 'Msg_' + hashlib.md5(b'fictional-gail').hexdigest()
+    write_sql(world, 'message/message_0.db', f"UPDATE {table} SET message_content='shared text' WHERE local_id=1")
+    monkeypatch.setattr(live_module.time, 'monotonic', lambda: start + live_module.PROOF_KEEP_SECONDS - 1)
+    assert live.proof_texts(frank) == ('shared text',)
+    more(world, 'fictional-hugo', 'one more line')              # any write, so the files change again
+    monkeypatch.setattr(live_module.time, 'monotonic', lambda: start + live_module.PROOF_KEEP_SECONDS + 1)
     assert live.proof_texts(frank) == ()
 
 
@@ -358,25 +376,42 @@ def test_a_write_between_the_read_of_a_chat_and_the_read_of_its_checksum_is_seen
 
 
 def test_the_checksum_of_the_compared_rows(world):
-    """window_sums changes with each column that the kept answer depends on, and only with rows inside the bound."""
+    """window_sums changes with each column that the kept answer depends on, and only with rows inside the range.
+    window_starts gives the first row of the range for a time."""
     from wechat_bridge.adapters.wechat_4_1 import open_adapter
     add_chat(world, 'fictional-frank', 'Frank Moss', ['first line', 'second line', 'third line'])
     table = 'Msg_' + hashlib.md5(b'fictional-frank').hexdigest()
 
-    def sums(lower):
+    def read(method, value):
         with open_adapter(world.config) as adapter:
             schema = next(s for s, t in adapter.message_tables('fictional-frank'))
-            return adapter.window_sums(schema, {table: lower})[table]
-    whole, newer = sums(None), sums(1700001001)
-    assert whole != newer and sums(1700009999) == 0
+            return getattr(adapter, method)(schema, {table: value})[table]
+
+    def sums(lower):
+        return read('window_sums', lower)
+    assert [read('window_starts', time) for time in (1, 1700001000, 1700001001, 1700001002, 1700009999)] == [1, 1, 2, 3, 4]
+    whole, newer = sums(None), sums(2)
+    assert whole != newer and sums(4) == 0 and sums(1) == whole
     for change in ("local_type=3", "create_time=1700001001", "message_content='first lin'", "message_content=CAST('first line' AS BLOB)",
-                   "WCDB_CT_message_content=4", "local_id=77"):
+                   "WCDB_CT_message_content=4"):
         write_sql(world, 'message/message_0.db', f"UPDATE {table} SET {change} WHERE local_id=1")
-        assert sums(None) != whole, change
-        if change != "create_time=1700001001":
-            assert sums(1700001001) == newer, change       # the row is older than the bound
-        write_sql(world, 'message/message_0.db', f"DELETE FROM {table} WHERE local_id IN (1,77)",
+        assert sums(None) != whole and sums(2) == newer, change       # row 1 is below the range that starts at row 2
+        write_sql(world, 'message/message_0.db', f"DELETE FROM {table} WHERE local_id=1",
                   f"INSERT INTO {table}({COLUMNS}) VALUES (1,1,1,1,1700001000,'first line',0)")
-        whole = sums(None)
+        assert sums(None) == whole
+    write_sql(world, 'message/message_0.db', f"UPDATE {table} SET create_time=1700005000 WHERE local_id=1")
+    assert read('window_starts', 1700001001) == 1                     # a row with a low ID and a late time starts the range
     write_sql(world, 'message/message_0.db', f"DELETE FROM {table} WHERE local_id=2")
-    assert sums(None) != whole and sums(1700001001) != newer
+    assert sums(None) != whole and sums(2) != newer
+    write_sql(world, 'message/message_0.db', f"DELETE FROM {table}")
+    assert read('window_starts', 5) == 0 and sums(None) == 0
+
+
+def test_a_group_text_with_a_sender_prefix_that_the_decoder_kept_counts_without_the_prefix(world, live):
+    """A group text is stored as "sender:" and a line break before the words, and the chat shows the words alone.
+    The decoder keeps a prefix that names no known sender, so the words count on their own too."""
+    from tests.support.schemas import TABLE as group_table
+    with_prefix = "'fictional-zed:' || char(10) || 'A line for Dana'"
+    write_sql(world, 'message/message_0.db',
+              f"INSERT INTO {group_table}({COLUMNS}) SELECT MAX(local_id)+1,MAX(local_id)+990001,1,987654,MAX(create_time)+1,{with_prefix},0 FROM {group_table}")
+    assert proofs(live)[DANA] == ()

@@ -28,12 +28,17 @@ class FakeTerminal:
         self.asked.append(('unblock', conversation_id, name)); return self.answer
 
 
+LOOKUPS = []     # the proof argument of each recipient lookup
+
+
 @pytest.fixture
 def setup(tmp_path, source_root, monkeypatch):
     from wechat_bridge.core.config import create_config
     from wechat_bridge.send import account, recipient
     config = create_config(tmp_path / 'state', source_root, repo_root=tmp_path / 'repo')
-    monkeypatch.setattr(recipient, 'resolve_recipient', lambda cfg, cid: Recipient('Alice', 'direct', 1, ('older',)))
+    LOOKUPS[:] = []
+    monkeypatch.setattr(recipient, 'resolve_recipient',
+                        lambda cfg, cid, proof=True: LOOKUPS.append(proof) or Recipient('Alice', 'direct', 1, ('older',) if proof else ()))
     monkeypatch.setattr(account, 'check_account', lambda cfg, pid, runner=None: None)
     return config
 
@@ -96,8 +101,11 @@ def test_unconfirmed_exits_three_and_blocks_until_unblock(setup, monkeypatch, ca
     monkeypatch.setattr('wechat_bridge.send.log.MIN_INTERVAL_SECONDS', 0)
     code, out, *_ = run(setup, monkeypatch, capsys, SEND + ['--enable-send'], stdin=b'another text')
     assert (code, out['error'], out['next_action']) == (2, 'refused_conversation_blocked', 'ask_user')
+    assert LOOKUPS and all(LOOKUPS)                 # a send reads the proof texts
+    LOOKUPS[:] = []
     code, out, tty, _ = run(setup, monkeypatch, capsys, ['send-unblock', '--conversation-id', CONV], answer=False)
     assert out['error'] == 'send_cancelled' and CONV in SendLog(send_directory(setup), b'').blocks()
+    assert LOOKUPS == [False]                       # the unblock question shows only the name
     code, out, tty, _ = run(setup, monkeypatch, capsys, ['send-unblock', '--conversation-id', CONV])
     assert (code, out) == (0, {'status': 'unblocked', 'conversation_id': CONV})
     assert tty.asked == [('unblock', CONV, 'Alice')]
