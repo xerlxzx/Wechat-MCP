@@ -400,10 +400,12 @@ def test_an_ascending_run_that_ends_before_the_start_leaves_the_read_to_its_own_
     cfg = account_case(tmp_path, changes={"message/message_0.db": insert_sql(message_rows())})
     with open_adapter(cfg, build="270102") as adapter:
         schema, table = adapter.message_tables(CHAT)[0]
-        next(adapter.message_keys(schema, table, batch_size=1))  # a run of 3 keys, all before the start
+        first = next(adapter.message_keys(schema, table, batch_size=1))  # a run of 3 keys, all before the start
         start = {"start": 1700000100}
         expected = fresh_keys(cfg, schema, table, start)
         assert expected and list(islice(adapter.message_keys(schema, table, **start), len(expected) + 1)) == expected
+        statements = key_statements(monkeypatch)  # the read from the start kept its own run and left the first one
+        assert next(adapter.message_keys(schema, table, batch_size=1)) == first and statements == []
 
 
 def test_a_read_from_a_start_extends_the_ascending_run_with_its_own_statement(tmp_path, monkeypatch):
