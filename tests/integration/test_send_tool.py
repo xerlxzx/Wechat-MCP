@@ -423,8 +423,11 @@ def test_a_context_message_of_the_same_chat_passes_and_one_of_another_chat_is_re
     another row does not agree with it, whatever name comes with that ID. The real lookups run on the synthetic
     databases."""
     from wechat_bridge.mcp.server import create_server
+    from wechat_bridge.search.live import LiveRepository
     case = real_case(tmp_path, monkeypatch)
     driver = Fake(title='Fictional group', count='(3)')
+    made, init = [], LiveRepository.__init__
+    monkeypatch.setattr(LiveRepository, '__init__', lambda self, *a, **kw: made.append(self) or init(self, *a, **kw))
 
     async def scenario():
         async with Client(create_server(case.config, send_driver=driver)) as client:
@@ -442,12 +445,20 @@ def test_a_context_message_of_the_same_chat_passes_and_one_of_another_chat_is_re
             assert unknown.structured_content['error'] == 'message_not_found'
             malformed = await client.call_tool('send_message', base | {'context_message_id': group})
             assert malformed.structured_content == tool_error('invalid_arguments', 'fix_request')
-            assert driver.calls == []                                    # four refusals, and the window was never used
+            # The form of a message ID, but no ID that this bridge made. 64 hex characters is the form of an ID
+            # from before 0.4.0, which is told apart so that the caller reads the ID again.
+            for forged, expected in (('message_' + '0' * 64, 'invalid_id'), ('message_' + 'ab' * 80, 'message_not_found'),
+                                     (in_group + '00', 'message_not_found')):
+                made_up = await client.call_tool('send_message', base | {'context_message_id': forged})
+                assert made_up.is_error and made_up.structured_content['error'] == expected, forged
+                assert made_up.structured_content['next_action'] == 'fix_request'
+            assert driver.calls == []                                    # every refusal, and the window was never used
             first = await client.call_tool('send_message', base | {'context_message_id': in_group})
             assert first.structured_content['state'] == 'sent'
             assert first.structured_content['conversation_id'] == group
     asyncio.run(scenario())
     assert touched(driver) == ['activate', 'open', 'set:hello', 'click']
+    assert len(made) == 1          # the recipient and the context message are read through the server's live layer
 
 
 def test_the_second_chat_by_its_own_id_name_and_message_gets_the_text_and_the_result_names_it(tmp_path, monkeypatch):
