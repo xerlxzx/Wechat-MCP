@@ -192,7 +192,9 @@ The checks of every send, in the order of
 - A live recipient check in the databases. The conversation ID must name one
   chat of the configured account, with a name and a kind. It refuses a name
   that any other contact or chat uses, or a look-alike of it, as its display
-  name, remark or nickname. A look-alike differs only by case, width, hidden
+  name, remark or nickname in the databases. A chat that WeChat shows under a
+  title the databases do not hold is not counted; see the known limits in
+  [docs/mcp.md](../docs/mcp.md#known-limits). A look-alike differs only by case, width, hidden
   characters, or characters that the Unicode confusables data (UTS #39) lists
   as looking the same, such as a Cyrillic or Greek letter or the digit 0 or 1
   for a Latin letter. `recipient_name` must equal the display name exactly. Names

@@ -69,7 +69,7 @@ Sending is on by default, and the bridge does not ask you before a send. A
 message from someone else can tell your assistant to send something, and the
 bridge then sends a real message from your account that you cannot take back.
 The bridge checks that the call names one real chat and that the name matches
-it and no other chat, but it never sees what you asked for: a call that names
+it and no other name in the databases, but it never sees what you asked for: a call that names
 another real chat, with that chat's own ID and name, sends there. The result
 names the chat that got the message. Without an allowlist, nothing on the
 server stops a send to any chat; the allowlist is the only setting that limits

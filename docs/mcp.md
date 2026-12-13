@@ -1171,8 +1171,10 @@ After that, the bridge checks in this order and stops at the first failure:
    conversation of the configured account, with a display name and a kind
    (direct or group). The display name may not hold a character that hides
    or reorders text. No other contact or chat may have a look-alike of that
-   name as its display name, remark or nickname; this also covers contacts
-   with no chat, which never show in WeChat's chat list. Then
+   name as its display name, remark or nickname in the databases; this also
+   covers contacts with no chat, which never show in WeChat's chat list. A
+   chat that WeChat shows under a title the databases do not hold is not
+   counted (see [Known limits](#known-limits)). Then
    `recipient_name` must equal the display name code point for code point.
 4. `context_message_id`, when given, names a message in this conversation.
 5. The send lock: one send at a time per state directory. A call that waits
@@ -1469,12 +1471,25 @@ helper again.
   WeChat without the bridge, and a program that runs as you can delete the
   switch file; no file means sending is on.
 - The helper matches the WeChat window by display name and the group or
-  direct label only. The databases, not the window, prove which conversation
-  the ID names. A second chat with the same name that WeChat shows and the
-  databases do not hold yet cannot be ruled out. A group with no stored name,
-  which WeChat shows under a title it computes, is not counted as a second
-  holder of a name, even when that title equals the target group's name.
-  This case was not checked against WeChat.
+  direct label only, and it opens the first row of the chat list with that
+  name. The databases, not the window, prove which conversation the ID names,
+  and the count of holders of a name covers only names that the databases
+  hold. A chat that WeChat shows under a title the databases do not hold is
+  not counted as a second holder: a group with no stored name, which WeChat
+  shows under a title it computes, and a direct chat with no contact row. If
+  such a title equals the name of the chat a call names, and the kind is the
+  same, the message can go to that other chat. The same holds for a chat that
+  WeChat shows and the databases do not hold yet. These cases were not
+  checked against WeChat.
+- The send lock and the send log belong to one state folder. Two servers
+  with different state folders work the same WeChat window, and their window
+  steps are not kept apart.
+- One damaged line in `send-log.jsonl` (in the `send` folder of the state
+  folder) makes every send return `send_log_unavailable`, because a damaged
+  history could hide a recent send. No command repairs it. To recover, stop
+  the server, wait 10 minutes so that the duplicate rule cannot miss an
+  earlier send, and move that file away. The interval and hourly counts then
+  start again. Leave `blocked.json` in place.
 - The helper finds the open chat by its title label in WeChat's Accessibility
   tree. If your WeChat build hides that label, the helper refuses every send.
 - A send brings WeChat to the front and moves the mouse. Keys you type in
