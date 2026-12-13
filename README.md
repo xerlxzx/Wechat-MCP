@@ -1,17 +1,21 @@
 # Wechat-MCP
 
 Wechat-MCP is an MCP (Model Context Protocol) server that lets Claude Code or
-Codex search the WeChat history on your Mac.
-Ask "find the message where Anna sent the invoice", and your assistant reads
-your chats and files where WeChat keeps them, at the moment you ask.
+Codex search the WeChat history on your Mac and send text messages from your
+account. Ask "find the message where Anna sent the invoice", and your
+assistant reads your chats and files where WeChat keeps them, at the moment
+you ask.
 
 > [!IMPORTANT]
 > - **Mac only.** Apple silicon, tested on macOS 27. A new setup needs WeChat
 >   4.1.15 (builds 270102 and 270135) and one WeChat account folder on the Mac user.
 >   [Compatibility](docs/compatibility.md#version-rules) covers other builds.
-> - **Reads by default.** It does not post to your account or talk to a cloud
->   service. Sending, a WeChat-opening helper, raw SQL and an untested CDN
->   download are separate switches, all off.
+> - **It can send text messages, and nobody is asked first.** Sending is on
+>   by default. When your assistant calls the send tool and the checks pass,
+>   the message goes out from your account. See [Sending](#sending) to limit
+>   it to a few chats or turn it off. A WeChat-opening helper, raw SQL and an
+>   untested CDN download are separate switches, all off. With them off, the
+>   bridge talks to no cloud service.
 > - **Your assistant's model sees what it reads.** Messages the tools return go
 >   to the AI provider behind your client.
 > - **Setup runs a re-signed copy of WeChat under a debugger** to read the
@@ -21,6 +25,8 @@ your chats and files where WeChat keeps them, at the moment you ask.
 
 Status: experimental. Live reading was run read-only on a real account for a
 v0.4.0 release candidate. This release is verified on synthetic data only.
+Sending was tested with synthetic databases and a simulated WeChat window; it
+has not been run against a real WeChat account.
 [Test status](docs/compatibility.md#test-status) gives the details.
 
 ## What you can ask
@@ -29,6 +35,7 @@ v0.4.0 release candidate. This release is verified on synthetic data only.
 - "List my group chats and show the five with the newest messages."
 - "Find the PDF files people sent me in the last month."
 - "Show ten messages before and after that one."
+- "Send 'I'll be ten minutes late' to the chat named Fictional group."
 
 ## Requirements
 
@@ -69,6 +76,44 @@ Start a new session and ask it to call the `wechat_bridge` `status` tool. The
 result should show `"ready_for_local_queries": true`. If it does not, see
 [Troubleshooting](docs/troubleshooting.md).
 
+## Sending
+
+Sending is on by default, and the bridge asks nobody before a send. Your
+assistant decides when to call the send tool, and a call that passes the
+checks sends at once.
+
+- Messages go out from your WeChat account, and recipients see them as
+  written by you.
+- The bridge checks that the chat exists, that the name your assistant gives
+  matches it, and that no other chat or contact has a look-alike name. It
+  never sees what you asked for. If your assistant picks another real chat
+  and gives that chat's own ID and name, the message goes there.
+- Text in your messages, Moments or files can try to steer your assistant
+  into a send.
+- Without a send allowlist, your assistant can send to any chat. The
+  allowlist in `config.json` is the only hard limit on where a message can
+  go.
+- The WeChat terms of use forbid unauthorized third-party tools. Tencent may
+  limit, log out or ban the account.
+
+If you do not want that, set an allowlist with the chats you accept, or keep
+the bridge read-only: add `--read-only` after `serve` in your client
+configuration, or run `uv run wechat-bridge disable-send`. Details, limits
+and error codes: [Sending messages](docs/mcp.md#sending-messages).
+
+## Release channels
+
+| Channel | Where | Sending |
+| --- | --- | --- |
+| Stable | `main` and the `v0.4.x` tags; v0.4.0 is the current release | On by default; nobody is asked before a send |
+| Legacy | Branch `legacy/v0.3.2`, tag and release `v0.3.2` | Off by default; turning it on needs `enable-send` and `serve --enable-send` |
+
+Stable is the maintained channel. The name says where fixes go, not how much
+was tested; [Test status](docs/compatibility.md#test-status) has that. The
+legacy channel gets no further changes. You choose a channel with the tag in
+the install command, `v0.4.0` or `v0.3.2`. To keep 0.4.0 read-only, use
+`serve --read-only` or `disable-send`.
+
 ## Privacy in short
 
 - Everything runs on your Mac. The server opens no network port.
@@ -86,9 +131,9 @@ that Claude Code keeps and a known limit on leftover key copies.
 
 | Page | Read it when you want to |
 | --- | --- |
-| [Install and connect](docs/install.md) | install, connect a client, update, upgrade from v0.2 or v0.3 |
+| [Install and connect](docs/install.md) | install, connect a client, choose a release channel, update, upgrade from v0.2 or v0.3 |
 | [Key setup](docs/setup.md) | know what key capture does, or recover from a failed run |
-| [Optional features](docs/features.md) | turn on sending, the helper, `sql`, WXGF decoding or the CDN download |
+| [Features](docs/features.md) | turn sending off or on, or turn on the helper, `sql`, WXGF decoding or the CDN download |
 | [Privacy and risk](docs/privacy.md) | know what is read, stored and sent, and what can go wrong |
 | [Compatibility](docs/compatibility.md) | check your WeChat build and what works on it |
 | [Troubleshooting](docs/troubleshooting.md) | look up an error code or a `next_action` |

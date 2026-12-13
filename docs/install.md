@@ -6,6 +6,11 @@ assistant. Let your agent do it (Option A) or type the commands yourself
 Option A, the prompt tells the agent to ask you; the bridge does not enforce
 that, so watch the agent and stop it if it skips a question.
 
+The bridge can also send text messages from your WeChat account. Sending is
+on by default, and the bridge asks nobody before a send. Read
+[Sending and read-only mode](#sending-and-read-only-mode) before you connect
+a client.
+
 ## Before you start
 
 | You need | How to check |
@@ -14,7 +19,7 @@ that, so watch the agent and stop it if it skips a question.
 | WeChat 4.1.15, build 270102 or 270135, signed in | `defaults read /Applications/WeChat.app/Contents/Info.plist CFBundleShortVersionString` prints `4.1.15`; the same command with `CFBundleVersion` prints the build |
 | Claude Code or Codex | `claude --version` or `codex --version` |
 | [Homebrew](https://brew.sh), git, uv and SQLCipher | `brew --version`; install the rest with `brew install uv sqlcipher` |
-| Apple's command line tools (they provide the debugger that setup uses) | `xcode-select -p` prints a path; install with `xcode-select --install` |
+| Apple's command line tools (they provide the debugger that setup uses, and the compiler for the send helper) | `xcode-select -p` prints a path; install with `xcode-select --install` |
 | Your phone | WeChat may ask you to confirm the sign-in during setup |
 
 Two cases stop setup in v0.4.0:
@@ -53,6 +58,60 @@ Key capture is the one step that runs WeChat. Read this before it.
 
 [Privacy and risk](privacy.md) covers the rest.
 
+## Sending and read-only mode
+
+A connected assistant can call `send_message` to send a text message from
+your account. The bridge does not ask you first: when the call passes the
+checks, the message goes out at once.
+
+- `send_message` sends real messages from your WeChat account. Recipients see
+  them as written by you.
+- Your assistant decides when to call it. Text in your messages, Moments or
+  files can try to steer it, and no person stands between such text and a
+  send.
+- The bridge checks that the chat exists and that the name matches it and no
+  other chat. It never sees what you asked for, so if your assistant picks
+  another real chat and gives that chat's own ID and name, the message goes
+  there.
+- Without a send allowlist, your assistant can send to any chat. The
+  allowlist is the only hard limit on where a message can go; see
+  [Allowlist](mcp.md#allowlist).
+- The WeChat terms of use forbid unauthorized third-party tools. Tencent may
+  limit, log out or ban the account.
+
+To run the bridge read-only, do one of these:
+
+- Add `--read-only` after `serve` in the client configuration (see
+  [Connect](#connect)). That server lists no send tool.
+- Run `uv run wechat-bridge disable-send` from the project folder. Every
+  server and the `send-message` command then refuse to send, until you run
+  `uv run wechat-bridge enable-send` in a terminal and type its phrase.
+
+The first send compiles a small helper with Apple's command line tools, and
+needs Accessibility permission for the app that runs your assistant.
+Sending was tested with synthetic data and a simulated WeChat window only; it
+has not been run against a real WeChat account.
+[Sending messages](mcp.md#sending-messages) has the details and the limits.
+An assistant that also has a shell or screen control on this Mac can work
+WeChat without the bridge, so read-only mode does not stop that.
+
+## Release channels
+
+| Channel | Where | Sending |
+| --- | --- | --- |
+| Stable | `main` and the `v0.4.x` tags; v0.4.0 is the current release | On by default; nobody is asked before a send |
+| Legacy | Branch `legacy/v0.3.2`, tag and release `v0.3.2` | Off by default; turning it on needs `enable-send` and `serve --enable-send` |
+
+Stable is the maintained channel. The name says where fixes go, not how much
+was tested: 0.4.0 is verified on synthetic data, and sending and the account
+check have not been run against a real WeChat account. [Test status](compatibility.md#test-status) has the details. The
+legacy channel gets no further changes.
+
+You choose a channel with the tag in the install command: `v0.4.0` in the
+steps below, or `v0.3.2` for the legacy channel. The install steps of 0.3.2
+are in the `README.md` of that tag. To keep the old read-only default
+on 0.4.0, use `serve --read-only` or `disable-send` instead.
+
 ## Option A: let your agent do it
 
 Open Claude Code or Codex in the folder where you want to use the bridge (your
@@ -60,8 +119,8 @@ work folder), and paste this:
 
 ```text
 Install Wechat-MCP v0.4.0 on this Mac and connect it to yourself. It lets you
-search my WeChat history locally. Do not turn on sending or any other optional
-feature. Report each step in one line.
+search my WeChat history locally. Do not turn on any optional feature. Report
+each step in one line.
 
 1. Check and install nothing yet: run `uname -m`, `xcode-select -p`,
    `brew --version`, `uv --version`, `git --version`,
@@ -94,9 +153,11 @@ feature. Report each step in one line.
    docs/setup.md.
 5. Ask me whether to keep the private folder out of Time Machine. On yes, run
    `tmutil addexclusion "$HOME/Library/Application Support/WechatBridge"`.
-6. From the folder where we started, register the server with your client's
-   command from the "Connect" section of docs/install.md, and tell me which
-   sessions can then read my chats.
+6. Ask me whether the bridge may send WeChat messages for me (sending is on
+   by default, and nobody is asked before a send). If I say no, add `--read-only` after
+   `serve` in the command. From the folder where we started, register the
+   server with your client's command from the "Connect" section of
+   docs/install.md, and tell me which sessions can then read my chats.
 7. Tell me to start a new session and ask it to call the wechat_bridge
    `status` tool. It works only when that shows
    `"ready_for_local_queries": true`.
@@ -110,9 +171,9 @@ commands that need the network or write outside this folder, and do not change
 sandbox settings.
 ```
 
-You approve the install list, answer the consent question, quit WeChat,
-confirm on your phone if WeChat asks, allow any macOS or agent permission
-prompt, and start a new session at the end. If the agent stops on an error,
+You approve the install list, answer the consent question and the question
+about sending, quit WeChat, confirm on your phone if WeChat asks, allow any
+macOS or agent permission prompt, and start a new session at the end. If the agent stops on an error,
 look up the code in [Troubleshooting](troubleshooting.md).
 
 ## Option B: do it yourself
@@ -170,13 +231,18 @@ Run these in the Terminal app, in one window.
 6. Connect your client (next section).
 
 Images in WeChat's WXGF format need an extra decoder;
-[Optional features](features.md#wxgf-decoding) explains the choice.
+[Features](features.md#wxgf-decoding) explains the choice.
 
 ## Connect
 
 Run the registration from your work folder, not from `~/Wechat-MCP`. The
 commands assume the project lives in `~/Wechat-MCP`. Once registered, do not
 move that folder.
+
+These commands register a server that can send without asking you. For a
+read-only server, add `--read-only` after `serve` (in the JSON
+form, `"serve", "--read-only"`). See
+[Sending and read-only mode](#sending-and-read-only-mode).
 
 <details open>
 <summary>Claude Code</summary>
@@ -257,6 +323,28 @@ Every message and attachment ID changes once in v0.4.0. An old ID returns
 `invalid_id` with the reason `id_from_older_version`, and an old cursor that
 holds such an ID returns `cursor_expired`. Ask your assistant to list or
 search again to get new IDs.
+
+Sending is on by default in v0.4.0. What changes depends on your setup:
+
+- A client configuration with plain `serve`, unless you ran `disable-send`:
+  after the upgrade the server lists `send_message`, and your assistant can
+  send without asking you. To stay read-only, add `--read-only` after
+  `serve` or run `uv run wechat-bridge disable-send`.
+- A client configuration with `serve --enable-send`: the flag is accepted and
+  ignored, so the configuration still starts. Sending works as for plain
+  `serve`. You can remove the flag.
+- You ran `disable-send`: the switch file stays, so the bridge stays
+  read-only. `serve` lists no send tool until you run `enable-send` again.
+  A switch file that `enable-send` wrote in 0.3.x still means on.
+- The `send-message` command still asks at the terminal, and needs no
+  `--enable-send`.
+- Scripts that read `status`: `read_only` is now `false` and
+  `read_only_exceptions` is `["send"]` on a default server. The `send` object
+  no longer has `serve_flag` or `turned_on`. It has `enabled` and `reason`,
+  plus the allowlist and block counts while sending is on.
+  See [Status fields](mcp.md#status-fields).
+- `send_message` takes a new optional argument, `context_message_id`, and its
+  result now names the chat that got the message.
 
 ### From v0.2
 
