@@ -427,11 +427,103 @@ def test_names_that_a_person_can_tell_apart_are_not_look_alikes(name, other):
 def test_no_two_different_ascii_letters_are_look_alikes_except_the_known_ones():
     import itertools
     import string
-    from wechat_bridge.send.names import look_alike
+    from wechat_bridge.send.names import look_alike, name_keys
     chars = string.ascii_letters + string.digits + '|'
     alike = {a + b for a, b in itertools.combinations(chars, 2)
              if a.lower() != b.lower() and look_alike('x' + a + 'x', 'x' + b + 'x')}
     assert alike == {'lI', 'l1', 'l|', 'I1', 'I|', '1|', 'IL', 'L1', 'L|', 'o0', 'O0'}
+    by_key = [{a + b for a, b in itertools.combinations(chars, 2)
+               if a.lower() != b.lower() and name_keys('x' + a + 'x')[at] == name_keys('x' + b + 'x')[at]}
+              for at in range(3)]
+    assert by_key == [{'O0', 'o0'}, {'1|', 'I1', 'I|', 'O0', 'l1', 'lI', 'l|'},
+                      {'1|', 'I1', 'IL', 'I|', 'L1', 'L|', 'O0', 'l1', 'lI', 'l|', 'o0'}]
+
+
+THREE_KEYS = [   # name, case-blind key, key as written, key of versions 0.3
+    ('Iris', 'iris', 'lris', 'lris'),
+    ('lris', 'lris', 'lris', 'lris'),
+    ('1ris', '1ris', 'lris', 'lris'),
+    ('|ris', '|ris', 'lris', 'lris'),
+    ('iris', 'iris', 'iris', 'iris'),
+    ('IAN', 'ian', 'lAN', 'lan'),
+    ('LAN', 'lan', 'LAN', 'lan'),
+    ('Mia', 'mia', 'Mia', 'mia'),
+    ('MIA', 'mia', 'MlA', 'mla'),
+    ('0tto', 'otto', 'Otto', 'otto'),
+    ('Otto', 'otto', 'Otto', 'otto'),
+    ('otto', 'otto', 'otto', 'otto'),
+    ('Torn', 'torn', 'Tom', 'torn'),
+    ('Tom', 'tom', 'Tom', 'tom'),
+    ('torn', 'torn', 'tom', 'torn'),
+    ('M om\u200b', 'mom', 'Mom', 'mom'),
+    ('\u041c\u043e\u043c', 'mom', 'Mom', 'mom'),
+    ('\uff29\uff41', 'ia', 'la', 'la'),
+    ('\u0130ris', 'iris', '\u0130ris', 'i\u0307ris'),
+    ('Stra\xdfe', 'strasse', 'Strabe', 'strasse'),
+    ('\u03bdick', 'vick', 'vick', 'nick'),
+    ('\u03a5an', 'uan', 'Yan', 'yan'),
+    ('\u13aa', 'a', 'A', '\u13aa'),
+    ('\u0555', 'o', 'O', '\u0585'),
+    ('\u2160', 'i', 'l', 'l'),
+    ('\u01c0', 'l', 'l', '\u01c0'),
+    ('\u2223', 'l', 'l', '\u2223'),
+    ('\u07c0', 'o', 'O', '\u07c0'),
+    ('A|B', 'a|b', 'AlB', 'alb'),
+    ('R2D2', 'r2d2', 'R2D2', 'r2d2'),
+    ('\u674e\u660e', '\u674e\u660e', '\u674e\u660e', '\u674e\u660e'),
+]
+
+
+@pytest.mark.parametrize('name, folded, cased, first', THREE_KEYS)
+def test_each_of_the_three_keys_has_its_recorded_value(name, folded, cased, first):
+    """One equal key is enough for a look-alike, so a fault in one key can hide behind another. Each key is held
+    by itself here."""
+    from wechat_bridge.send import names
+    assert (names.name_key(name), names.cased_key(name), names.first_key(name)) == (folded, cased, first)
+    assert names.name_keys(name) == (folded, cased, first)
+
+
+JOINED_BY = [   # a look-alike pair, and which of the three keys are equal for it (case-blind, as written, 0.3)
+    ('Alice Example', '\u13aalice Example', '110'),
+    ('Bob', 'B\u0585b', '110'),
+    ('Alice', '\ua4eelice', '110'),
+    ('Bill', 'Bi\u01c0l', '110'),
+    ('Ivan', 'I\u03bdan', '110'),
+    ('Scope', '\u0405\u0441\u043e\u0440\u0435', '111'),
+    ('Hello', '\U0001d407\U0001d41e\U0001d425\U0001d425\U0001d428', '111'),
+    ('Mia', 'M\u0406A', '101'),
+    ('Iris', 'lris', '011'),
+    ('Iris', '1ris', '011'),
+    ('Iris', '|ris', '011'),
+    ('Ian', 'lan', '011'),
+    ('AI', 'Al', '011'),
+    ('BILL', 'B1LL', '011'),
+    ('mom', 'rnom', '010'),
+    ('Pam', 'Parn', '010'),
+    ('Tom', 'Torn', '010'),
+    ('Otto', '0tt0', '101'),
+    ('OTTO', '0TT0', '111'),
+    ('IAN', 'LAN', '001'),
+    ('Ian', 'Lan', '001'),
+    ('1ily', 'Lily', '001'),
+    ('AI', 'al', '001'),
+    ('Ia', 'lA', '001'),
+    ('Team 10', 'Team lo', '001'),
+    ('\u017f\u03a5', 'sY', '011'),
+    ('\u03bdick', 'nick', '001'),
+    ('\u03c5an', 'yan', '001'),
+]
+
+
+@pytest.mark.parametrize('one, other, equal', JOINED_BY)
+def test_each_look_alike_pair_is_joined_by_the_recorded_keys(one, other, equal):
+    from wechat_bridge.send.names import name_keys
+    assert ''.join('1' if mine == theirs else '0' for mine, theirs in zip(name_keys(one), name_keys(other))) == equal
+
+
+def test_the_recorded_pairs_are_the_listed_look_alike_pairs():
+    assert [(one, other) for one, other, _ in JOINED_BY] == LOOK_ALIKE_PAIRS
+    assert {equal for _, _, equal in JOINED_BY} >= {'001', '010', '011', '101', '110', '111'}
 
 
 FIRST_KEYS = [   # name, its key in versions 0.3
@@ -525,6 +617,11 @@ def test_most_pairs_of_the_confusables_data_are_look_alikes():
     missed = [point for point, prototype in known.items()
               if not names.look_alike('x' + chr(point) + 'x', 'x' + prototype + 'x')]
     assert len(known) == 6527 and len(missed) == 177
+    # The same count for each key by itself, so that a fault in one key cannot hide behind another.
+    found = [sum(1 for point, prototype in known.items()
+                 if names.name_keys('x' + chr(point) + 'x')[at] == names.name_keys('x' + prototype + 'x')[at])
+             for at in range(3)]
+    assert found == [5980, 6347, 2393]
     assert sum(1 for point in missed if unicodedata.normalize('NFKC', chr(point)) == chr(point)) == 9
 
 
