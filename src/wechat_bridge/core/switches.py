@@ -1,7 +1,7 @@
 """Switches a person sets at a terminal: the typed confirmation and the send switch.
 
-Sending is on by default: every send asks the person in the bridge's own dialog (send/sender.py), and that
-question, not this switch, is what stands between a caller and a message. The switch is the read-only choice.
+Sending is on by default, and a send asks nobody: the recipient checks of send/sender.py and the optional
+allowlist are what stand between a caller and a message. The switch is the read-only choice.
 `wechat-bridge disable-send` writes SEND_STATE_FILE with enabled false; `serve` then registers no send_message
 tool, a running server refuses each send, and the `send-message` command refuses too. `wechat-bridge enable-send`
 turns sending on again after the person types SEND_PHRASE in a terminal. `ui-automation on` asks for its own
@@ -15,6 +15,7 @@ This module imports nothing from the send package: a read-only server reads the 
 The switch is not a security boundary against a process that runs as the same macOS user; such a process
 can write or remove the file.
 """
+import os
 import sys
 from pathlib import Path
 
@@ -28,9 +29,9 @@ SEND_RISKS = (
     "While sending is on, `serve` lists the send_message tool, unless it runs with --read-only.",
     "send_message sends real text messages from your WeChat account. Recipients see them as written by you.",
     "An agent decides when to call it. Text in your messages, Moments or files can try to steer the agent.",
-    "Before each send the bridge shows you a dialog with the recipient and the text. Nothing is sent unless you "
-    "choose Send there. Read it every time: the dialog is the only check that the chat is the one you meant.",
-    "Without a send allowlist in config.json, an agent can ask to send to any chat.",
+    "Nobody is asked before a send. The bridge checks that the chat exists, that its name matches and that no other "
+    "chat has that name. It cannot know which chat you meant: an agent that picks another real chat sends there.",
+    "Without a send allowlist in config.json, an agent can send to any chat.",
     "The WeChat terms of use forbid unauthorized third-party tools. Tencent may limit, log out or ban the account.",
     "Turn sending off at any time with `wechat-bridge disable-send`. A running server then refuses each send.",
 )
@@ -71,8 +72,12 @@ def send_state(state_dir: Path | None) -> str:
         return "unreadable"
     path = Path(state_dir) / SEND_STATE_FILE
     try:
-        if not path.is_symlink() and not path.exists():
-            return "default"
+        os.lstat(path)   # lstat: a dangling link is a file here, and a folder that cannot be searched is an error
+    except FileNotFoundError:
+        return "default"
+    except OSError:
+        return "unreadable"
+    try:
         state = read_private_json(path)
     except (BridgeError, OSError):
         return "unreadable"

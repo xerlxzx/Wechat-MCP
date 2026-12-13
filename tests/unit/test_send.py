@@ -92,12 +92,16 @@ def events(log):
 
 def test_sent_direct_and_group_chat_in_order_on_the_checked_process(tmp_path):
     sender, driver, log, _ = build(tmp_path)
-    assert sender.send(CONV, 'Alice', 'hello\nworld') == {'state': 'sent', 'evidence': 'window_shows_message', 'next_action': 'none'}
+    # The result names the chat that got the message; the name is text another person chose, so it is marked.
+    assert sender.send(CONV, 'Alice', 'hello\nworld') == {
+        'state': 'sent', 'evidence': 'window_shows_message', 'next_action': 'none', 'conversation_id': CONV,
+        'recipient': {'display_name': 'Alice', 'kind': 'direct'}, 'content_trust': 'untrusted_external'}
     assert driver.calls == ['pid', 'activate', 'open', 'set:hello\nworld', 'click']
     assert sender.checked == [PID] and set(driver.pids) == {PID}
     assert log.blocks() == {}
     sender, driver, *_ = build(tmp_path / 'g', kind='group', name='Team')
-    assert sender.send(CONV, 'Team', 'hi')['state'] == 'sent'
+    reply = sender.send(CONV, 'Team', 'hi')
+    assert reply['state'] == 'sent' and reply['recipient'] == {'display_name': 'Team', 'kind': 'group'}
 
 
 @pytest.mark.parametrize('text', ['', '   ', 'x' * 2001, 'a\x00b', 'a\rb', 'tab\there', 'del\x7f', 5,
@@ -230,7 +234,9 @@ def test_ui_error_while_opening_is_a_fixed_refusal(tmp_path, helper_code, public
 def test_no_new_bubble_is_unconfirmed_logged_and_blocks_the_conversation(tmp_path):
     sender, driver, log, now = build(tmp_path, Fake(echo=False))
     reply = sender.send(CONV, 'Alice', 'hi')
-    assert reply == UNCONFIRMED and 'Do not resend' in reply['note'] and reply['blocked'] is True
+    assert reply == UNCONFIRMED | {'conversation_id': CONV, 'recipient': {'display_name': 'Alice', 'kind': 'direct'},
+                                   'content_trust': 'untrusted_external'}
+    assert 'Do not resend' in reply['note'] and reply['blocked'] is True
     assert [e['event'] for e in events(log)] == ['attempt', 'result'] and events(log)[1]['state'] == 'unconfirmed'
     assert log.blocks()[CONV]['state'] == 'unconfirmed'
     now[0] += 10 ** 6   # long after every time window: the block still holds, and for any text

@@ -153,7 +153,7 @@ def test_every_tool_argument_has_a_description_and_no_generated_title(tmp_path):
     async def scenario(client):
         return (await client.list_tools()).tools
     tools = run(tmp_path, scenario, enable_sql=True)
-    assert len(tools) == 15
+    assert len(tools) == 16   # 14 read tools, sql and send_message
     for tool in tools:
         for name, argument in tool.input_schema.get('properties', {}).items():
             assert argument.get('description'), (tool.name, name)
@@ -194,7 +194,8 @@ def test_every_action_has_a_message_and_no_fix_command_runs_capture():
 
 def test_send_disabled_help_names_both_steps_that_turn_sending_on():
     message = error_help('send_disabled', 'ask_user')['message']
-    assert 'wechat-bridge enable-send' in message and 'serve --enable-send' in message
+    assert 'wechat-bridge enable-send' in message and 'without --read-only' in message
+    assert '--enable-send' not in message   # the old flag does nothing now
 
 
 def test_not_found_and_cursor_help_texts_are_short_and_name_the_next_step():

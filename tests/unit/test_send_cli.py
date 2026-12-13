@@ -1,4 +1,4 @@
-"""CLI send-message and send-unblock: the switch, a person at the terminal, bounded stdin and exit codes."""
+"""CLI send-message and send-unblock: read-only mode, a person at the terminal, bounded stdin and exit codes."""
 import io
 import json
 import os
@@ -54,10 +54,19 @@ def run(config, monkeypatch, capsys, argv, *, stdin=b'hello\n', answer=True, dri
 SEND = ['send-message', '--conversation-id', CONV]
 
 
-def test_send_message_without_the_switch_refuses_before_anything(setup, monkeypatch, capsys):
-    code, out, tty, fake = run(setup, monkeypatch, capsys, SEND)
+@pytest.mark.parametrize('argv', [SEND, SEND + ['--enable-send']])
+def test_send_message_after_disable_send_refuses_before_anything(setup, monkeypatch, capsys, argv):
+    from wechat_bridge.core.switches import disable_send
+    disable_send(setup.state_dir)
+    code, out, tty, fake = run(setup, monkeypatch, capsys, argv)
     assert (code, out) == (2, {'error': 'send_disabled', 'next_action': 'ask_user'})
     assert tty.asked == [] and fake.calls == []
+
+
+def test_send_message_needs_no_flag_and_still_asks_the_person(setup, monkeypatch, capsys):
+    code, out, tty, fake = run(setup, monkeypatch, capsys, SEND)
+    assert code == 0 and out['state'] == 'sent'
+    assert tty.asked == [('recipient',), ('send', 'Alice', 'direct', 'hello')] and fake.calls.count('click') == 1
 
 
 def test_send_message_with_confirmation_sends_and_exits_zero(setup, monkeypatch, capsys):
@@ -184,8 +193,10 @@ def test_printable_keeps_newlines_only_when_asked():
     assert terminal.printable('a\nb', keep_newlines=True) == 'a\nb'
 
 
-def test_serve_passes_the_send_switch(tmp_path, monkeypatch):
+@pytest.mark.parametrize('flags, read_only', [([], False), (['--enable-send'], False), (['--read-only'], True),
+                                              (['--read-only', '--enable-send'], True)])
+def test_serve_passes_read_only_and_ignores_the_old_flag(tmp_path, monkeypatch, flags, read_only):
     started = {}
     monkeypatch.setattr('wechat_bridge.mcp.server.serve', lambda config, **kwargs: started.update(kwargs))
-    assert cli.main(['--state-dir', str(tmp_path / 'missing'), 'serve', '--enable-send']) == 0
-    assert started['enable_send'] is True
+    assert cli.main(['--state-dir', str(tmp_path / 'missing'), 'serve', *flags]) == 0
+    assert started['read_only'] is read_only and 'enable_send' not in started

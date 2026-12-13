@@ -55,6 +55,32 @@ def test_sending_is_on_by_default_and_the_switch_has_three_states(state):
     assert (send_state(state), send_allowed(state), send_switch_on(state)) == ("turned_on", True, True)
 
 
+@pytest.mark.parametrize("written, expected", [
+    ('{"enabled": false, "version": 1}', ("turned_off", False)),
+    ('{"enabled": true, "enabled_at": "2026-12-12T00:00:00.000000+00:00", "version": 1}', ("turned_on", True))])
+def test_a_switch_file_written_by_0_3_keeps_its_meaning(state, written, expected):
+    """The exact files that `disable-send` and `enable-send` of 0.3.2 wrote (mode 0600): an install that was
+    turned off stays off after the upgrade, and one that was turned on stays on."""
+    state.mkdir(mode=0o700)
+    path = state / SEND_STATE_FILE
+    path.write_text(written)
+    path.chmod(0o600)
+    assert (send_state(state), send_allowed(state)) == expected
+
+
+def test_a_state_folder_that_cannot_be_searched_is_off(state):
+    """No answer about the switch file is not the same as no switch file."""
+    state.mkdir(mode=0o700)
+    disable_send(state)
+    state.chmod(0o000)
+    try:
+        if os.access(state, os.X_OK):
+            pytest.skip("this user can search any folder")
+        assert (send_state(state), send_allowed(state)) == ("unreadable", False)
+    finally:
+        state.chmod(0o700)
+
+
 def test_no_state_folder_to_look_in_is_off():
     assert (send_state(None), send_allowed(None)) == ("unreadable", False)
 

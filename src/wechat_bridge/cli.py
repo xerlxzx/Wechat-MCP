@@ -124,7 +124,7 @@ REMOVED_COMMANDS = {
 
 def build_parser() -> argparse.ArgumentParser:
     """Argument parser; every subcommand carries a one-line help text."""
-    parser = argparse.ArgumentParser(prog="wechat-bridge", description="Local bridge to Mac WeChat history; read-only unless sending or the CDN download is turned on.")
+    parser = argparse.ArgumentParser(prog="wechat-bridge", description="Local bridge to Mac WeChat: reads history and sends text messages. `serve --read-only` or `disable-send` turns sending off.")
     parser.add_argument("--state-dir", type=Path, default=Path(os.environ.get("WECHAT_BRIDGE_STATE_DIR", DEFAULT_STATE)),
                         help="private state directory (default: ~/Library/Application Support/WechatBridge)")
     subs = parser.add_subparsers(dest="command", required=True, metavar="command")
@@ -148,9 +148,9 @@ def build_parser() -> argparse.ArgumentParser:
     sql.add_argument("--raw", action="store_true", help="keep binary values (as hex) and WCDB_CT_ columns")
     serve = subs.add_parser("serve", help="run the MCP server over stdio")
     serve.add_argument("--no-watch", action="store_true", help=argparse.SUPPRESS)  # v0.2.0 flag; accepted and ignored
-    serve.add_argument("--enable-send", action="store_true",
-                       help="also register the text-only send_message tool once enable-send is on (drives the WeChat app; "
-                            "see docs/mcp.md)")
+    serve.add_argument("--read-only", action="store_true",
+                       help="do not register the text-only send_message tool (the default registers it; see docs/mcp.md)")
+    serve.add_argument("--enable-send", action="store_true", help=argparse.SUPPRESS)  # v0.3.x flag; accepted and ignored
     serve.add_argument("--enable-sql", action="store_true",
                        help="also register the read-only sql tool (raw rows of any source table; see docs/mcp.md)")
     prove = subs.add_parser("prove", help="run the source-acceptance proof (maintainer tool)")
@@ -159,8 +159,8 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--manifest", type=Path)
     reveal = subs.add_parser("reveal", help="open the conversation of a message in WeChat (helper must be on)")
     reveal.add_argument("message_id")
-    subs.add_parser("enable-send", help="allow serve --enable-send to register send_message (terminal, typed phrase)")
-    subs.add_parser("disable-send", help="stop send_message, also in a running server; needs no confirmation")
+    subs.add_parser("enable-send", help="turn sending on again after disable-send (terminal, typed phrase)")
+    subs.add_parser("disable-send", help="turn sending off (read-only), also in a running server; needs no confirmation")
     subs.add_parser("enable-cdn-download", help="DANGER: turn on the untested CDN download (terminal, typed phrase)")
     subs.add_parser("disable-cdn-download", help="turn off the CDN download; needs no confirmation")
     cdn = subs.add_parser("cdn-download", help="DANGER: download one missing original from the CDN (untested)")
@@ -178,7 +178,7 @@ def build_parser() -> argparse.ArgumentParser:
     send = subs.add_parser("send-message", help="send one text message through WeChat; text on stdin; a person types the "
                                                "recipient name and confirms at the terminal")
     send.add_argument("--conversation-id", required=True)
-    send.add_argument("--enable-send", action="store_true", help="required: the same switch as serve --enable-send")
+    send.add_argument("--enable-send", action="store_true", help=argparse.SUPPRESS)  # v0.3.x flag; accepted and ignored
     unblock = subs.add_parser("send-unblock", help="allow sends to a chat again after an unconfirmed send; a person confirms")
     unblock.add_argument("--conversation-id", required=True)
     setup = subs.add_parser("setup", help="one-time key capture and its recovery")
@@ -210,11 +210,13 @@ def read_message_text(stream) -> str:
 
 
 def send_message_command(args, *, terminal=None, driver=None, stdin=None) -> dict:
-    """send-message: the switch, a person at the terminal, then the same Sender the MCP tool uses.
+    """send-message: a person at the terminal, then the same Sender the MCP tool uses. Refuses with send_disabled
+    while sending is off (`disable-send`).
 
     The person types the recipient name at the terminal; it is never an argument, so it stays out of the process list.
     """
-    if not args.enable_send:
+    from .core.switches import send_allowed
+    if not send_allowed(args.state_dir):
         raise BridgeError("send_disabled")
     from .send.terminal import Terminal
     with terminal or Terminal() as tty:
@@ -274,7 +276,7 @@ def main(argv: list[str] | None = None) -> int:
                 config = load_config(args.state_dir)
             except BridgeError:
                 config = None  # Degraded: every tool reports the blocking code until setup completes.
-            serve(config, state_dir=args.state_dir, enable_send=args.enable_send, enable_sql=args.enable_sql)
+            serve(config, state_dir=args.state_dir, read_only=args.read_only, enable_sql=args.enable_sql)
             return 0
         elif args.command == "send-message":
             result = send_message_command(args)

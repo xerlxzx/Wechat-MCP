@@ -55,3 +55,19 @@ def resolve_recipient(config, conversation_id: str, *, repository=None, adapter_
         holders.add(record["source_username"])
         count = len(holders)
     return Recipient(name, record.get("kind"), count)
+
+
+def message_conversation(config, message_id: str, *, repository=None, adapter_factory=None) -> str:
+    """The conversation ID that holds one message, read from the live databases, for the send context check.
+
+    A message ID names its own row, so this needs no list and no name. Raises invalid_id for a malformed ID and
+    message_not_found for an ID of another account, a changed ID or a row that is gone.
+    """
+    if repository is None:
+        from ..search.live import LiveRepository
+        repository = LiveRepository(config, adapter_factory=adapter_factory)
+        try:
+            return repository.message_conversation(message_id)
+        finally:
+            repository.close()
+    return repository.message_conversation(message_id)

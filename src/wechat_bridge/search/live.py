@@ -1141,6 +1141,13 @@ class LiveRepository:
                     return message
         raise BridgeError('message_not_found')
 
+    def message_conversation(self, message_id: str) -> str:
+        """The conversation ID that holds one message, for the send context check; the row itself is read."""
+        valid_id(message_id, 'message')
+        with self._source() as adapter:
+            _, people = self._people(adapter)
+            return self._find_message(adapter, people, message_id).conversation_id
+
     def get_context(self, message_id: str, *, before: int = 10, after: int = 10) -> dict:
         """One message plus at most MAX_CONTEXT_NEIGHBORS neighbors in its conversation."""
         valid_id(message_id, 'message')

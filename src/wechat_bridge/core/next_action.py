@@ -113,7 +113,7 @@ _GROUPS = {
 
 # The send path (send/). No send code maps to retry_later: a send is never retried automatically.
 _SEND_GROUPS = {
-    "fix_request": ("invalid_text", "refused_recipient_mismatch"),
+    "fix_request": ("invalid_text", "refused_recipient_mismatch", "refused_context_mismatch"),
     "install_requirements": ("send_helper_unavailable",),
     "ask_user": (
         "send_disabled", "send_enable_requires_terminal", "send_enable_cancelled", "send_confirmation_unavailable",

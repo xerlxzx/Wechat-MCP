@@ -7,7 +7,7 @@ import pytest
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from tests.integration.test_mcp import TOOLS
+from tests.integration.test_mcp import DEFAULT_TOOLS
 from tests.integration.test_mcp_service import service_case
 from tests.support.errors import tool_error
 from tests.unit.test_next_action import ENVIRONMENT
@@ -41,12 +41,13 @@ def test_degraded_server_keeps_every_tool_and_reports_the_blocking_code(tmp_path
             expected = schemas(await client.list_tools())
         async with Client(create_server(None, state_dir=state, enable_sql=enable_sql)) as client:
             tools = await client.list_tools()
-            assert {t.name for t in tools.tools} == TOOLS | ({'sql'} if enable_sql else set()) and schemas(tools) == expected
+            assert {t.name for t in tools.tools} == DEFAULT_TOOLS | ({'sql'} if enable_sql else set()) and schemas(tools) == expected
             status = await client.call_tool('status', {})
             assert status.is_error
-            assert status.structured_content == BLOCKED | {'ready_for_local_queries': False, 'read_only': True, 'read_only_exceptions': [],
-                                                           'source': 'local_mac_history', 'send': {'enabled': False, 'serve_flag': False,
-                                                                    'turned_on': False},
+            assert status.structured_content == BLOCKED | {'ready_for_local_queries': False, 'read_only': False,
+                                                           'read_only_exceptions': ['send'],
+                                                           'source': 'local_mac_history',
+                                                           'send': {'enabled': True, 'reason': 'default'},
                                                            'sql': {'enabled': enable_sql},
                                                            'environment': dict(ENVIRONMENT, configured=False)}
             for name, arguments in CALLS:
@@ -72,7 +73,7 @@ def test_degraded_stdio_server_connects_without_config(tmp_path):
     async def scenario():
         async with asyncio.timeout(20):
             async with Client(stdio_client(parameters)) as client:
-                assert {t.name for t in (await client.list_tools()).tools} == TOOLS
+                assert {t.name for t in (await client.list_tools()).tools} == DEFAULT_TOOLS
                 status = await client.call_tool('status', {})
                 assert status.is_error and status.structured_content['error'] == 'invalid_private_state'
                 assert status.structured_content['next_action'] == 'run_discover'

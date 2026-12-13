@@ -18,12 +18,14 @@ TOOLS = {'status', 'list_conversations', 'list_contacts', 'get_group', 'search_m
 TOOLS |= {'recent_messages'}
 # Moments.
 TOOLS |= {'list_moments', 'get_moment', 'list_moment_notifications'}
+# TOOLS are the read tools. A server lists send_message too, unless it runs read-only.
+DEFAULT_TOOLS = TOOLS | {'send_message'}
 
 
 async def exercise(client):
     tools = await client.list_tools()
-    assert {t.name for t in tools.tools} == TOOLS
-    assert all(t.annotations.read_only_hint for t in tools.tools)
+    assert {t.name for t in tools.tools} == DEFAULT_TOOLS
+    assert all(t.annotations.read_only_hint == (t.name != 'send_message') for t in tools.tools)
     assert 'download_from_cdn' not in client.instructions
     assert 'Keep calling while next_cursor is not null.' in client.instructions
     assert 'On index_building, repeat the same call.' in client.instructions
@@ -31,7 +33,7 @@ async def exercise(client):
     search_tool = next(t for t in tools.tools if t.name == 'search_messages')
     assert 'on index_building repeat the same call' in search_tool.description
     status = await client.call_tool('status', {})
-    assert status.structured_content['read_only'] is True and status.structured_content['read_only_exceptions'] == []
+    assert status.structured_content['read_only'] is False and status.structured_content['read_only_exceptions'] == ['send']
     assert status.structured_content['ready_for_local_queries']
     contacts = await client.call_tool('list_contacts', {'query': 'Same name'})
     assert len(contacts.structured_content['items']) == 2
@@ -96,7 +98,7 @@ def test_sql_tool_is_listed_only_when_the_server_starts_with_enable_sql(tmp_path
             assert (await client.call_tool('status', {})).structured_content['sql'] == {'enabled': False}
             refused = await client.call_tool('sql', call)
             assert refused.is_error and refused.structured_content == tool_error('invalid_arguments', 'fix_request')
-        async with Client(create_server(case.config, enable_sql=True)) as client:
+        async with Client(create_server(case.config, enable_sql=True, read_only=True)) as client:   # sql alone keeps read_only true
             tools = {t.name: t for t in (await client.list_tools()).tools}
             assert set(tools) == TOOLS | {'sql'}
             assert tools['sql'].annotations.read_only_hint and not tools['sql'].annotations.destructive_hint
@@ -133,7 +135,7 @@ def test_real_stdio_subprocess_handshake_delivery_and_reconnect(tmp_path):
             async with Client(stdio_client(parameters)) as client:
                 await exercise(client)
             async with Client(stdio_client(parameters)) as client:
-                assert len((await client.list_tools()).tools) == len(TOOLS)
+                assert len((await client.list_tools()).tools) == len(DEFAULT_TOOLS)
                 assert (await client.call_tool('status', {})).structured_content['reading'] == 'live'
     asyncio.run(scenario())
 

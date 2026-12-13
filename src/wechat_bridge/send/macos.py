@@ -63,7 +63,7 @@ class MacDriver:
         self.config, self.runner, self.source, self._lock = config, runner, source, threading.Lock()
 
     def prepare(self) -> None:
-        """Build the helper now (at server start) so the first send does not wait for swiftc."""
+        """Build the helper now, so that the send that follows does not wait for swiftc."""
         try:
             self._helper()
         except (UiError, BridgeError):

@@ -94,7 +94,7 @@ def test_mcp_tool_is_not_registered_while_the_option_is_off(tmp_path, monkeypatc
     case, _, ids, requests = cdn_case(tmp_path, monkeypatch, enabled=False)
 
     async def scenario():
-        async with Client(create_server(case.config)) as client:
+        async with Client(create_server(case.config, read_only=True)) as client:   # read-only: only this option could change it
             tools = (await client.list_tools()).tools
             assert "download_from_cdn" not in {t.name for t in tools}
             assert all(t.annotations.read_only_hint for t in tools)

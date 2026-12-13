@@ -1,4 +1,4 @@
-"""Typed tools over stdio; stdout is protocol only. Every tool only reads, except two that are off by default: send_message, which `serve --enable-send` registers only when the person also turned `enable-send` on in a terminal, and the experimental download_from_cdn, which `serve` registers only when the person turned `enable-cdn-download` on before the server started. The read-only sql tool is also off by default: only `serve --enable-sql` registers it.
+"""Typed tools over stdio; stdout is protocol only. Every tool only reads, except two. send_message is registered by default and sends without a question to the person; `serve --read-only` or `disable-send` leaves it out. The experimental download_from_cdn is off by default: `serve` registers it only when the person turned `enable-cdn-download` on before the server started. The read-only sql tool is also off by default: only `serve --enable-sql` registers it.
 
 Adapted from github.com/ethanyzhang/Wechat-MCP (MIT).
 """
@@ -16,7 +16,7 @@ from pydantic import Field
 from ..attachments.cdn import cdn_download_enabled
 from ..adapters.sql import MAX_QUERY_LENGTH as MAX_SQL_CHARACTERS
 from ..core.config import load_config
-from ..core.switches import send_switch_on
+from ..core.switches import send_allowed, send_state
 from ..core.error_help import error_help
 from ..core.errors import BridgeError
 from ..core.limits import DEFAULT_RECORDS, MOMENTS_DEFAULT_RECORDS, MAX_RECORDS, MAX_CONTEXT_NEIGHBORS, MAX_QUERY_CHARACTERS
@@ -71,18 +71,27 @@ def _instructions(enable_send, cdn_registered=False):
     if not enable_send:
         return 'Read-only access to available local Mac WeChat history, read from WeChat\'s databases at call time. ' + cdn
     from ..send.tool import INSTRUCTIONS
-    return 'Local Mac WeChat history, read from WeChat\'s databases at call time, read-only, plus one text-only send_message tool. ' + INSTRUCTIONS + cdn
+    return 'Local Mac WeChat history, read from WeChat\'s databases at call time, plus one text-only send_message tool. ' + INSTRUCTIONS + cdn
 
 
-def _send_fields(config, send_registered, serve_flag=False, state_dir=None):
+def _send_fields(config, send_registered, read_only=False, state_dir=None):
     """The status `send` field; the send package loads only when send_message is registered.
 
-    enabled is true only while send_message is registered and the enable-send switch is still on; serve_flag
-    and turned_on say which of the two parts is missing.
+    enabled is true only while send_message is registered and sending is still on. reason says why:
+    `default` (on, the person never chose), `turned_on` (enable-send), `turned_off` (disable-send),
+    `read_only_flag` (serve --read-only), `switch_unreadable` (the switch file cannot be read, so off) or
+    `restart_needed` (sending was turned on after this server started without the tool).
     """
-    turned_on = send_switch_on(state_dir)
-    parts = {'serve_flag': bool(serve_flag), 'turned_on': turned_on}
-    if not (send_registered and turned_on):
+    state = send_state(state_dir)
+    allowed = send_allowed(state_dir)
+    if read_only:
+        reason = 'read_only_flag'
+    elif allowed and not send_registered:
+        reason = 'restart_needed'
+    else:
+        reason = 'switch_unreadable' if state == 'unreadable' else state
+    parts = {'reason': reason}
+    if not (send_registered and allowed):
         return {'send': {'enabled': False} | parts}
     from ..send.tool import send_status
     try:
@@ -102,10 +111,10 @@ def _read_only_fields(cdn_registered, enable_send):
     return {'read_only': not exceptions, 'read_only_exceptions': exceptions}
 
 
-def _status_fields(data, config, send_registered, cdn_registered=False, enable_sql=False, serve_flag=False,
+def _status_fields(data, config, send_registered, cdn_registered=False, enable_sql=False, read_only=False,
                    state_dir=None):
     """Add the send and sql fields and the read_only flag to a status result."""
-    data = data | _send_fields(config, send_registered, serve_flag, state_dir) | {'sql': {'enabled': enable_sql}}
+    data = data | _send_fields(config, send_registered, read_only, state_dir) | {'sql': {'enabled': enable_sql}}
     return data | _read_only_fields(cdn_registered, send_registered)
 
 
@@ -203,14 +212,15 @@ def _attachment(service, attachment_id, representation, max_bytes, offset=None, 
         return _error('internal_error')
 
 
-def create_server(config, *, state_dir=None, enable_send=False, send_driver=None, enable_sql=False):
-    """Build the MCP server with its read-only tools and one attachment resource.
+def create_server(config, *, state_dir=None, read_only=False, enable_send=None, send_driver=None, enable_sql=False):
+    """Build the MCP server with its read tools, one attachment resource and, unless read-only, send_message.
 
     download_from_cdn is registered only when the person turned the CDN option on before this call (the state
     file is read once, here); the tool still checks the option at each call. Turning it on later needs a restart.
-    enable_send=True also registers send_message (send/tool.py), but only when the enable-send switch file in the
-    state folder is on at this call; each send checks the switch again. Without both the send package is never
-    imported.
+    send_message (send/tool.py) is registered unless read_only is true or sending is off in the state folder at
+    this call (`disable-send`, or a switch file that cannot be read); each send checks the switch again.
+    In read-only mode the send package is never imported.
+    enable_send is the old `serve --enable-send` flag: accepted, with no effect.
     enable_sql=True also registers the read-only sql tool; without it the tool is not listed and a call to it is
     an unknown tool.
 
@@ -223,8 +233,8 @@ def create_server(config, *, state_dir=None, enable_send=False, send_driver=None
     service = _LazyService(config, state_dir)
     allowed_arguments = {}
     cdn_registered = config is not None and cdn_download_enabled(config)
-    # The flag alone is not enough: a process that starts serve on a pipe cannot type the enable-send phrase.
-    send_registered = enable_send and send_switch_on(state_dir)
+    # On by default. The recipient checks of send/sender.py run at each call; nobody is asked.
+    send_registered = not read_only and send_allowed(state_dir)
 
     # Rejects unknown arguments before the SDK validates, so errors never echo caller input.
     async def strict_arguments(ctx, call_next):
@@ -271,14 +281,14 @@ def create_server(config, *, state_dir=None, enable_send=False, send_driver=None
         except BridgeError as error:
             try:
                 data = _status_fields(blocked_status(state_dir, error.code), None, send_registered, cdn_registered, enable_sql,
-                                     enable_send, state_dir)
+                                     read_only, state_dir)
             except Exception:
                 return _error(error.code)
             return CallToolResult(content=[TextContent(type='text', text=_json(data))], structured_content=data, is_error=True)
         except Exception:
             return _error('internal_error')
         return _invoke(lambda: _status_fields(ready.status(), ready.config, send_registered, cdn_registered, enable_sql,
-                                              enable_send, state_dir))
+                                              read_only, state_dir))
 
     @tool
     def list_conversations(query: Annotated[NameQuery, _d('Case-insensitive substring of the display name.')] = '',
@@ -442,23 +452,23 @@ def create_server(config, *, state_dir=None, enable_send=False, send_driver=None
         return read_attachment(attachment_id, representation)
 
     if send_registered:
-        # Imported only here, so a default server never loads the send package
+        # Imported only here, so a read-only server never loads the send package
         # (tests/integration/test_send_tool.py).
         from ..send.tool import register_send
 
         def send_config():
             # Checked at each call, so `disable-send` stops a running server without a restart.
-            if not send_switch_on(state_dir):
+            if not send_allowed(state_dir):
                 raise BridgeError('send_disabled')
             return service.get().config
         # The recipient check reads through the same live repository, but never through service.run: no
         # call budget and no retry for a send.
         register_send(server, allowed_arguments, send_config, metadata=_metadata, error=_error,
-                      driver=send_driver, prepare=send_driver is None, get_repository=lambda: service.get().repository)
+                      driver=send_driver, get_repository=lambda: service.get().repository)
 
     return server
 
 
-def serve(config, *, state_dir=None, enable_send=False, enable_sql=False):
+def serve(config, *, state_dir=None, read_only=False, enable_send=None, enable_sql=False):
     """Run the server on stdio until the client disconnects; config=None runs it degraded."""
-    create_server(config, state_dir=state_dir, enable_send=enable_send, enable_sql=enable_sql).run(transport='stdio')
+    create_server(config, state_dir=state_dir, read_only=read_only, enable_sql=enable_sql).run(transport='stdio')
