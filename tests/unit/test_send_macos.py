@@ -123,10 +123,13 @@ def test_argv_carries_only_the_command_and_the_name_goes_on_stdin(tmp_path):
 
 def test_pid_and_state_replies_are_validated(tmp_path):
     mac, runner, _ = driver(tmp_path, Runner({'pid': {'pid': 55}, 'state': {'state': {
-        'title': 'A', 'count_label': None, 'composer_text': '', 'send_enabled': True, 'bubbles': ['x', 3]}}}))
+        'title': 'A', 'count_label': None, 'composer_text': '', 'send_enabled': True, 'bubbles': ['x', 3], 'bubble_count': 2}}}))
     assert mac.wechat_pid() == 55
     state = mac.state(55)
     assert (state.title, state.count_label, state.composer_text, state.send_enabled, state.bubbles) == ('A', None, '', True, ('x',))
+    assert state.bubble_count == 2
+    del mac.runner.replies['state']['state']['bubble_count']       # without the count of the helper, no bubble is given
+    assert (mac.state(55).title, mac.state(55).bubbles, mac.state(55).bubble_count) == ('A', (), None)
     for bad in ({'pid': 0}, {'pid': '55'}, {'pid': True}):
         mac.runner.replies['pid'] = bad
         assert code(mac.wechat_pid) == 'ui_unavailable'

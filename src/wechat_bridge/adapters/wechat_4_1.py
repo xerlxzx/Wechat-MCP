@@ -1352,6 +1352,39 @@ class Wechat41Adapter:
                     found[int(message.source.local_id)] = message
         return found
 
+    def payloads_at(self, schema, table, local_ids):
+        """{local_id: the payload bytes of the row} for the given rows of one message table that still exist.
+
+        zstd is removed as decode_message does and nothing else is changed. The value is None for a payload that
+        decode_payload refuses. Rows are read 200 at a time, and a batch over the reader's result limit is split in
+        half and read again, as messages_at does; only a single row that is itself too large raises
+        result_too_large.
+        """
+        from .messages import decode_payload
+        found = {}
+        ids = sorted({i for i in local_ids if type(i) is int})
+        pending = [ids[i:i + 200] for i in range(0, len(ids), 200)]
+        quoted = schema.quote_table(table)
+        with self._open(schema.relative_path) as reader:
+            while pending:
+                chunk = pending.pop(0)
+                try:
+                    with reader.transaction() as tx:
+                        rows = tx.query("SELECT local_id,CAST(message_content AS BLOB) AS content,WCDB_CT_message_content AS flag FROM "
+                                        + quoted + " WHERE local_id IN (" + ",".join("?" for _ in chunk) + ")", tuple(chunk), max_rows=200)
+                except BridgeError as error:
+                    if error.code != "result_too_large" or len(chunk) == 1:
+                        raise
+                    pending[:0] = [chunk[:len(chunk) // 2], chunk[len(chunk) // 2:]]
+                    continue
+                for row in rows:
+                    try:
+                        found[row["local_id"]] = decode_payload(row["content"], row["flag"])
+                    except BridgeError:
+                        found[row["local_id"]] = None
+            self.observations[schema.database_id] = now_utc()
+        return found
+
     def message_payload(self, schema, table, username, local_id):
         """The decoded payload bytes of one message row, or None when the row is gone.
 

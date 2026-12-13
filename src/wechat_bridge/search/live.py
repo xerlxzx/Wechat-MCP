@@ -22,6 +22,7 @@ from bisect import bisect_right
 from contextlib import contextmanager
 from dataclasses import asdict, fields
 import hashlib
+import html
 import inspect
 import hmac
 import heapq
@@ -83,6 +84,58 @@ def reopen_after(error):
 
 
 RESOURCE_DB, HARDLINK_DB = 'message/message_resource.db', 'hardlink/hardlink.db'
+
+
+_STORED_ATTRIBUTE = re.compile(r"""="([^"]*)"|='([^']*)'""")
+STORED_DEPTH = 3   # markup inside a text (escaped XML, XML in a CDATA section) is read again this many times
+
+
+def _stored_parts(text: str) -> list:
+    """The CDATA sections, text nodes and attribute values of one text. Every step is linear in its length."""
+    parts = [piece.split(']]>', 1)[0] for piece in text.split('<![CDATA[')[1:]]
+    for piece in text.split('<')[1:]:
+        if '>' in piece:
+            parts.append(piece.split('>', 1)[1])     # a text node may hold ">" itself
+            parts.append(piece.rsplit('>', 1)[1])
+    for match in _STORED_ATTRIBUTE.finditer(text):
+        parts.append(match.group(1) if match.group(1) is not None else match.group(2))
+    return [part for part in parts if part]
+
+
+def stored_texts(data: bytes | None) -> tuple:
+    """The texts that the payload of a message row holds and that a chat could show for it as a label.
+
+    The whole payload, the payload without a leading "sender:" line, and each text node, CDATA section and attribute
+    value of its XML, each as stored and with its XML entities replaced, and each without the white space around it.
+    A text that holds markup itself (escaped XML, XML in a CDATA section) is read in the same way, STORED_DEPTH
+    times. Bytes that are not UTF-8 are replaced and also left out, and NUL is removed, so a row that the message
+    decoder refuses still gives its text. Only texts of PROOF_MIN_CHARACTERS to PROOF_MAX_CHARACTERS characters are
+    kept: no other text can equal a proof text.
+    """
+    if not data:
+        return ()
+    level = []
+    for errors in ('replace', 'ignore'):     # a chat may show a mark for a bad byte, or leave it out
+        whole = data.decode('utf-8', errors).replace('\0', '')
+        level.append(whole)
+        if ':\n' in whole:
+            level.append(whole.split(':\n', 1)[1])
+    found = {}
+    for depth in range(STORED_DEPTH + 2):
+        inner = []
+        for text in level:
+            for form in (text, html.unescape(text)):
+                if form not in found:
+                    found[form] = None
+                    if depth <= STORED_DEPTH and ('<' in form or '=' in form):
+                        inner.extend(_stored_parts(form))
+        level = inner
+    texts = {}
+    for text in found:
+        for value in (text, text.strip()):
+            if PROOF_MIN_CHARACTERS <= len(value) <= PROOF_MAX_CHARACTERS:
+                texts[value] = None
+    return tuple(texts)
 
 
 def file_signature(adapter, relatives):
@@ -198,14 +251,20 @@ PROOF_TAIL = 40
 PROOF_MAX_TEXTS = 6          # the helper request stays small
 PROOF_MIN_CHARACTERS = 4     # a shorter text is too likely to show in another chat before the databases hold it there
 PROOF_MAX_CHARACTERS = 500
-# Message types that WeChat shows as a bubble in a chat. Notices and pats show as a line between the bubbles, so they
-# do not count toward PROOF_NEAR and PROOF_TAIL: many of them would otherwise push a bubble that is still on the
-# screen out of the comparison. A type 49 row without a subtype can be a pat, so it does not count either. A type
-# that is not listed does not count, which only makes the comparison reach further back.
-PROOF_BUBBLE_SQL = (f"((local_type & 4294967295) IN (1,3,34,42,43,47,48) OR ((local_type & 4294967295)=49"
-                    f" AND local_type NOT IN (49,{(62 << 32) | 49})))")
-PROOF_OTHER_SQL = f"NOT coalesce({PROOF_BUBBLE_SQL},0)"
-PROOF_OTHERS = 200           # messages that are no bubble, at most, whose texts one conversation gives to the comparison
+# Only text messages count toward PROOF_NEAR and PROOF_TAIL. A text message shows as a bubble in a chat. For every
+# other type the bridge does not rely on how WeChat shows it: a bubble (an image, a call), a line between the bubbles
+# (a notice, a pat) or nothing. A row that counted and is no bubble would push a bubble that is still on the screen
+# out of the comparison. So every row of another type that is not older than the oldest counted text message is
+# compared too, by every text that it stores (stored_texts), and the comparison reaches at least as far back as the
+# newest PROOF_TAIL bubbles of any kind.
+PROOF_TEXT_SQL = "((local_type & 4294967295)=1)"
+# A proof text must be near the end of its chat, or the window does not show it. This list only chooses which texts
+# are asked for, so a wrong entry costs a refused send and nothing else: the types that are likely to show as a
+# bubble (a type 49 row without a subtype can be a pat).
+PROOF_SHOWN_SQL = (f"((local_type & 4294967295) IN (1,3,34,42,43,47,48,50) OR ((local_type & 4294967295)=49"
+                   f" AND local_type NOT IN (49,{(62 << 32) | 49})))")
+PROOF_OTHER_SQL = f"NOT coalesce({PROOF_TEXT_SQL},0)"
+PROOF_OTHERS = 1000          # rows of another type, at most, whose texts one conversation gives to the comparison
 PROOF_CHUNK = 200            # conversations read between two looks at the message database files
 PROOF_KEEP_SECONDS = 600     # a kept answer of a conversation is read again after this long, whatever its checksum says
 # Sorts after every attachment ID ('g' is not a hex digit): a scan point past all attachments of one message time.
@@ -1424,11 +1483,11 @@ class LiveRepository:
 
         A chat window shows the newest messages of one conversation and no conversation ID. A text that the databases
         hold for this conversation and for no other conversation ties a window that shows it to this conversation.
-        Only messages that show as a bubble are counted (PROOF_BUBBLE_SQL). The texts are text messages among the
-        newest PROOF_NEAR of them. A text is left out when any other conversation, direct or group, holds it among
-        its newest PROOF_TAIL bubble messages, as the text of a message of any type or as the text that a reply
-        quotes, so a greeting that many chats share proves nothing. The text of a message that is no bubble counts
-        there too when the message is not older than those bubble messages. At most PROOF_MAX_TEXTS texts of
+        The texts are text messages among the newest PROOF_NEAR messages that are likely to show as a bubble
+        (PROOF_SHOWN_SQL). A text is left out when any other conversation, direct or group, holds it among its newest
+        PROOF_TAIL text messages, or in a row of another type that is not older than those: as what the decoder
+        gives as its text, as the text that a reply quotes, or as a text that its payload stores (stored_texts), so
+        a greeting that many chats share proves nothing, and neither does the title of a link. At most PROOF_MAX_TEXTS texts of
         PROOF_MIN_CHARACTERS to PROOF_MAX_CHARACTERS characters each are given. An empty tuple means the databases
         hold no such text. Raises conversation_not_found, plus the read codes.
         """
@@ -1459,45 +1518,76 @@ class LiveRepository:
     def _text_tails(self, adapter, people, asked):
         """{conversation ID: (bubbles, others)} of every conversation; see _text_tail for the two parts.
 
-        While no message database has changed, the last answer is given again. After a change, a conversation is
-        read again unless the rows that its kept answer came from are the same rows: its tables, and a checksum
-        (adapter.window_sums) of every row from the first row that is not older than its oldest compared bubble
+        While no message database has changed, the last answer is given again; the asked conversation is first
+        read again when its part is a kept one. After a change, a conversation is read again unless the rows
+        that its kept answer came from are the same rows: its tables, their database file, and a checksum
+        (adapter.window_sums) of every row from the first row that is not older than its oldest counted text
         message (adapter.window_starts), or of every row when it has fewer than PROOF_TAIL of them. The message
         tables have no index on the time, so the range is one of row IDs, which SQLite reads without the older
         rows. A new, removed or changed row there gives another checksum. The asked conversation is always read
-        again, as its proof must be what its chat shows now. An answer is kept for the next call only when the
-        message database files were the same before its rows were read and after their checksum was read, so a
-        write between the two reads cannot hide behind the checksum. Not seen in another conversation until its
-        answer is PROOF_KEEP_SECONDS old or it gets a new row: a write that changes only the content of a message
-        to a content of the same length, and a write that moves the time of a row below the range into it.
+        again after a change, as its proof must be what its chat shows now. An answer is kept for the next call only
+        when the message database files were the same before its rows were read and after their checksum was read,
+        so a write between the two reads cannot hide behind the checksum. No kept answer is used for longer than
+        PROOF_KEEP_SECONDS. Not seen in another conversation until then, or until it gets a new row: a write that
+        changes only the content of a message to a content of the same length, and a write to a row that is stored
+        before the range (a time that moves into the range, a new row with an old row ID).
         """
         shards = [schema.relative_path for schema in self._shards(adapter)]
-        key = (file_signature(adapter, shards), tuple(sorted(r['conversation_id'] for r in people['records'])))
-        hit = self._caches.get('text_tails')
-        if hit is not None and hit[0] == key:
-            return hit[1]
-        kept = self._caches.get('text_tail_parts') or {}
-        tables = {r['conversation_id']: tuple(adapter.message_tables(r['source_username'])) for r in people['records']}
-        names = {found: tuple((schema.relative_path, table) for schema, table in tables[found]) for found in tables}
+        signature = file_signature(adapter, shards)
+        key = (signature, tuple(sorted(r['conversation_id'] for r in people['records'])))
         now = time.monotonic()
+        files = {entry[0]: (entry[1], entry[2][0] if entry[2] else None) for entry in signature}   # database ID, inode
+
+        def tables_of(records):
+            return {r['conversation_id']: tuple(adapter.message_tables(r['source_username'])) for r in records}
+
+        def named(tables):
+            return {found: tuple((schema.relative_path, table) + files.get(schema.relative_path, (None, None))
+                                 for schema, table in tables[found]) for found in tables}
+
+        def read(records, tables, names):
+            """A part for each record: (names, range starts, checksum, tail, time of the read, files at the read).
+            The checksum and the files are None when a message file changed while the rows were read."""
+            parts = {}
+            for offset in range(0, len(records), PROOF_CHUNK):
+                before = file_signature(adapter, shards)
+                tails = {r['conversation_id']: self._text_tail(adapter, r['source_username'], tables[r['conversation_id']])
+                         for r in records[offset:offset + PROOF_CHUNK]}
+                starts = self._window_starts(adapter, {found: (tables[found], bound) for found, (_, _, bound) in tails.items()})
+                sums = self._window_sums(adapter, {found: (tables[found], starts[found]) for found in starts})
+                quiet = file_signature(adapter, shards) == before
+                for found, (bubbles, others, _) in tails.items():
+                    parts[found] = (names[found], starts.get(found), sums.get(found) if quiet else None, (bubbles, others), now,
+                                    before if quiet else None)
+            return parts
+
+        hit = self._caches.get('text_tails')
+        kept = self._caches.get('text_tail_parts') or {}
+        # While no message file has changed, the whole answer is given again, but only while its oldest part is young
+        # enough, and only when the part of the asked conversation was read from these very files: a part that was
+        # kept by its checksum can be out of date, and the proof of the asked conversation must not be.
+        if hit is not None and hit[0] == key and 0 <= now - hit[2] < PROOF_KEEP_SECONDS:
+            if asked in kept and kept[asked][5] == signature:
+                return hit[1]
+            record = people['by_id'].get(asked)
+            if record is not None:
+                tables = tables_of([record])
+                own = read([record], tables, named(tables))
+                if own[asked][5] == signature:
+                    self._caches['text_tail_parts'] = kept | own
+                    self._caches['text_tails'] = (key, hit[1] | {asked: own[asked][3]}, hit[2])
+                    return self._caches['text_tails'][1]
+        tables = tables_of(people['records'])
+        names = named(tables)
         check = [found for found in tables if found != asked and found in kept and kept[found][0] == names[found]
                  and kept[found][1] is not None and kept[found][2] is not None
                  and 0 <= now - kept[found][4] < PROOF_KEEP_SECONDS]
         sums = self._window_sums(adapter, {found: (tables[found], kept[found][1]) for found in check})
         parts = {found: kept[found] for found in check if sums.get(found) == kept[found][2]}
-        todo = [r for r in people['records'] if r['conversation_id'] not in parts]
-        for offset in range(0, len(todo), PROOF_CHUNK):
-            before = file_signature(adapter, shards)
-            read = {r['conversation_id']: self._text_tail(adapter, r['source_username'], tables[r['conversation_id']])
-                    for r in todo[offset:offset + PROOF_CHUNK]}
-            starts = self._window_starts(adapter, {found: (tables[found], bound) for found, (_, _, bound) in read.items()})
-            sums = self._window_sums(adapter, {found: (tables[found], starts[found]) for found in starts})
-            quiet = file_signature(adapter, shards) == before
-            for found, (bubbles, others, _) in read.items():
-                parts[found] = (names[found], starts.get(found), sums.get(found) if quiet else None, (bubbles, others), now)
+        parts |= read([r for r in people['records'] if r['conversation_id'] not in parts], tables, names)
         self._caches['text_tail_parts'] = parts
         tails = {found: part[3] for found, part in parts.items()}
-        self._caches['text_tails'] = (key, tails)
+        self._caches['text_tails'] = (key, tails, min((part[4] for part in parts.values()), default=now))
         return tails
 
     @staticmethod
@@ -1539,18 +1629,21 @@ class LiveRepository:
     def _text_tail(adapter, username, tables):
         """(bubbles, others, bound) of one conversation's tables.
 
-        bubbles is ((position, is a text message, texts), ...) of the newest PROOF_TAIL messages that show as a
-        bubble, where position counts from the newest, which is 0, and texts holds what the message has as text,
-        whatever its type, and then the text that a reply quotes. others holds the texts of the messages that are
-        no bubble and not older than the oldest of those bubble messages, from at most PROOF_OTHERS of them. bound
-        is the create_time of that oldest bubble message, or None when fewer than PROOF_TAIL bubble messages exist
-        or it has no valid time: both parts come only from rows with a create_time of at least bound.
+        bubbles is ((position, is a text message, texts), ...) of the newest PROOF_TAIL text messages
+        (PROOF_TEXT_SQL), newest first, where position is the place of the message among the newest PROOF_NEAR rows
+        that are likely to show as a bubble (PROOF_SHOWN_SQL; 0 is the newest, PROOF_NEAR means not among them),
+        and texts holds the text of the message; for a row that the decoder gives no text for, texts holds what its payload stores (stored_texts).
+        others holds the texts of the rows of every other type that are not older than the oldest of those text
+        messages, from at most the newest PROOF_OTHERS of them: what the decoder gives as text, the text that a
+        reply quotes, and what the payload stores. bound is the create_time of that oldest text message, or None
+        when fewer than PROOF_TAIL text messages exist or it has no valid time: both parts come only from rows with
+        a create_time of at least bound.
         """
         def newest(type_sql, most, lower=None):
             keys = []
             for schema, table in tables:
                 stream = adapter.message_keys(schema, table, descending=True, lower=lower, type_sql=type_sql,
-                                              batch_size=most)
+                                              batch_size=min(most, 200))
                 for count, (sort, local_id) in enumerate(stream):
                     if count >= most:
                         break
@@ -1576,17 +1669,36 @@ class LiveRepository:
             texts += [text.split(':\n', 1)[1] for text in texts if ':\n' in text and text.split(':\n', 1)[1]]
             return tuple(texts)
 
-        keys = newest(PROOF_BUBBLE_SQL, PROOF_TAIL)
-        bubbles = []
-        for position, message in enumerate(decoded(keys)):
+        def stored(keys):
+            found = {}
+            for schema, table in {(key[2].relative_path, key[3]): (key[2], key[3]) for key in keys}.values():
+                ids = [key[1] for key in keys if key[2].relative_path == schema.relative_path and key[3] == table]
+                for local_id, data in adapter.payloads_at(schema, table, ids).items():
+                    found[(schema.relative_path, table, local_id)] = stored_texts(data)
+            return [found.get((key[2].relative_path, key[3], key[1]), ()) for key in keys]
+
+        keys = newest(PROOF_TEXT_SQL, PROOF_TAIL)
+        rows = []
+        for key, message in zip(keys, decoded(keys)):
             is_text = message is not None and message.type == 'text' and isinstance(message.text, str) and bool(message.text)
-            bubbles.append((position, is_text, texts_of(message)))
-        # With fewer bubble messages than PROOF_TAIL, or an oldest one without a valid time, no time bounds the others.
+            rows.append((key, is_text, texts_of(message)))
+        # A counted row that the decoder gives no text for (a NUL, bytes that are not UTF-8, a subtype) still shows.
+        unclear = [key for key, is_text, _ in rows if not is_text]
+        extra = dict(zip(((key[2].relative_path, key[3], key[1]) for key in unclear), stored(unclear)))
+        # The first number is the place of the row among the newest PROOF_NEAR rows that are likely to show as a
+        # bubble (0 is the newest), and PROOF_NEAR for a row that is not among them.
+        near = {(key[2].relative_path, key[3], key[1]): place for place, key in enumerate(newest(PROOF_SHOWN_SQL, PROOF_NEAR))}
+        bubbles = tuple((near.get((key[2].relative_path, key[3], key[1]), PROOF_NEAR), is_text,
+                         texts + extra.get((key[2].relative_path, key[3], key[1]), ()))
+                        for key, is_text, texts in rows)
+        # With fewer text messages than PROOF_TAIL, or an oldest one without a valid time, no time bounds the others.
         oldest = keys[-1][0] if len(keys) == PROOF_TAIL and keys[-1][0] != NO_TIME else None
         others = []
-        for message in decoded(newest(PROOF_OTHER_SQL, PROOF_OTHERS, oldest)):
+        other_keys = newest(PROOF_OTHER_SQL, PROOF_OTHERS, oldest)
+        for message, texts in zip(decoded(other_keys), stored(other_keys)):
             others.extend(texts_of(message))
-        return tuple(bubbles), tuple(dict.fromkeys(others)), oldest
+            others.extend(texts)
+        return bubbles, tuple(dict.fromkeys(others)), oldest
 
     # ---- Moments (search/moments.py) ----------------------------------------------------------------------------
 

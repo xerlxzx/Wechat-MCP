@@ -6,6 +6,8 @@ tests/integration/test_send_recipient_independent.py: "Dana Quill" and "Érin Va
 "Fictional group" (its only text is "Known message", under three newer messages of other types).
 """
 import hashlib
+import html
+import time
 
 import pytest
 
@@ -15,7 +17,8 @@ from tests.support.errors import tool_error
 from tests.support.golden import COLUMNS, FILE_TYPE, TABLE_SQL
 from tests.unit.test_send import code
 from wechat_bridge.search.live import (
-    PROOF_MAX_CHARACTERS, PROOF_MAX_TEXTS, PROOF_MIN_CHARACTERS, PROOF_NEAR, PROOF_TAIL, LiveRepository)
+    PROOF_MAX_CHARACTERS, PROOF_MAX_TEXTS, PROOF_MIN_CHARACTERS, PROOF_NEAR, PROOF_OTHERS, PROOF_TAIL, LiveRepository,
+    stored_texts)
 
 IMAGE = (3, '<msg><img /></msg>')
 ROWIDS = iter(range(1000, 10 ** 6))   # above every row of the base account
@@ -219,10 +222,14 @@ PAT = ((62 << 32) | 49, '<msg><appmsg><title>A pat</title><type>62</type></appms
 UNKNOWN = (99, 'a type that this version does not know')
 
 
-@pytest.mark.parametrize('filler', [NOTICE, PAT, UNKNOWN])
+CALL = (50, '<voipmsg type="VoIPBubbleMsg"><VoIPBubbleMsg><msg>A call</msg></VoIPBubbleMsg></voipmsg>')
+
+
+@pytest.mark.parametrize('filler', [NOTICE, PAT, UNKNOWN, IMAGE, CALL, (FILE_TYPE, '<msg><appmsg><type>6</type><title>a.txt</title></appmsg></msg>')])
 def test_notices_in_another_chat_do_not_push_a_text_out_of_the_comparison(world, live, filler):
     """A notice shows as a line between the bubbles, so a text under many notices can still be the newest bubble
-    on the screen of the other chat. Such messages do not count toward the 40."""
+    on the screen of the other chat. The bridge does not rely on how WeChat shows a message of any other type
+    either: only text messages count toward the 40."""
     add_chat(world, 'fictional-frank', 'Frank Moss', ['shared text'])
     add_chat(world, 'fictional-gail', 'Gail Reed', ['shared text'] + [filler] * (PROOF_TAIL + 25))
     found = proofs(live)
@@ -256,8 +263,11 @@ def test_after_a_new_message_only_the_chat_that_got_it_is_read_again(world, live
     assert len(read) == 2 and read.count('fictional-frank') == 1         # the chat with the new message, and the asked chat
     del read[:]
     second = proofs(live)
-    assert read == []
+    # An answer that was kept by its checksum is read again when its own chat is asked for: each of them once.
+    assert len(read) == len(first) - 2 and len(set(read)) == len(read) and 'fictional-frank' not in read
     assert second[DANA] == () and second['Frank Moss'] == ('and one more', 'hello there') and second[ERIN] == first[ERIN]
+    del read[:]
+    assert proofs(live) == second and read == []                         # and then nothing is read again
 
 
 def test_the_text_of_a_notice_in_another_chat_is_no_proof(world, live):
@@ -427,3 +437,158 @@ def test_a_range_that_starts_at_row_zero_is_a_range():
     wanted = {'two-tables': (((schema, 'empty'), (schema, 'full')), 1700000000), 'short': (((schema, 'full'),), None),
               'unread-table': (((schema, 'full'), (schema, 'missing')), 1700000000)}
     assert LiveRepository._window_starts(adapter, wanted) == {'two-tables': (0, 7), 'short': (None,)}
+
+
+P = 'a line that two chats could show'
+OTHER_FORMS = {
+    'link title': ((5 << 32) | 49, f'<msg><appmsg><type>5</type><title>{P}</title><url>https://example.invalid/</url></appmsg></msg>'),
+    'mini program title': ((33 << 32) | 49, f'<msg><appmsg><type>33</type><title><![CDATA[{P}]]></title></appmsg></msg>'),
+    'chat record description': ((19 << 32) | 49, f'<msg><appmsg><type>19</type><title>Chat history</title><des>{P}</des></appmsg></msg>'),
+    'card name': (42, f'<msg username="fictional-card" nickname="{P}" />'),
+    'location label': (48, f'<msg><location x="1" y="2" label="{P}" /></msg>'),
+    'text node with white space': ((5 << 32) | 49, f'<msg><appmsg><title>\n   {P}\n  </title></appmsg></msg>'),
+    'whole content of an unknown type': (99, P),
+    'text message with a subtype': ((1 << 32) | 1, P),
+    'group form of an unknown type': (99, f'fictional-sender:\n{P}'),
+    'title in escaped markup': ((19 << 32) | 49, f'<msg><appmsg><recorditem>&lt;info&gt;&lt;title&gt;{P}&lt;/title&gt;&lt;/info&gt;</recorditem></appmsg></msg>'),
+    'title in markup that is escaped twice': ((19 << 32) | 49, f'<msg><a>&amp;lt;title&amp;gt;{P}&amp;lt;/title&amp;gt;</a></msg>'),
+    'title in the markup of a CDATA section': ((19 << 32) | 49, f'<msg><appmsg><recorditem><![CDATA[<info><title>{P}</title></info>]]></recorditem></appmsg></msg>'),
+    'escaped CDATA in escaped markup': ((19 << 32) | 49, f'<msg><a>&lt;b&gt;&lt;![CDATA[&lt;c n=&quot;{P}&quot;/&gt;]]&gt;&lt;/b&gt;</a></msg>'),
+    'entity in a title': ((5 << 32) | 49, '<msg><appmsg><title>' + P.replace('two', '&#116;wo') + '</title></appmsg></msg>'),
+}
+GREATER = 'a line where 5 > 3 holds'
+
+
+@pytest.mark.parametrize('form', sorted(OTHER_FORMS))
+def test_a_text_that_another_chat_stores_in_a_message_of_another_type_is_no_proof(world, live, form):
+    """The other chat could show the words as the label of a link, a card or a location, and a member of that chat
+    chooses such a label. Every text that the row stores counts against a proof."""
+    add_chat(world, 'fictional-frank', 'Frank Moss', [P, 'kept'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', [OTHER_FORMS[form]])
+    assert proofs(live)['Frank Moss'] == ('kept',)
+
+
+@pytest.mark.parametrize('content', [f"'{P}'||char(0)", "X'" + (P.encode() + b'\xff').hex() + "'", "X'" + (b'\xff' + P.encode()).hex() + "'",
+                                     "'&lt;" + P + "'"])
+def test_a_text_message_that_the_decoder_refuses_still_counts_against_a_proof(world, live, content):
+    """A text row with a NUL or with bytes that are not UTF-8 gives the decoder no text. The chat still shows it."""
+    add_chat(world, 'fictional-frank', 'Frank Moss', [P, 'kept'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['placeholder'])
+    table = 'Msg_' + hashlib.md5(b'fictional-gail').hexdigest()
+    write_sql(world, 'message/message_0.db', f"UPDATE {table} SET message_content={content} WHERE local_id=1")
+    expected = ('kept',) if 'lt;' not in content else ('kept', P)        # "<" and the words are another text
+    assert proofs(live)['Frank Moss'] == expected
+
+
+def test_a_label_with_a_greater_than_sign_counts_against_a_proof(world, live):
+    add_chat(world, 'fictional-frank', 'Frank Moss', [GREATER, 'kept'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', [((5 << 32) | 49, f'<msg><appmsg><title>{GREATER}</title></appmsg></msg>')])
+    assert proofs(live)['Frank Moss'] == ('kept',)
+
+
+def test_a_text_message_that_the_decoder_refuses_is_no_proof_itself(world, live):
+    """The proof text is what the chat shows for a text message. For a row that the decoder refuses, the bridge does
+    not know the exact text on the screen, so the row gives no proof text."""
+    add_chat(world, 'fictional-frank', 'Frank Moss', ['kept', 'placeholder'])
+    table = 'Msg_' + hashlib.md5(b'fictional-frank').hexdigest()
+    write_sql(world, 'message/message_0.db', f"UPDATE {table} SET message_content='Only Frank has this'||char(0) WHERE local_id=2")
+    assert proofs(live)['Frank Moss'] == ('kept',)
+
+
+@pytest.mark.parametrize('payload', [b'<![CDATA[' * 110_000, b'>' * 1_000_000, b'="' * 500_000 + b'x', b"='" * 500_000, b'<a>' * 330_000,
+                                     b'&lt;' * 250_000, b'&amp;' * 200_000, b'<a b="' + b'&lt;c d=&quot;' * 70_000, b'x:\n' * 330_000])
+def test_a_large_payload_is_read_in_a_bounded_time(payload):
+    """A member of a chat chooses the payload. About 1 MB of it must not hold the read for long."""
+    started = time.monotonic()
+    stored_texts(payload)
+    assert time.monotonic() - started < 30
+
+
+def test_what_a_payload_gives_as_texts():
+    assert stored_texts(None) == () and stored_texts(b'') == () and stored_texts(b'abc') == ()
+    found = stored_texts(b'<msg a="first value" b=\'second value\'><t> padded text </t><c><![CDATA[inside <b> cdata]]></c>'
+                         b'<e>fish &amp; chips</e></msg>')
+    for text in ('first value', 'second value', ' padded text ', 'padded text', 'inside <b> cdata', 'fish &amp; chips', 'fish & chips'):
+        assert text in found, text
+    assert 'sender-name:\nthe words' in stored_texts(b'sender-name:\nthe words') and 'the words' in stored_texts(b'sender-name:\nthe words')
+    assert 'word\ufffd one' in stored_texts(b'word\xff one') and 'word one' in stored_texts(b'word\xff one')
+    assert stored_texts(b'x' * (PROOF_MAX_CHARACTERS + 1)) == () and len(stored_texts(b'x' * PROOF_MAX_CHARACTERS)) == 1
+    assert 'one > two' in stored_texts(b'<t>one > two</t>') and 'one > two' in stored_texts(b'<t a="one > two"/>')
+    deep = b'<a>&lt;b&gt;&amp;lt;c&amp;gt;&amp;amp;lt;d&amp;amp;gt;third level&amp;amp;lt;/d&amp;amp;gt;&amp;lt;/c&amp;gt;&lt;/b&gt;</a>'
+    assert 'third level' in stored_texts(deep)
+    assert PROOF_OTHERS == 1000      # the number that the documents give
+    assert 'text after it' in stored_texts(b'<a b="x > y">text after it</a>')
+
+
+def test_known_limit_how_deep_markup_inside_a_text_is_read():
+    """Known limit: a text inside markup that is escaped more than 4 times over is not read."""
+    def nested(times):
+        inner = '<t>the inner words</t>'
+        for _ in range(times):
+            inner = '<w>' + html.escape(inner) + '</w>'
+        return inner.encode()
+    assert ['the inner words' in stored_texts(nested(times)) for times in range(7)] == [True] * 5 + [False] * 2
+
+
+@pytest.mark.parametrize('newer, expected', [(PROOF_OTHERS - 1, ('kept',)), (PROOF_OTHERS, ('kept', P))])
+def test_known_limit_the_number_of_rows_of_another_type_that_one_chat_gives(world, live, newer, expected):
+    """Known limit: of the rows that are no text message, only the newest PROOF_OTHERS of one chat are compared."""
+    add_chat(world, 'fictional-frank', 'Frank Moss', [P, 'kept'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', [OTHER_FORMS['link title']] + [NOTICE] * newer)
+    assert proofs(live)['Frank Moss'] == expected
+
+
+def test_the_asked_chat_is_read_again_when_its_answer_was_a_kept_one(world, live):
+    """Gail's text changes in place to a text of the same length. A call for Frank keeps Gail's old answer, as the
+    stated limit says. A call for Gail herself must not: her proof is what her chat shows now."""
+    add_chat(world, 'fictional-frank', 'Frank Moss', ['Only Frank has this'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['aaaa own text'])
+    ids = {c['display_name']: c['conversation_id'] for c in live.directory()[0]}
+    assert live.proof_texts(ids['Gail Reed']) == ('aaaa own text',)
+    table = 'Msg_' + hashlib.md5(b'fictional-gail').hexdigest()
+    write_sql(world, 'message/message_0.db', f"UPDATE {table} SET message_content='bbbb own text' WHERE local_id=1")
+    assert live.proof_texts(ids['Frank Moss']) == ('Only Frank has this',)
+    assert live.proof_texts(ids['Gail Reed']) == ('bbbb own text',)
+
+
+def test_an_old_answer_is_read_again_without_any_later_write(world, live, monkeypatch):
+    """The 10 minutes also end an answer that no later write would end."""
+    import time
+    import wechat_bridge.search.live as live_module
+    add_chat(world, 'fictional-frank', 'Frank Moss', ['shared text'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['same length', 'bbbb'])
+    frank = next(c['conversation_id'] for c in live.directory()[0] if c['display_name'] == 'Frank Moss')
+    assert live.proof_texts(frank) == ('shared text',)
+    start = time.monotonic()
+    table = 'Msg_' + hashlib.md5(b'fictional-gail').hexdigest()
+    write_sql(world, 'message/message_0.db', f"UPDATE {table} SET message_content='shared text' WHERE local_id=1")
+    assert live.proof_texts(frank) == ('shared text',)          # the stated limit: kept by its checksum
+    monkeypatch.setattr(live_module.time, 'monotonic', lambda: start + live_module.PROOF_KEEP_SECONDS - 2)
+    assert live.proof_texts(frank) == ('shared text',)
+    monkeypatch.setattr(live_module.time, 'monotonic', lambda: start + live_module.PROOF_KEEP_SECONDS + 2)
+    assert live.proof_texts(frank) == ()
+
+
+def test_a_message_file_that_is_replaced_is_read_again(world, live):
+    """The file of the message tables is replaced by a copy in which a compared text has another content of the
+    same length. The rows give the same checksum, but they are the rows of another file."""
+    import os
+    import shutil
+    from tests.integration.test_send_recipient_independent import storage
+    from tests.support.encrypted import Engine
+    add_chat(world, 'fictional-frank', 'Frank Moss', ['shared text'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['same length', 'bbbb'])
+    frank = next(c['conversation_id'] for c in live.directory()[0] if c['display_name'] == 'Frank Moss')
+    assert live.proof_texts(frank) == ('shared text',)
+    database = storage(world) / 'message/message_0.db'
+    copy = database.with_name('copy.db')
+    for suffix in ('', '-wal', '-shm'):
+        if os.path.exists(str(database) + suffix):
+            shutil.copy2(str(database) + suffix, str(copy) + suffix)
+    table = 'Msg_' + hashlib.md5(b'fictional-gail').hexdigest()
+    with Engine(copy) as writer:
+        writer.run(f"UPDATE {table} SET message_content='shared text' WHERE local_id=1")
+    for suffix in ('', '-wal', '-shm'):
+        if os.path.exists(str(copy) + suffix):
+            os.replace(str(copy) + suffix, str(database) + suffix)
+    assert live.proof_texts(frank) == ()

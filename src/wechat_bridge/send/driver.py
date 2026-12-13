@@ -28,6 +28,7 @@ class WindowState:
     composer_text: str | None = None    # draft in the input box
     send_enabled: bool | None = None    # whether the Send control is active
     bubbles: tuple[str, ...] = ()       # visible message bubble texts, oldest first
+    bubble_count: int | None = None     # visible bubbles with or without a text; None: every bubble is in `bubbles`
 
 
 class UiDriver(Protocol):

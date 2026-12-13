@@ -26,6 +26,9 @@ class Fake:
         self.bubbles = ['older']; self.calls = []; self.send_enabled = True; self.pid = pid; self.pids = []
         self.fail_after_click = False; self.open_title = open_title; self.set_ignored = False; self.press_error = None
         self.proofs = []
+        self.scrolled = None      # the bubbles that show while the chat is scrolled up; None: the chat is at its end
+        self.scroll_error = None  # the helper could not wheel the chat to its end
+        self.untitled = 0         # bubbles without a text (an image), which count toward the 40
 
     def wechat_pid(self):
         self.calls.append('pid')
@@ -35,15 +38,22 @@ class Fake:
         self.pids.append(pid); self.calls.append('activate')
     def open_chat(self, pid, name, kind):
         self.pids.append(pid); self.calls.append('open'); self.title = self.open_title or name
+        if self._is(name, kind):   # like the helper: the named chat is wheeled to its end, another chat is left alone
+            if self.scroll_error:
+                raise self.scroll_error
+            self.scrolled = None
+    def _visible(self):
+        return self.bubbles if self.scrolled is None else self.scrolled
     def state(self, pid):
         self.pids.append(pid)
-        return WindowState(self.title, self.count, self.composer, self.send_enabled if self.composer else False, tuple(self.bubbles))
+        return WindowState(self.title, self.count, self.composer, self.send_enabled if self.composer else False,
+                           tuple(self._visible()), len(self._visible()) + self.untitled)
     def _is(self, name, kind):
         """Like the helper: the title is the name, and a count label shows exactly for a group."""
         return self.title == name and (self.count is not None) == (kind == 'group')
     def _shows(self, proof):
         """Like the helper: a bubble equals a proof text, and the window shows no more than 40 bubbles."""
-        return len(self.bubbles) <= 40 and any(bubble in proof for bubble in self.bubbles)
+        return len(self._visible()) + self.untitled <= 40 and any(bubble in proof for bubble in self._visible())
     def set_composer(self, pid, name, kind, text, proof):
         self.calls.append('set:' + text); self.proofs.append(proof)
         if self._is(name, kind) and not self._shows(proof):

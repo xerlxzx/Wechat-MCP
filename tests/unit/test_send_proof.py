@@ -154,6 +154,68 @@ def test_a_window_that_shows_more_bubbles_than_the_databases_compare_proves_noth
     assert sender.send(CONV, 'Alice', 'hello')['state'] == 'sent'
 
 
+def test_bubbles_without_a_text_count_toward_the_limit(tmp_path):
+    """An image is a bubble with no text. 2 texts among 41 bubbles are still 41 bubbles."""
+    assert not shows_proof(WindowState('Alice', None, '', False, (MINE, 'x'), PROOF_MAX_BUBBLES + 1), (MINE,))
+    assert shows_proof(WindowState('Alice', None, '', False, (MINE, 'x'), PROOF_MAX_BUBBLES), (MINE,))
+    driver = Fake(); driver.bubbles = [MINE]; driver.untitled = PROOF_MAX_BUBBLES
+    sender, driver, _, _ = build(tmp_path, driver, proof=(MINE,))
+    assert code(lambda: sender.send(CONV, 'Alice', 'hello')) == 'refused_chat_unverified'
+    assert driver.calls == OPENED and driver.composer == ''
+
+
+def test_the_driver_gives_the_bubble_count_of_the_helper_and_no_bubble_without_one():
+    from wechat_bridge.send.macos import MacDriver
+    driver = MacDriver.__new__(MacDriver)
+    reply = {}
+    driver._call = lambda command, request: {'state': reply}
+    reply.update(title='Alice', bubbles=[MINE, 'x'], bubble_count=5)
+    assert driver.state(1).bubbles == (MINE, 'x') and driver.state(1).bubble_count == 5
+    for count in (None, '5', True, 1, -1):
+        reply['bubble_count'] = count
+        assert driver.state(1).bubbles == () and not shows_proof(driver.state(1), (MINE,)), count
+
+
+def test_a_chat_that_was_left_scrolled_up_at_an_old_text_is_wheeled_to_its_end_before_the_check(tmp_path):
+    """A chat with the same title was left scrolled up, at an old message that equals the proof text. The step
+    that opens a chat wheels it to its end. There it shows its own newest messages, and the check refuses."""
+    driver = Fake(); driver.bubbles = ['a line of some other chat']; driver.scrolled = [MINE]
+    sender, driver, _, _ = build(tmp_path, driver, proof=(MINE,))
+    assert code(lambda: sender.send(CONV, 'Alice', 'hello')) == 'refused_chat_unverified'
+    assert driver.calls == OPENED and driver.composer == '' and driver.bubbles == ['a line of some other chat']
+
+
+def test_the_named_chat_that_was_left_scrolled_up_gets_the_message(tmp_path):
+    driver = Fake(); driver.bubbles = [MINE]; driver.scrolled = ['an old line of this chat']
+    sender, driver, _, _ = build(tmp_path, driver, proof=(MINE,))
+    assert sender.send(CONV, 'Alice', 'hello')['state'] == 'sent' and driver.bubbles == [MINE, 'hello']
+
+
+def test_a_chat_that_cannot_be_wheeled_to_its_end_gets_nothing(tmp_path):
+    from wechat_bridge.send.driver import UiError
+    driver = Fake(); driver.bubbles = [MINE]; driver.scroll_error = UiError('chat_unverified')
+    sender, driver, log, _ = build(tmp_path, driver, proof=(MINE,))
+    assert code(lambda: sender.send(CONV, 'Alice', 'hello')) == 'refused_chat_unverified'
+    assert driver.calls == OPENED and driver.composer == '' and log.blocks() == {}
+
+
+def test_the_helper_wheels_the_named_chat_to_its_end_on_both_ways_to_open_it():
+    """The helper is Swift, which these tests do not run. They hold the lines that make the open step wheel the
+    chat to its end: when the chat is already open, and after the click on its row."""
+    from pathlib import Path
+    import wechat_bridge.send.sender as sender_module
+    source = (Path(sender_module.__file__).parent / 'wechat_ui.swift').read_text(encoding='utf-8')
+    assert 'if chatIs(chatState(w)), matches(rows()).count <= 1 { scrollToEnd(); out(["ok": true]) }' in source
+    assert 'if chatIs(chatState(w)) { scrollToEnd() }\n            out(["ok": true])' in source
+    assert source.count('out(["ok": true])') == source.count('scrollToEnd()') - 1 + 4     # every ok of open comes after a scroll
+    body = source[source.index('    func scrollToEnd() {'):source.index('    if chatIs(chatState(w)), matches(rows()).count <= 1 {')]
+    for line in ('guard var last = shown() else { fail("chat_unverified") }', 'guard let l = messageList(), let f = frameOf(l) else { fail("chat_unverified") }',
+                 'moveMouse(p, within: l); usleep(40_000)', 'guardPoint(p, within: l)', 'wheel1: -30', 'usleep(250_000)',
+                 'guard let now = shown() else { fail("chat_unverified") }', 'still = now == last ? still + 1 : 0', 'if still >= 3 { return }'):
+        assert line in body, line
+    assert body.rstrip().endswith('fail("chat_unverified")\n    }')
+
+
 def test_the_bubble_limit_is_the_number_of_messages_that_the_databases_compare():
     import re
     from pathlib import Path

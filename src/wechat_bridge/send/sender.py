@@ -117,8 +117,9 @@ def title_matches(state: WindowState, name: str, kind: str) -> bool:
 
 def shows_proof(state: WindowState, proof: tuple) -> bool:
     """A visible bubble equals one of the proof texts, compared code point by code point like the helper, in a
-    window that shows no more than PROOF_MAX_BUBBLES bubbles."""
-    return len(state.bubbles) <= PROOF_MAX_BUBBLES and any(bubble in proof for bubble in state.bubbles)
+    window that shows no more than PROOF_MAX_BUBBLES bubbles, counted with the bubbles that have no text."""
+    shown = len(state.bubbles) if state.bubble_count is None else state.bubble_count
+    return shown <= PROOF_MAX_BUBBLES and any(bubble in proof for bubble in state.bubbles)
 
 
 @dataclass(frozen=True)

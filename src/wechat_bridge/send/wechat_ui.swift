@@ -184,7 +184,32 @@ case "open":
     // The chat list must already show. The helper never presses a tab or other control it cannot identify, so
     // it does not switch tabs to find the list: the user opens the Chats tab.
     guard list() != nil else { fail("chat_list_not_showing") }
-    if chatIs(chatState(w)), matches(rows()).count <= 1 { out(["ok": true]) }
+    // The window gives no scroll position, and a chat that is scrolled up shows old messages, which the proof check
+    // does not cover. So the message list is wheeled down until three steps in a row change nothing that it shows:
+    // the chat is then at its end. Each step waits for the list to draw. A missing list, a covered list or a list
+    // that keeps changing ends the command with chat_unverified, and nothing is written.
+    func messageList() -> AXUIElement? { findFresh(w) { ident($0) == "chat_message_list" } }
+    func shown() -> String? {
+        messageList().map { l in children(l).map { ident($0) + "\u{1}" + (str($0, kAXTitleAttribute) ?? "") }.joined(separator: "\u{2}") }
+    }
+    func scrollToEnd() {
+        guard var last = shown() else { fail("chat_unverified") }
+        var still = 0
+        for _ in 0..<60 {   // at most about 20 seconds, inside the time that the driver gives this command
+            guard let l = messageList(), let f = frameOf(l) else { fail("chat_unverified") }
+            let p = CGPoint(x: f.midX, y: f.midY)
+            moveMouse(p, within: l); usleep(40_000)
+            guardPoint(p, within: l)
+            CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -30, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
+            usleep(250_000)
+            guard let now = shown() else { fail("chat_unverified") }
+            still = now == last ? still + 1 : 0
+            last = now
+            if still >= 3 { return }
+        }
+        fail("chat_unverified")
+    }
+    if chatIs(chatState(w)), matches(rows()).count <= 1 { scrollToEnd(); out(["ok": true]) }
     func scroll(_ lines: Int32) {
         guard let l = list(), let f = frameOf(l) else { return }
         let p = CGPoint(x: f.midX, y: f.midY)
@@ -217,7 +242,14 @@ case "open":
     guard row() != nil else { diag("chat_not_in_list") }
     for _ in 0..<30 {   // bring the whole row inside the list, then click once
         guard let l = list(), let rw = row(), let lf = frameOf(l), let rf = frameOf(rw) else { diag("chat_not_in_list") }
-        if rf.minY >= lf.minY && rf.maxY <= lf.maxY && rf.width > 0 { mouseClick(rw); out(["ok": true]) }
+        if rf.minY >= lf.minY && rf.maxY <= lf.maxY && rf.width > 0 {
+            mouseClick(rw)
+            // The caller checks which chat the click opened. Only the named chat is scrolled; another chat is left
+            // as it is, and the caller refuses it.
+            for _ in 0..<20 { if chatIs(chatState(w)) { break }; usleep(100_000) }
+            if chatIs(chatState(w)) { scrollToEnd() }
+            out(["ok": true])
+        }
         scroll(rf.maxY > lf.maxY ? -1 : 1)
     }
     diag("row_not_visible")

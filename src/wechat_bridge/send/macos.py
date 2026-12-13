@@ -196,10 +196,12 @@ class MacDriver:
             value = state.get(key)
             return value if isinstance(value, str) else None
         send = state.get("send_enabled")
-        bubbles = state.get("bubbles")
+        bubbles = tuple(b for b in state["bubbles"] if isinstance(b, str)) if isinstance(state.get("bubbles"), list) else ()
+        count = state.get("bubble_count")
+        if type(count) is not int or count < len(bubbles):
+            bubbles, count = (), None   # without a usable count the window rule cannot be checked: no bubble proves the chat
         return WindowState(title=text("title"), count_label=text("count_label"), composer_text=text("composer_text"),
-                           send_enabled=send if isinstance(send, bool) else None,
-                           bubbles=tuple(b for b in bubbles if isinstance(b, str)) if isinstance(bubbles, list) else ())
+                           send_enabled=send if isinstance(send, bool) else None, bubbles=bubbles, bubble_count=count)
 
     def set_composer(self, pid: int, name: str, kind: str, text: str, proof: tuple) -> None:
         self._call("set_composer", self._request(pid, name, kind, text, proof))
