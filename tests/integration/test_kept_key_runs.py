@@ -275,3 +275,90 @@ def test_a_run_read_again_is_kept_over_a_run_made_after_it(tmp_path, monkeypatch
             raise AssertionError("no run was dropped")
         # The run made second and not read since goes first; the run read again stays.
         assert streams[0] in adapter._runs and streams[1] not in adapter._runs
+
+
+def test_a_later_oldest_first_page_reads_the_run_of_the_first_page(tmp_path, monkeypatch):
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    chat = conversation(repository, "group")
+    statements = key_statements(monkeypatch)
+    counts, cursor = [], None
+    for _ in range(4):
+        before = len(statements)
+        result = repository.get_messages(chat, limit=1, cursor=cursor)
+        counts.append(len(statements) - before)
+        cursor = result["next_cursor"]
+        assert cursor is not None
+    assert counts[0] > 0 and counts[1:] == [0, 0, 0]
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+@pytest.mark.parametrize("only", [None, "type", "sender"])
+def test_oldest_first_walks_with_kept_runs_equal_walks_without_them(tmp_path, monkeypatch, only, limit):
+    from wechat_bridge.adapters import wechat_4_1
+    from wechat_bridge.search.live import LiveRepository
+    # Small runs, so a walk extends runs, cuts them at the front and starts new ones.
+    monkeypatch.setattr(wechat_4_1, "KEY_RUN_LIMITS", (3, 4))
+    monkeypatch.setattr(wechat_4_1, "MAX_RUN_KEYS", 6)
+    cfg, repository = live_case(tmp_path, monkeypatch)
+    chat = conversation(repository, "group")
+    # Rows without a valid time (NULL, text, out of range) and runs of equal times, so pages cut inside a tie.
+    write(cfg, "message/message_0.db", f"INSERT INTO {TABLE}({COLUMNS}) VALUES"
+          "(81,2081,1,1,NULL,'no time',0),(82,2082,1,1,'1700000001','text time',0),(83,2083,1,1,99999999999999,'far',0),"
+          + ",".join(f"({84 + n},{2084 + n},1,{1 + n % 2},1700000100,'tie {n}',0)" for n in range(7)))
+    filters = {}
+    if only == "type":
+        filters["type"] = "text"
+    elif only == "sender":
+        filters["sender_id"] = next(i["sender_id"] for i in repository.get_messages(chat, limit=50)["items"] if i.get("sender_id"))
+    warm, _ = pages(repository.get_messages, chat, limit=limit, **filters)
+    cold, cursor = [], None
+    while True:  # a new repository for each page keeps no run between pages
+        result = LiveRepository(cfg, adapter_factory=factory).get_messages(chat, limit=limit, cursor=cursor, **filters)
+        cold += result["items"]
+        if (cursor := result["next_cursor"]) is None:
+            break
+    assert len(cold) > 4 and without_times(warm) == without_times(cold)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_ascending_reads_from_a_start_give_the_keys_of_a_fresh_read_after_a_read_from_the_beginning(tmp_path, monkeypatch, seed):
+    from wechat_bridge.adapters import wechat_4_1
+    from wechat_bridge.adapters.wechat_4_1 import NO_TIME, open_adapter
+    monkeypatch.setattr(wechat_4_1, "KEY_RUN_LIMITS", (5, 40))
+    monkeypatch.setattr(wechat_4_1, "MAX_RUN_KEYS", 60)
+    rng = random.Random(seed)
+    rows = [(n, rng.choice([None, "abc", 1700000005.5, 1700000000 + rng.randrange(30)])) for n in range(-5, 120)]
+    cfg = account_case(tmp_path, changes={"message/message_0.db": insert_sql(rows)})
+    path = cfg.account_root / "db_storage/message/message_0.db"
+    with Engine(path) as writer:
+        writer.run("PRAGMA journal_mode=WAL")
+    kept = open_adapter(cfg, build="270102")
+    schema, table = kept.message_tables(CHAT)[0]
+    starts = [1700000000 + d for d in (-1, 0, 7, 15, 29, 30)] + [NO_TIME + 1]
+    for step in range(30):
+        arguments = {"batch_size": rng.choice([1, 3, 200])}
+        if rng.random() < 0.3:
+            arguments["type_sql"] = "local_type=1"
+        list(zip(range(rng.randrange(150)), kept.message_keys(schema, table, **arguments)))  # a first page keeps its run
+        if rng.random() < 0.15:  # a commit between the two reads: the kept run must not serve the second
+            with Engine(path) as writer:
+                writer.run(insert_sql([(200 + step, rng.choice([None, 1700000000 + rng.randrange(30)]))]))
+        arguments["start"] = rng.choice(starts)
+        if rng.random() < 0.2:  # a bounded read has keys the ascending run does not order the same way
+            arguments["lower"] = 1700000000 + rng.randrange(30)
+        expected = fresh_keys(cfg, schema, table, arguments)
+        cut = rng.randrange(len(expected) + 1)
+        assert [key for _, key in zip(range(cut), kept.message_keys(schema, table, **arguments))] == expected[:cut], (step, arguments)
+    kept.close()
+
+
+def test_a_reopened_connection_never_serves_an_ascending_run_of_the_closed_one_to_a_read_from_a_start(tmp_path, monkeypatch):
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    cfg = account_case(tmp_path, changes={"message/message_0.db": insert_sql(message_rows())})
+    with open_adapter(cfg, build="270102") as adapter:
+        schema, table = adapter.message_tables(CHAT)[0]
+        assert list(adapter.message_keys(schema, table)) == fresh_keys(cfg, schema, table, {})
+        adapter._readers[schema.relative_path].close()
+        write(cfg, "message/message_0.db", insert_sql([(7000, 1700000100), (7001, None)]))
+        start = {"start": 1700000000}
+        assert list(adapter.message_keys(schema, table, **start)) == fresh_keys(cfg, schema, table, start)
