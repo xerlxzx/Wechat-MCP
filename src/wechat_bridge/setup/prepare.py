@@ -10,6 +10,7 @@ import uuid
 from ..core.config import Config, ensure_private_dir, read_private_json, write_private_json
 from ..core.errors import BridgeError
 from ..source.discovery import Inventory
+from ..source.native import load_native
 from ..source.release import SUPPORTED_RELEASES, read_installed_release
 
 # Builds on which setup capture is validated. Their version strings come from
@@ -84,7 +85,7 @@ def prepare_setup(config: Config, inventory: Inventory, *, backend=None,
 
     unvalidated_build is the owner's override for one setup on an unvalidated
     4.x build; the plan records it. Raises source_version_unavailable,
-    setup_build_unvalidated, unvalidated_build_mismatch or setup_prerequisites_missing.
+    setup_build_unvalidated, unvalidated_build_mismatch, setup_prerequisites_missing or sqlcipher_unavailable.
     """
     from .system import SystemBackend
     backend = backend or SystemBackend()
@@ -92,6 +93,9 @@ def prepare_setup(config: Config, inventory: Inventory, *, backend=None,
     ready = backend.preflight()
     if not ready.get("platform_ready") or not ready.get("lldb_ready"):
         raise BridgeError("setup_prerequisites_missing")
+    # A capture verifies each key by opening its database; without the library every key reads as
+    # unreadable, the capture ends partial_coverage and asks for another capture.
+    load_native(config.sqlcipher_library)
     signature = backend.signature(backend.app)
     plan_id = str(uuid.uuid4())
     parent = config.state_dir / "setup"; ensure_private_dir(parent)

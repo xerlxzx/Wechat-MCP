@@ -5,7 +5,7 @@ Moved out of cli.py so that mcp/ does not import the CLI. Imports core, source a
 import platform
 from pathlib import Path
 
-from .core.config import DEFAULT_LIBRARY
+from .core.config import DEFAULT_LIBRARY, load_config
 from .core.errors import BridgeError
 from .core.next_action import for_error, for_state
 from .setup.lock import active_plan
@@ -13,12 +13,22 @@ from .setup.prepare import setup_validated
 from .source import release
 
 
+def configured_library(state_dir: Path) -> Path:
+    """The SQLCipher library the bridge opens: the one config.json names, else the default."""
+    if (state_dir / "config.json").is_file():
+        try:
+            return load_config(state_dir).sqlcipher_library
+        except BridgeError:
+            pass
+    return DEFAULT_LIBRARY
+
+
 def doctor(state_dir: Path) -> dict:
     """Redacted environment summary: versions, library availability, whether config exists and any
     setup plan that still needs recovery (its plan ID only)."""
     pending, plan_id = active_plan(state_dir)
     result = {"python_version": platform.python_version(), "architecture": platform.machine(),
-              "sqlcipher_available": DEFAULT_LIBRARY.is_file(),
+              "sqlcipher_available": configured_library(state_dir).is_file(),
               "configured": (state_dir / "config.json").is_file(),
               "setup_recovery_required": pending, "setup_plan_id": plan_id}
     try:

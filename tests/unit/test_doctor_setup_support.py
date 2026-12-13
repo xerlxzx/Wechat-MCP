@@ -98,3 +98,18 @@ def test_doctor_and_setup_prepare_use_one_rule(tmp_path):
             assert error.code == "setup_build_unvalidated"
             accepted = False
         assert accepted == setup_validated(build, version)
+
+
+def test_doctor_checks_the_library_that_config_names(tmp_path, monkeypatch, capsys, source_root):
+    """A default library on disk does not make doctor say true when config.json names another, missing one."""
+    from wechat_bridge.cli import main
+    from wechat_bridge.core import config
+    from wechat_bridge.core.config import create_config
+    installed(tmp_path, monkeypatch, "270102", "4.1.15")
+    requirements_met(monkeypatch, tmp_path)
+    monkeypatch.setattr(config, "DEFAULT_LIBRARY", tmp_path / "gone/libsqlcipher.dylib")
+    state = tmp_path / "state"
+    create_config(state, source_root, sqlcipher_library=tmp_path / "gone/libsqlcipher.dylib")
+    assert main(["--state-dir", str(state), "doctor"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["sqlcipher_available"] is False and result["next_action"] == "install_requirements"

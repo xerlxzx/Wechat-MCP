@@ -142,3 +142,19 @@ def test_unrecovered_prior_plan_blocks_new_setup(tmp_path):
     with pytest.raises(BridgeError, match='setup_recovery_required'):
         run_capture(plan, backend=backend)
     assert not plan.copy_path.exists()
+
+
+def test_prepare_refuses_a_saved_library_that_does_not_load(tmp_path, monkeypatch):
+    """No key capture starts when its keys could not be verified: the capture would end partial_coverage."""
+    from wechat_bridge.core import config
+    from wechat_bridge.core.config import load_config, read_private_json, write_private_json
+    from wechat_bridge.core.errors import BridgeError
+    from wechat_bridge.setup.prepare import prepare_setup
+    cfg, inventory, _ = case(tmp_path)
+    path = cfg.state_dir / "config.json"
+    write_private_json(path, read_private_json(path) | {"sqlcipher_library": str(tmp_path / "gone/libsqlcipher.dylib")})
+    monkeypatch.setattr(config, "DEFAULT_LIBRARY", tmp_path / "also-gone/libsqlcipher.dylib")
+    backend = FakeBackend(tmp_path)
+    with pytest.raises(BridgeError, match="sqlcipher_unavailable"):
+        prepare_setup(load_config(cfg.state_dir), inventory, backend=backend)
+    assert not (cfg.state_dir / "setup").exists() or not any((cfg.state_dir / "setup").iterdir())
