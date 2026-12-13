@@ -96,10 +96,11 @@ that write the text and press Send did not.
   none. A chat with no message, or one whose newest 12 messages are
   all pictures, files, texts under 4 characters or texts that other chats
   hold too, cannot be sent to until it gets a text message of its own.
-  Notices and pats do not count toward the 12. The step that opens the chat
-  also scrolls it to its newest message with the mouse wheel, which adds
-  about 1 second to a send (1.1 to 1.3 seconds in a run on WeChat 4.2.1).
-  The rule
+  Notices and pats do not count toward the 12. The steps that open the
+  chat, write the text and press Send each scroll the chat to its newest
+  message with the mouse wheel first. One scroll took 1.1 to 1.3 seconds in
+  runs on WeChat 4.2.1, so a send takes about 3.5 seconds longer (an
+  estimate; no send was timed). The rule
   and its limits are in
   [docs/mcp.md](../docs/mcp.md#order-of-the-checks).
 

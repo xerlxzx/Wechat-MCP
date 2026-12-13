@@ -1204,9 +1204,14 @@ After that, the bridge checks in this order and stops at the first failure:
    When the named chat is open, the helper turns the mouse wheel over the
    message list until three steps in a row change nothing, so the chat
    shows its newest messages. A chat that was left scrolled up would show
-   old messages. In the helper run of 13 December 2026 this took 1.1 to
-   1.3 seconds for a chat that was at its end. If the list is covered or
-   does not stop changing, the send stops with `refused_chat_unverified`.
+   old messages. The steps that write the text and press Send do the same
+   again in their own run, right before they look for a proof text, so a
+   chat that WeChat shows late is also read at its end. In helper runs of
+   13 December 2026 one such scroll took 1.1 to 1.3 seconds for a chat that
+   was at its end, which makes about 3.5 seconds for a send (an estimate;
+   no send was timed). If the list does not stop changing within 24 wheel
+   steps, the send stops with `refused_chat_unverified`. A window that
+   covers the list stops it with `refused_target_obscured`.
    Then the window title must equal the name, the group or direct label must
    match the kind, and the message box must be empty. The helper and the
    bridge compare names and text code point by code point, with no Unicode
@@ -1214,13 +1219,15 @@ After that, the bridge checks in this order and stops at the first failure:
 9. The re-check of step 6 again. The open chat must show one of the
    conversation's proof texts as a message. The bridge reads the window for
    up to 2 seconds for it and otherwise returns `refused_chat_unverified`.
-   Then the helper checks chat, kind and a proof text itself, fills the
+   Then the helper scrolls the chat to its end, checks chat, kind and a
+   proof text itself, fills the
    message box, and the bridge reads it back: the window must still show
    this chat and this text. The bridge blocks the chat and writes the
    attempt to the send log. A refusal or an error in this step takes the
    text back out of the message box.
-10. The re-check of step 6 again, then the helper checks chat, kind, a proof
-    text and the text once more and clicks Send. A refusal at this point
+10. The re-check of step 6 again, then the helper scrolls the chat to its
+    end, checks chat, kind, a proof text and the text once more and clicks
+    Send. A refusal at this point
     takes the text back out of the message box, closes the attempt as
     refused and leaves no block. The text comes out only while the named
     chat is still the open chat. When the window changed to another chat,
@@ -1241,14 +1248,16 @@ type that is not older than those 40: an image, a file, a link, a card, a
 reply, a call, a notice, a pat. For such a message it compares the texts of
 4 to 500 characters that it finds in the stored row, for example the title
 of a link, the name on a card, the label of a location, the text that a
-reply quotes and the text of a notice. Only text messages count toward the
-40. A text message shows as a
-bubble, and the bridge does not rely on how WeChat shows any other type, so
-the comparison reaches at least as far back as the newest 40 bubbles of the
-other chat. A notice and a pat show as a line between the bubbles, so they
-do not count toward the 12 either. The bridge reads up to 6 proof texts from
-the databases and gives them to the helper. The open chat must show at least one of them, equal code point for
-code point. A greeting that several chats hold proves none of them. A
+reply quotes and the text of a notice. It reads the stored row as an XML
+parser would, and it also reads markup that is stored inside a text. Only
+plain text messages count toward the 40. A text message shows as a bubble,
+and the bridge does not rely on how WeChat shows any other type. So the
+comparison reaches at least as far back as the newest 40 bubbles of the
+other chat, as long as that chat holds no more than 1,000 messages of
+another type in that range. A notice and a pat show as a line between the
+bubbles, so they do not count toward the 12 either. The bridge reads up to
+6 proof texts from the databases and gives them to the helper. The open
+chat must show at least one of them, equal code point for code point. A greeting that several chats hold proves none of them. A
 conversation has no proof text when it holds no message yet, or when its
 recent messages are all pictures, files, very short texts or texts that other
 chats hold too. Every send to it is refused until the chat gets a text
@@ -1517,14 +1526,14 @@ helper again.
 - The proof texts cost time on a large account. The first send after the
   server starts reads the newest messages of every conversation. On synthetic
   accounts with 60 text messages in each conversation, that read took 1.0
-  second with 500 conversations, 4.3 seconds with 2,000 and 10.2 seconds
+  second with 500 conversations, 3.8 seconds with 2,000 and 9.7 seconds
   with 5,000, on an 8-core Mac that ran other work at the same time. When
-  half of the messages were links, it took 1.8, 7.3 and 19.6 seconds. A
+  half of the messages were links, it took 1.9, 7.8 and 19.6 seconds. A
   client that stops waiting before the read ends gets no send. After the
   first read, when a message database has changed, the bridge reads a
   checksum of the compared messages of every conversation and reads again
-  only the conversations whose messages changed. One such read took 0.06,
-  0.2 and 0.5 seconds on the three accounts (0.08, 0.3 and 0.9 seconds with
+  only the conversations whose messages changed. One such read took 0.05,
+  0.2 and 0.5 seconds on the three accounts (0.07, 0.3 and 0.7 seconds with
   the links). One send makes up to four of them. The `wechat-bridge send`
   command starts a new process, so each run pays for the first read. None
   of these times is from a large real account.
@@ -1567,13 +1576,20 @@ helper again.
     `refused_chat_unverified`; a smaller WeChat window makes the send
     possible. Of the messages of another type, the newest 1,000 of each
     conversation are compared.
+  - The texts of a stored row have limits. A text that is joined from more
+    than 64 pieces or from more than 5,000 stored characters is not read as
+    one text. Markup that is escaped more than 4 times over is not read. Of
+    a compressed row, the first 8 MiB of the content are read, and a row
+    that cannot be unpacked gives no text. A row over 8 MiB makes the read
+    fail, and then no send goes out. Large rows cost time: about 1 MB of
+    markup that is built to be slow took 0.9 seconds to read.
   - The helper cannot read how far a chat is scrolled: WeChat 4.2.1 gives
-    the message list no scroll position. So the step that opens the chat
-    scrolls it to its end (step 8). On 13 December 2026 a test build of the
-    helper did that on several chats without unread messages, also after
-    each was scrolled up. It has not run on a chat with unread messages. A wheel
-    step that WeChat ignores looks the same as the end of the chat. A scroll
-    by a person between that step and the press is not seen.
+    the message list no scroll position. So the steps that open the chat,
+    write the text and press Send each scroll it to its end first (steps 8
+    to 10). On 13 December 2026 a test build of the helper did that on
+    chats without unread messages, also after a chat was scrolled up. It
+    has not run on a chat with unread messages. A wheel step that WeChat
+    ignores looks the same as the end of the chat.
   - The comparison covers the conversations that the databases list as a
     chat or a group. A message table with no such entry is not compared.
     A message whose stored time is not valid counts as the oldest, so it is
