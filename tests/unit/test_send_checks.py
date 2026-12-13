@@ -433,6 +433,28 @@ def test_the_key_of_versions_0_3_is_kept_as_it_was(name, key):
     assert first_key(name) == key and name_keys(name)[2] == key
 
 
+def test_the_key_of_versions_0_3_gives_the_recorded_result_for_every_character():
+    """The two digests come from the name_key of 0.3.2 itself: its key of every code point between two letters,
+    and of every pair of ASCII, Greek and Cyrillic characters and some special ones."""
+    import hashlib
+    import sys
+    import unicodedata
+    from wechat_bridge.send.names import first_key
+    assert unicodedata.unidata_version == '16.0.0'
+    single = hashlib.sha256()
+    for point in range(sys.maxunicode + 1):
+        if not 0xD800 <= point <= 0xDFFF:
+            single.update(first_key('x' + chr(point) + 'z').encode() + b'\n')
+    assert single.hexdigest() == '812b38bb847c0f6c821948485392d1f7c76f6a1e407ce290c65e363e11fcf615'
+    alphabet = [chr(p) for p in (*range(0x20, 0x7F), *range(0x370, 0x400), *range(0x400, 0x530),
+                                 0xDF, 0x130, 0x131, 0x17F, 0x251, 0x261, 0x1D26, 0x200B, 0x2160, 0xFF29)]
+    pairs = hashlib.sha256()
+    for one in alphabet:
+        for two in alphabet:
+            pairs.update(first_key(one + two).encode() + b'\n')
+    assert pairs.hexdigest() == '583d9b9038ea6cfe8b6b082bdd7671605e92c67f6834ceef340254d4e706974b'
+
+
 def test_one_equal_key_of_the_three_makes_a_look_alike():
     from wechat_bridge.send.names import look_alike_keys
     assert look_alike_keys(('a', 'b', 'c'), ('a', 'x', 'y')) and look_alike_keys(('a', 'b', 'c'), ('x', 'b', 'y'))
@@ -502,8 +524,8 @@ def test_no_visible_character_vanishes_from_a_key():
         if (unicodedata.category(c) in names._DROPPED_CATEGORIES or c.isspace() or c in names._BLANKS
                 or names.ignorable(c)):
             continue
-        assert names.name_key(c) and names.cased_key(c), hex(point)
-        assert names.name_key('x' + c + 'x') != 'xx' and names.cased_key('x' + c + 'x') != 'xx', hex(point)
+        assert all(names.name_keys(c)), hex(point)
+        assert 'xx' not in names.name_keys('x' + c + 'x'), hex(point)
     # A well and a child: both prototypes are outside Unicode 16.0.
     assert not names.look_alike('\u5c0f\u4e95', '\u5c0f\u5152') and not names.look_alike('\u5c0f\u4e95', '\u5c0f')
     assert resolve_recipient(None, CONV, repository=Directory('\u4e95', 'Dad')).name_count == 1
