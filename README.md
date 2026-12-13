@@ -53,33 +53,17 @@ anything, and ask again before key capture. The bridge does not enforce these
 stops, so watch the agent.
 
 To type the commands yourself, follow
-[Option B](docs/install.md#option-b-do-it-yourself). The short form:
-
-```sh
-git clone --branch v0.4.0 https://github.com/xerlxzx/Wechat-MCP.git ~/Wechat-MCP
-cd ~/Wechat-MCP
-brew install sqlcipher && uv sync --locked
-uv run wechat-bridge doctor
-uv run wechat-bridge discover
-uv run wechat-bridge setup prepare                  # read the risks first
-uv run wechat-bridge setup run --plan-id PLAN_ID    # quit WeChat first
-```
+[Option B](docs/install.md#option-b-do-it-yourself).
 
 Key capture happens once. Afterwards the bridge reads WeChat's own files at
 each call, so new messages show up with no import step.
 
 ## Connect
 
-From your work folder, register the server with Claude Code:
-
-```sh
-claude mcp add --scope local wechat_bridge -- "$HOME/Wechat-MCP/.venv/bin/wechat-bridge" \
-  --state-dir "$HOME/Library/Application Support/WechatBridge" serve
-```
-
-`--scope local` keeps your chats visible to sessions in that folder only. Codex
-and other clients are in [Connect](docs/install.md#connect). Claude Desktop is
-not tested.
+Register the server from your work folder with the command for your client in
+[Connect](docs/install.md#connect). For Claude Code, use `--scope local`, so
+that only sessions in that folder can read your chats. Claude Desktop and
+other clients are not tested.
 
 Start a new session and ask it to call the `wechat_bridge` `status` tool. The
 result should show `"ready_for_local_queries": true`. If it does not, see

@@ -81,7 +81,9 @@ feature. Report each step in one line.
    `install_requirements`: ask me, then install. `retry_later`: wait, retry
    once. `call_again`: repeat the same call until the result changes.
    `select_account`, `ask_user`, `wait_for_project_update`, `stop_and_report`:
-   stop and tell me. If verify-keys shows `"ready": true`, skip step 4.
+   stop and tell me. On `select_account`, do not list or open the account
+   folders: their names are WeChat IDs. If verify-keys shows `"ready": true`,
+   skip step 4.
 4. Only on `ask_user_consent_for_setup`: show me the section "What you agree
    to" from docs/install.md, word for word, and wait for my yes. Then run
    `uv run wechat-bridge setup prepare`, ask me to quit WeChat, check that

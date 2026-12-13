@@ -37,7 +37,7 @@ An agent can act on it without parsing the tables below. The words are:
 | `none` | Nothing to do. |
 | `install_requirements` | Install the missing tool that `doctor` shows. |
 | `run_discover` | Run `uv run wechat-bridge discover`. |
-| `select_account` | Stop and tell the person. This Mac user has more than one WeChat account folder, and v0.4.0 has no command to choose one. |
+| `select_account` | Stop and tell the person. This Mac user has more than one WeChat account folder, and v0.4.0 has no command to choose one. Do not list or open the account folders: their names are WeChat IDs, and anything an agent reads goes to its model provider. The person can use the stopgap under `account_selection_required` below. |
 | `run_verify_keys` | Run `uv run wechat-bridge verify-keys` and read `issues`. |
 | `ask_user_consent_for_setup` | Key capture is needed. Ask the person first, as [setup.md](setup.md) says. |
 | `run_setup_recover` | Run `uv run wechat-bridge setup recover --plan-id <plan>`. |
@@ -87,7 +87,7 @@ each word.
 
 | You see | What it means | Safe next step |
 | --- | --- | --- |
-| `account_selection_required` | More than one WeChat account folder has a `db_storage` directory under this Mac user's WeChat data. `discover` picks the account itself and accepts exactly one. v0.4.0 has no command or option to choose between several accounts. | Stop and report, or use this stopgap: write `config.json` by hand in the private folder (`~/Library/Application Support/WechatBridge`, folder mode 0700, file mode 0600) with `{"version": 1, "account_root": "<absolute path of the account folder to use>", "sqlcipher_library": "<absolute path of libsqlcipher.dylib>"}`. The account folders are under `~/Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files`; Homebrew's library is `/opt/homebrew/opt/sqlcipher/lib/libsqlcipher.dylib`. Then `discover` exits 0 and `verify-keys` reaches `setup_required`. |
+| `account_selection_required` | More than one WeChat account folder has a `db_storage` directory under this Mac user's WeChat data. `discover` picks the account itself and accepts exactly one. v0.4.0 has no command or option to choose between several accounts. | Stop and report, or use this stopgap. The person does it in their own Terminal; an agent must not list the account folders, because their names are WeChat IDs, and the model provider would see them. Write `config.json` by hand in the private folder (`~/Library/Application Support/WechatBridge`, folder mode 0700, file mode 0600) with `{"version": 1, "account_root": "<absolute path of the account folder to use>", "sqlcipher_library": "<absolute path of libsqlcipher.dylib>"}`. The account folders are under `~/Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files`; Homebrew's library is `/opt/homebrew/opt/sqlcipher/lib/libsqlcipher.dylib`. Then `discover` exits 0 and `verify-keys` reaches `setup_required`. |
 | `source_not_found` | No WeChat account directory exists on this Mac. | Sign in to WeChat once, then run `discover`. |
 | `required_source_missing` (in `issues`) | WeChat has not created a required database for this account. | Stop and report. Opening WeChat and loading your chats may create the files, after which `discover` can run again. |
 | `source_inventory_limit` | More than 4096 entries sit under `db_storage`. The walk stops at that limit. | Stop and report. The limit is in `source/discovery.py`. |
