@@ -308,6 +308,51 @@ def test_names_that_differ_only_in_case_are_look_alikes(name):
     assert all(look_alike(one, other) for one in forms for other in forms)
 
 
+@pytest.mark.parametrize('name, other', [
+    ('\u0130ris', 'iris'), ('\u0130stanbul', 'istanbul'), ('\u0130stanbul', 'Istanbul'),   # dotted capital I
+    ('alice example', '\u13aalice Example'), ('BOB', 'b\u0585b'), ('scope', '\u0405\u0421\u041e\u0420\u0415'),  # a look-alike in the other case
+])
+def test_case_and_look_alike_letters_combine(name, other):
+    """A name in one case against a look-alike in the other case: only the case-blind key can find it, and it
+    must fold the case again after the map, because a prototype can be a capital."""
+    from wechat_bridge.send.names import cased_key, look_alike, name_key
+    assert cased_key(name) != cased_key(other) and name_key(name) == name_key(other) and look_alike(name, other)
+    assert resolve_recipient(None, CONV, repository=Directory(name, other)).name_count == 2
+
+
+def test_each_key_treats_compatibility_forms_as_one_and_is_in_composed_form():
+    """Over every character: a compatibility form (full width, ligature, superscript) has the key of its NFKC
+    form, a composed letter has the key of its parts, and the key itself is NFKC text, so two results that
+    differ only in how a mark is stored compare equal."""
+    import sys
+    import unicodedata
+    from wechat_bridge.send.names import cased_key, name_key
+    for point in range(sys.maxunicode + 1):
+        c = chr(point)
+        if unicodedata.category(c) in ('Cs', 'Cn', 'Co'):
+            continue
+        for key in (name_key, cased_key):
+            mine = key('x' + c)
+            assert mine == key('x' + unicodedata.normalize('NFKC', c)), hex(point)
+            assert mine == key('x' + unicodedata.normalize('NFD', c)) == key('x' + unicodedata.normalize('NFC', c)), hex(point)
+            assert mine == unicodedata.normalize('NFKC', mine), hex(point)
+
+
+def test_a_look_alike_of_an_ascii_letter_has_that_letters_case_blind_key():
+    """Each pair of the data whose prototype is one ASCII letter, whatever the case of the prototype."""
+    import unicodedata
+    from wechat_bridge.send import names
+    checked = 0
+    for point, prototype in names._standard_confusables().items():
+        source = chr(point)
+        if (len(prototype) == 1 and prototype.isascii() and prototype.isalpha() and prototype not in 'Il'
+                and unicodedata.category(source) != 'Cn' and unicodedata.normalize('NFKC', source) == source
+                and source not in names._CONFUSABLES and source.casefold() == source):
+            assert names.name_key('x' + source) == 'x' + prototype.lower(), hex(point)
+            checked += 1
+    assert checked > 300
+
+
 def test_the_case_blind_key_is_the_same_for_each_case_form_of_every_character():
     """The case defect of the letter i came from a map that ran before case folding. No character may bring it back."""
     import sys
