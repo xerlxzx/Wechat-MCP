@@ -209,5 +209,6 @@ def test_every_action_word_is_described_in_the_docs():
     for doc in ("docs/mcp.md", "docs/troubleshooting.md"):
         rows = set(re.findall(r"^\| `([a-z_]+)` \|", (root / doc).read_text(encoding="utf-8"), re.MULTILINE))
         assert ACTIONS <= rows, (doc, sorted(ACTIONS - rows))
-    readme = (root / "README.md").read_text(encoding="utf-8")
-    assert all(f"`{action}`" in readme for action in ACTIONS - {"none", "fix_request"})
+    # The agent install prompt, with its list of action words, lives in docs/install.md.
+    install = (root / "docs/install.md").read_text(encoding="utf-8")
+    assert all(f"`{action}`" in install for action in ACTIONS - {"none", "fix_request"})
