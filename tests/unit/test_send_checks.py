@@ -284,42 +284,89 @@ def test_blank_private_use_and_unassigned_names_are_unsafe():
 
 
 def test_look_alike_names_share_a_skeleton_and_cjk_names_stay_apart():
-    from wechat_bridge.send.names import name_key
+    from wechat_bridge.send.names import look_alike, name_key
     latin = name_key('Mom')
     for lookalike in ('\u041c\u043e\u043c', '\u039c\u03bfm', 'M\u043em', 'M0m', 'mOm', 'M\u2800om', 'Mom\ue000'):
         assert name_key(lookalike) == latin, ascii(lookalike)
-    assert name_key('Iris') == name_key('lris') == name_key('1ris')
-    assert name_key('Alice') != name_key('Alicia')
+    assert look_alike('Iris', 'lris') and look_alike('Iris', '1ris') and look_alike('lris', '1ris')
+    assert name_key('Alice') != name_key('Alicia') and not look_alike('Alice', 'Alicia')
     assert name_key('\u674e\u660e') == '\u674e\u660e'
     assert name_key('\u674e\u660e') != name_key('\u674e\u7ea2') and name_key('\u7ea2') != name_key('\u7ec5')
-    assert name_key('\u30de\u30de') == '\u30de\u30de' and name_key('\uc5c4\ub9c8') == '\uc5c4\ub9c8'
+    assert name_key('\u30de\u30de') == '\u30de\u30de' and name_key('\u30de\u30de') != name_key('\u30d1\u30d1')
+    assert name_key('\uc5c4\ub9c8') == '\uc5c4\ub9c8'
 
 
-def test_names_that_differ_only_in_case_share_a_skeleton():
+CASE_NAMES = ('Mia', 'Quill', 'Dana Quill', 'Iris Lin', 'william', 'ILLINOIS', 'Zo\u00eb', '\u0130stanbul',
+              '\u0391\u03bb\u03af\u03ba\u03b7', '\u0410\u043b\u0438\u0441\u0430', '\u0531\u056c\u056b\u057d', 'Stra\u00dfe')
+
+
+@pytest.mark.parametrize('name', CASE_NAMES)
+def test_names_that_differ_only_in_case_are_look_alikes(name):
+    from wechat_bridge.send.names import look_alike, name_key
+    forms = {name, name.upper(), name.lower(), name.swapcase(), name.title(), name.casefold()}
+    assert len({name_key(form) for form in forms}) == 1
+    assert all(look_alike(one, other) for one in forms for other in forms)
+
+
+def test_the_case_blind_key_is_the_same_for_each_case_form_of_every_character():
+    """The case defect of the letter i came from a map that ran before case folding. No character may bring it back."""
+    import sys
+    import unicodedata
     from wechat_bridge.send.names import name_key
-    for name in ('Mia', 'Quill', 'Dana Quill', 'Iris Lin', 'william', 'ILLINOIS', 'Zo\u00eb'):
-        keys = {name_key(form) for form in (name, name.upper(), name.lower(), name.swapcase(), name.title())}
-        assert len(keys) == 1, name
-    # A dotted capital I folds to i and a combining dot.
-    assert name_key('\u0130stanbul') == name_key('Istanbul') == name_key('istanbul')
+    for point in range(sys.maxunicode + 1):
+        c = chr(point)
+        if unicodedata.category(c) in ('Cs', 'Cn', 'Co'):
+            continue
+        for other in (c.casefold(), c.lower(), c.upper()):
+            assert other == c or name_key('x' + c) == name_key('x' + other), hex(point)
 
 
-def test_look_alikes_from_the_unicode_confusables_data_share_a_skeleton():
-    from wechat_bridge.send.names import name_key
-    pairs = [('Alice Example', '\u13aalice Example'),    # Cherokee letter go for A
-             ('Bob', 'B\u0585b'),                         # Armenian oh for o
-             ('Alice', '\ua4eelice'),                     # Lisu letter a for A
-             ('Bill', 'Bi\u01c0l'),                       # dental click for l
-             ('Mom', 'rnom'), ('Pam', 'Parn'), ('Tom', 'Torn'),
-             ('Ian', 'lan'), ('Ian', '1an'), ('Ian', '|an'), ('Otto', '0tt0'),
-             ('Scope', '\u0405\u0441\u043e\u0440\u0435'),     # Cyrillic letters only
-             ('Hello', '\U0001d407\U0001d41e\U0001d425\U0001d425\U0001d428')]   # mathematical bold
-    for name, look_alike in pairs:
-        assert name != look_alike and name_key(name) == name_key(look_alike), ascii(look_alike)
-    # Names that a person can tell apart stay apart.
-    for one, other in [('Alice', 'Alicia'), ('Jose', 'Jos\u00e9'), ('Ana', 'Anna'), ('Mom', 'Mum'), ('Tim', 'Tom'),
-                       ('\u674e\u660e', '\u674e\u7ea2'), ('\u5c0f\u660e', '\u5c0f\u7ea2'), ('\u30de\u30de', '\u30d1\u30d1')]:
-        assert name_key(one) != name_key(other), ascii(other)
+LOOK_ALIKE_PAIRS = [
+    ('Alice Example', '\u13aalice Example'),    # Cherokee letter go for A
+    ('Bob', 'B\u0585b'),                         # Armenian oh for o
+    ('Alice', '\ua4eelice'),                     # Lisu letter a for A
+    ('Bill', 'Bi\u01c0l'),                       # dental click for l
+    ('Ivan', 'I\u03bdan'),                       # Greek nu for v
+    ('Scope', '\u0405\u0441\u043e\u0440\u0435'),     # Cyrillic letters only
+    ('Hello', '\U0001d407\U0001d41e\U0001d425\U0001d425\U0001d428'),   # mathematical bold
+    ('Mia', 'M\u0406A'),                         # Cyrillic capital I, and case
+    ('Iris', 'lris'), ('Iris', '1ris'), ('Iris', '|ris'), ('Ian', 'lan'), ('AI', 'Al'), ('BILL', 'B1LL'),
+    ('mom', 'rnom'), ('Pam', 'Parn'), ('Tom', 'Torn'), ('Otto', '0tt0'), ('OTTO', '0TT0'),
+]
+# Pairs that a person can tell apart. The first row is pinyin and short names that differ in small i and small l.
+DISTINCT_PAIRS = [
+    ('Mei', 'Mel'), ('Kai', 'Kal'), ('Cai', 'Cal'), ('Hai', 'Hal'), ('Sai', 'Sal'), ('Wei', 'Wel'), ('Qi', 'Ql'),
+    ('Ian', 'Lan'), ('Li', 'Ll'), ('Lin', 'Lln'), ('Tim', 'Tlm'), ('iris', 'lris'), ('Lan', '1an'),
+    ('Alice', 'Alicia'), ('Jose', 'Jos\u00e9'), ('Ana', 'Anna'), ('Mom', 'Mum'), ('Tim', 'Tom'), ('Ivan', 'Inan'),
+    ('Eva', 'Ena'), ('Yun', 'Yyn'), ('ARNE', 'AME'), ('Mom', 'rnom'), ('Wang', 'Wong'), ('Bob 1', 'Bob 2'),
+    ('\u674e\u660e', '\u674e\u7ea2'), ('\u5c0f\u660e', '\u5c0f\u7ea2'), ('\u5f20\u4f1f', '\u5f20\u5049'), ('\u30de\u30de', '\u30d1\u30d1'), ('\uc5c4\ub9c8', '\uc544\ube60'),
+]
+
+
+@pytest.mark.parametrize('name, other', LOOK_ALIKE_PAIRS)
+def test_look_alikes_from_the_unicode_confusables_data_are_found(name, other):
+    from wechat_bridge.send.names import look_alike
+    assert name != other and look_alike(name, other) and look_alike(other, name)
+    assert resolve_recipient(None, CONV, repository=Directory(name, other)).name_count == 2
+    assert resolve_recipient(None, CONV, repository=Directory(other, name)).name_count == 2
+
+
+@pytest.mark.parametrize('name, other', DISTINCT_PAIRS)
+def test_names_that_a_person_can_tell_apart_are_not_look_alikes(name, other):
+    from wechat_bridge.send.names import look_alike
+    assert not look_alike(name, other) and not look_alike(other, name)
+    assert resolve_recipient(None, CONV, repository=Directory(name, other)).name_count == 1
+    assert resolve_recipient(None, CONV, repository=Directory(other, name)).name_count == 1
+
+
+def test_no_two_different_ascii_letters_are_look_alikes_except_the_known_ones():
+    import itertools
+    import string
+    from wechat_bridge.send.names import look_alike
+    chars = string.ascii_letters + string.digits + '|'
+    alike = {a + b for a, b in itertools.combinations(chars, 2)
+             if a.lower() != b.lower() and look_alike('x' + a + 'x', 'x' + b + 'x')}
+    assert alike == {'lI', 'l1', 'l|', 'I1', 'I|', '1|', 'o0', 'O0'}
 
 
 def test_the_confusables_data_file_is_whole_and_names_its_source():
@@ -332,10 +379,23 @@ def test_the_confusables_data_file_is_whole_and_names_its_source():
     assert len(rows) == 6704 and len({row.split(';')[0] for row in rows}) == 6704
     assert all(int(row.split(';')[0], 16) > 0x7f for row in rows)
     assert (Path(names.__file__).parents[3] / 'third_party/licenses/unicode-license-v3.txt').read_text().startswith('UNICODE LICENSE V3')
+    # No ASCII character is rewritten by the map itself, so two ASCII letters never meet through it.
+    assert not [point for point in names._MAP if point < 0x80]
+
+
+def test_most_pairs_of_the_confusables_data_are_look_alikes():
+    """Each source of the data against its prototype. The pairs that are not found are compatibility characters
+    that NFKC rewrites first, and a few signs; the count is fixed here so that a change shows."""
+    import unicodedata
+    from wechat_bridge.send import names
+    missed = [point for point, prototype in names._standard_confusables().items()
+              if not names.look_alike('x' + chr(point) + 'x', 'x' + prototype + 'x')]
+    assert len(missed) == 177
+    assert sum(1 for point in missed if unicodedata.normalize('NFKC', chr(point)) == chr(point)) == 9
 
 
 def test_a_name_that_differs_only_in_the_case_of_i_makes_the_recipient_ambiguous():
-    for other in ('DANA QUILL', 'dANA qUILL', 'dana quill', 'Dana Qu1ll', 'Dana Qui\u01c0l'):
+    for other in ('DANA QUILL', 'dANA qUILL', 'dana quill', 'Dana Qui\u01c0l', 'Dana QuiIl'):
         assert resolve_recipient(None, CONV, repository=Directory('Dana Quill', other)).name_count == 2, ascii(other)
 
 

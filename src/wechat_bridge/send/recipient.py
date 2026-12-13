@@ -7,7 +7,7 @@ retried.
 from dataclasses import dataclass, field
 
 from ..core.errors import BridgeError
-from .names import name_key
+from .names import look_alike_keys, name_keys
 
 
 @dataclass(frozen=True)
@@ -22,9 +22,9 @@ def resolve_recipient(config, conversation_id: str, *, repository=None, adapter_
     """Resolve one conversation ID from the live databases.
 
     name_count counts distinct accounts (usernames), not rows: every contact or conversation whose display name,
-    remark or nickname has the same look-alike skeleton (send/names.py name_key) as the conversation's display
+    remark or nickname is a look-alike (send/names.py look_alike) of the conversation's display
     name, so "Mom" and "Mom" + U+200B count as 2. This includes contacts that have no chat and so never show in
-    WeChat's chat list. The target itself counts once, so a unique name gives 1. A name whose skeleton is empty
+    WeChat's chat list. The target itself counts once, so a unique name gives 1. A name with an empty key
     gives 0, which the sender refuses as ambiguous.
     repository is the live layer to read through (the MCP server passes its own, so the caches are shared); without
     it a new one is made. Raises conversation_not_found, plus the live layer's open and read codes.
@@ -45,10 +45,10 @@ def resolve_recipient(config, conversation_id: str, *, repository=None, adapter_
     display = record.get("display_name")
     name = display if isinstance(display, str) and display else None
     count = 0
-    key = name_key(name) if name is not None else ""
-    if key:
+    keys = name_keys(name) if name is not None else ("", "")
+    if all(keys):
         def same(value):
-            return isinstance(value, str) and bool(value) and name_key(value) == key
+            return isinstance(value, str) and bool(value) and look_alike_keys(name_keys(value), keys)
         holders = {c["source_username"] for c in conversations if same(c.get("display_name"))}
         holders |= {c["source_username"] for c in contacts
                     if any(same(c.get(column)) for column in ("display_name", "remark", "nickname"))}

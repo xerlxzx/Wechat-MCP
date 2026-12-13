@@ -1195,20 +1195,27 @@ After that, the bridge checks in this order and stops at the first failure:
 11. For up to 3 seconds the bridge looks for the new message in the chat:
     `sent` when the window shows it, `unconfirmed` when it does not.
 
-Two names are look-alikes when they have the same skeleton: NFKC
-normalization and case folding, every space, control, format, private-use,
-unassigned and default-ignorable character removed, and every look-alike
-character mapped to its prototype. The look-alike characters come from the
+Two names are look-alikes when a person could not tell them apart on screen.
+The bridge makes two keys from each name, and one equal key is enough. For
+both keys it applies NFKC normalization, removes every space, control, format,
+private-use, unassigned and default-ignorable character, and maps each
+look-alike character to its prototype. The look-alike characters come from the
 Unicode confusables data (UTS #39, version 18.0.0), which covers Cyrillic,
-Greek, Armenian, Cherokee and the other scripts the standard lists. So `Mom`,
-`mom`, `Mom ` and `Mom` followed by a zero-width space are look-alikes, and so
-is `Мом` written with Cyrillic letters. The letters `i` and `l`, the digit `1`
-and the bar `|` count as one letter, as do the digit `0` and the letter `o`,
-and `rn` counts as `m`: `Mia` and `MIA` are look-alikes, and so are `Tom` and
-`Torn`. A mark over or under a letter stays a difference, so `Jose` and `José`
-are two names. A pair that the data does not list is not caught. The skeleton
-only finds other holders of a name; the comparison of `recipient_name` with
-the display name and with the window title stays exact.
+Greek, Armenian, Cherokee and the other scripts the standard lists.
+
+- The first key ignores case. `Mom`, `mom`, `MOM`, `Mom ` and `Mom` followed
+  by a zero-width space are look-alikes, and so is `Мом` written with Cyrillic
+  letters. `Mia` and `MIA` are look-alikes. The digit `0` counts as the letter
+  `o`.
+- The second key keeps the case. In it capital `I`, small `l`, the digit `1`
+  and the bar `|` are one letter, and `rn` counts as `m`: `Iris` and `lris`
+  are look-alikes, and so are `Tom` and `Torn`.
+
+Small `i` and small `l` stay two letters, so `Mei` and `Mel` are two names. A
+mark over or under a letter stays a difference, so `Jose` and `José` are two
+names. A pair that the data does not list is not caught. The keys only find
+other holders of a name; the comparison of `recipient_name` with the display
+name and with the window title stays exact.
 
 The helper types no keystrokes and does not use the clipboard. It moves the
 mouse and brings WeChat to the front, so keystrokes typed into another app at
