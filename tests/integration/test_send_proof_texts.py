@@ -415,3 +415,15 @@ def test_a_group_text_with_a_sender_prefix_that_the_decoder_kept_counts_without_
     write_sql(world, 'message/message_0.db',
               f"INSERT INTO {group_table}({COLUMNS}) SELECT MAX(local_id)+1,MAX(local_id)+990001,1,987654,MAX(create_time)+1,{with_prefix},0 FROM {group_table}")
     assert proofs(live)[DANA] == ()
+
+
+def test_a_range_that_starts_at_row_zero_is_a_range():
+    """An empty table gives the start 0. That is a start like any other, so the conversation keeps its answer; only
+    a table whose start could not be read leaves the conversation out."""
+    from types import SimpleNamespace
+    from wechat_bridge.search.live import LiveRepository
+    schema = SimpleNamespace(relative_path='message/message_0.db')
+    adapter = SimpleNamespace(window_starts=lambda schema, times: {'empty': 0, 'full': 7})
+    wanted = {'two-tables': (((schema, 'empty'), (schema, 'full')), 1700000000), 'short': (((schema, 'full'),), None),
+              'unread-table': (((schema, 'full'), (schema, 'missing')), 1700000000)}
+    assert LiveRepository._window_starts(adapter, wanted) == {'two-tables': (0, 7), 'short': (None,)}

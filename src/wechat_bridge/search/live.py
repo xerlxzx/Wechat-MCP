@@ -1513,8 +1513,8 @@ class LiveRepository:
         found = {path: adapter.window_starts(schema, times) for path, (schema, times) in by_shard.items()}
         starts = {}
         for conversation_id, (tables, bound) in wanted.items():
-            got = tuple(None if bound is None else found[schema.relative_path].get(table, False) for schema, table in tables)
-            if False not in got:
+            got = tuple(None if bound is None else found[schema.relative_path].get(table, ...) for schema, table in tables)
+            if not any(start is ... for start in got):   # a start of 0 (an empty table) is a start
                 starts[conversation_id] = got
         return starts
 
