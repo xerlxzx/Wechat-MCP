@@ -6,7 +6,7 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## [Unreleased]
 
-## [0.4.0] - 2026-12-12
+## [0.4.0] - 2026-12-13
 
 ### Changed
 
