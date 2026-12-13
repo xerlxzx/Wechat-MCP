@@ -1043,6 +1043,61 @@ class Wechat41Adapter:
                     self.observations[schema.database_id] = now_utc()
         return found
 
+    def window_sums(self, schema, lowers):
+        """{table: checksum} for each table of lowers ({table: a create_time, or None}): a checksum of the rows whose
+        create_time is at least that value (None: of every row).
+
+        It changes when such a row is added or removed, or changes its local_id, local_type, create_time, sort_seq
+        or compression flag, or the storage type or the length of its content. So a caller that kept what it read
+        from those rows can tell that they are the same rows. Not seen: a write that changes only the content of a
+        row to another content of the same storage type and length. Each row adds m + (v * v) % m as in
+        attachment_sums, with the same bounds: every column is first made an integer, taken % m and multiplied by a
+        factor below 2**20, so v and the sum stay exact integers. A table whose statement fails is left out of the
+        result; only call_timeout is raised.
+        """
+        m = SUM_MODULUS
+        found, names = {}, list(lowers)
+        for name in names:
+            if lowers[name] is not None and type(lowers[name]) is not int:
+                raise BridgeError("source_identity_invalid")
+        with self._open(schema.relative_path) as reader:
+            for offset in range(0, len(names), NEWEST_ROWS_TABLES):
+                with reader.transaction() as tx:
+                    batch, parts, size = names[offset:offset + NEWEST_ROWS_TABLES], [], 0
+                    for number, name in enumerate(batch + [None]):
+                        if name is not None:
+                            mixed = (f"(local_id % {m}) * 1000003 + (coalesce(CAST(local_type AS INTEGER),0) % {m}) * 999983"
+                                     f" + coalesce(CAST({self._sort_seq(schema, name)} AS INTEGER),0) % {m}"
+                                     f" + (coalesce(CAST(create_time AS INTEGER),0) % {m}) * 1000033"
+                                     f" + (typeof(create_time)='integer') * 7"
+                                     f" + (coalesce(length(message_content),0) % {m}) * 1000037"
+                                     f" + (typeof(message_content)='text') * 11 + (typeof(message_content)='blob') * 13"
+                                     f" + (coalesce(CAST(WCDB_CT_message_content AS INTEGER),0) % {m}) * 1000039")
+                            within = "1" if lowers[name] is None else f"create_time>={lowers[name]}"
+                            part = (f"SELECT {number} AS i,coalesce(sum(v * v % {m} + {m}),0) AS s FROM (SELECT ({mixed}) % {m} AS v "
+                                    f"FROM {schema.quote_table(name)} WHERE {within})")
+                        if parts and (name is None or size + len(part) > SUM_SQL_CHARS):
+                            try:
+                                rows = tx.keys(" UNION ALL ".join(parts), max_rows=len(parts))
+                            except BridgeError as error:
+                                if error.code == "call_timeout":
+                                    raise
+                                rows = []
+                                for alone in parts:  # a table whose own statement fails is left out
+                                    try:
+                                        rows += tx.keys(alone, max_rows=1)
+                                    except BridgeError as error:
+                                        if error.code == "call_timeout":
+                                            raise
+                            for i, checksum in rows:
+                                found[batch[i]] = checksum
+                            parts, size = [], 0
+                        if name is not None:
+                            parts.append(part)
+                            size += len(part) + 11
+                    self.observations[schema.database_id] = now_utc()
+        return found
+
     _sum_cache = {}  # (file, database_id, schema_version) -> _sum_tables; shared, as an adapter can be opened per call
 
     def _sum_tables(self, tx, schema):

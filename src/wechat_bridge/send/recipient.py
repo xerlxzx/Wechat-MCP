@@ -20,7 +20,7 @@ class Recipient:
     proof: tuple = field(default=(), repr=False)
 
 
-def resolve_recipient(config, conversation_id: str, *, repository=None, adapter_factory=None) -> Recipient:
+def resolve_recipient(config, conversation_id: str, *, repository=None, adapter_factory=None, proof=True) -> Recipient:
     """Resolve one conversation ID from the live databases.
 
     name_count counts distinct accounts (usernames), not rows: every contact or conversation whose display name,
@@ -30,7 +30,8 @@ def resolve_recipient(config, conversation_id: str, *, repository=None, adapter_
     gives 0, which the sender refuses as ambiguous.
     proof is read only for a name with a count of 1: the window check needs it only then. The names in the
     databases do not cover every title that WeChat shows (a group without a stored name shows its members' names),
-    so the name count alone does not tell which chat a window shows; the proof texts do.
+    so the name count alone does not tell which chat a window shows; the proof texts do. A caller that needs only
+    the name count passes proof=False, and no proof text is read.
     repository is the live layer to read through (the MCP server passes its own, so the caches are shared); without
     it a new one is made. Raises conversation_not_found, plus the live layer's open and read codes.
     """
@@ -38,13 +39,13 @@ def resolve_recipient(config, conversation_id: str, *, repository=None, adapter_
         from ..search.live import LiveRepository
         repository = LiveRepository(config, adapter_factory=adapter_factory)
         try:
-            return _resolve(repository, conversation_id)
+            return _resolve(repository, conversation_id, proof)
         finally:
             repository.close()  # One call: keep no connection open after it.
-    return _resolve(repository, conversation_id)
+    return _resolve(repository, conversation_id, proof)
 
 
-def _resolve(repository, conversation_id: str) -> Recipient:
+def _resolve(repository, conversation_id: str, with_proof: bool) -> Recipient:
     conversations, contacts = repository.directory()
     matches = [c for c in conversations if c["conversation_id"] == conversation_id]
     if len(matches) != 1:
@@ -62,7 +63,7 @@ def _resolve(repository, conversation_id: str) -> Recipient:
                     if any(same(c.get(column)) for column in ("display_name", "remark", "nickname"))}
         holders.add(record["source_username"])
         count = len(holders)
-    proof = repository.proof_texts(conversation_id) if count == 1 else ()
+    proof = repository.proof_texts(conversation_id) if with_proof and count == 1 else ()
     return Recipient(name, record.get("kind"), count, proof)
 
 

@@ -302,7 +302,7 @@ def fetch(config, attachment_id: str, *, ax=None, service=None, clock=time.monot
         # WeChat is given only the chat name, so it must name one chat: the send path's name checks, before any press.
         if unsafe_name(name):
             raise BridgeError("ui_element_ambiguous", reason="chat_name_unsafe")
-        if resolve_recipient(config, message["conversation_id"], repository=service.queries).name_count != 1:
+        if resolve_recipient(config, message["conversation_id"], repository=service.queries, proof=False).name_count != 1:
             raise BridgeError("ui_element_ambiguous", reason="chat_name_ambiguous")
         return ref, context, message, name
     # The reads before any Accessibility call repeat on index_building in this process, so the kept build

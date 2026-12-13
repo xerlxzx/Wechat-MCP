@@ -168,3 +168,10 @@ def test_the_recipient_lookup_reads_the_proof_of_the_named_conversation_and_only
     found = resolve_recipient(None, CONV, repository=shared)
     assert (found.name_count, found.proof) == (2, ()) and shared.asked == []
     assert MINE not in repr(resolve_recipient(None, CONV, repository=unique))
+
+
+def test_a_caller_that_needs_only_the_name_count_reads_no_proof():
+    from wechat_bridge.send.recipient import resolve_recipient
+    unique = Directory(twin=False)
+    found = resolve_recipient(None, CONV, repository=unique, proof=False)
+    assert (found.name_count, found.proof) == (1, ()) and unique.asked == []

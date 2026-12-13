@@ -38,24 +38,29 @@ class Fake:
     def state(self, pid):
         self.pids.append(pid)
         return WindowState(self.title, self.count, self.composer, self.send_enabled if self.composer else False, tuple(self.bubbles))
+    def _is(self, name, kind):
+        """Like the helper: the title is the name, and a count label shows exactly for a group."""
+        return self.title == name and (self.count is not None) == (kind == 'group')
     def set_composer(self, pid, name, kind, text, proof):
         self.calls.append('set:' + text); self.proofs.append(proof)
-        if self.title == name and not any(bubble in proof for bubble in self.bubbles):
+        if self._is(name, kind) and not any(bubble in proof for bubble in self.bubbles):
             raise UiError('chat_unverified')   # like the helper: the open chat shows none of the proof texts
-        if self.title != name or self.composer != '':
+        if not self._is(name, kind) or self.composer != '':
             raise UiError('state_changed')
         if not self.set_ignored:
             self.composer = text
     def clear_composer(self, pid, name, kind, text):
         self.calls.append('clear')
-        if self.title == name and self.composer == text:
+        if self._is(name, kind) and self.composer == text:
             self.composer = ''
     def click_send(self, pid, name, kind, text, proof):
         self.calls.append('click'); self.proofs.append(proof)
         if self.press_error:
             raise self.press_error
-        if self.title == name and not any(bubble in proof for bubble in self.bubbles):
+        if self._is(name, kind) and not any(bubble in proof for bubble in self.bubbles):
             raise UiError('chat_unverified')   # like the helper: every check runs again in the step that presses
+        if not self._is(name, kind) or self.composer != text:
+            raise UiError('state_changed')
         if self.echo:
             self.bubbles.append(self.composer); self.composer = ''
         if self.fail_after_click:

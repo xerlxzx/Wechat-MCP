@@ -358,7 +358,7 @@ def reveal(config: Config, message_id: str, *, runner=subprocess.run, ax=None) -
         # in any mode.
         if unsafe_name(name):
             raise BridgeError("ui_element_ambiguous", reason="chat_name_unsafe")
-        if resolve_recipient(config, message["conversation_id"], repository=repository).name_count != 1:
+        if resolve_recipient(config, message["conversation_id"], repository=repository, proof=False).name_count != 1:
             raise BridgeError("ui_element_ambiguous", reason="chat_name_ambiguous")
         return message, name
     # Only the reads repeat on index_building; the Accessibility steps below run once.

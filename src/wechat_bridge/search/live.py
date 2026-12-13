@@ -197,6 +197,15 @@ PROOF_TAIL = 40
 PROOF_MAX_TEXTS = 6          # the helper request stays small
 PROOF_MIN_CHARACTERS = 4     # a shorter text is too likely to show in another chat before the databases hold it there
 PROOF_MAX_CHARACTERS = 500
+# Message types that WeChat shows as a bubble in a chat. Notices and pats show as a line between the bubbles, so they
+# do not count toward PROOF_NEAR and PROOF_TAIL: many of them would otherwise push a bubble that is still on the
+# screen out of the comparison. A type 49 row without a subtype can be a pat, so it does not count either. A type
+# that is not listed does not count, which only makes the comparison reach further back.
+PROOF_BUBBLE_SQL = (f"((local_type & 4294967295) IN (1,3,34,42,43,47,48) OR ((local_type & 4294967295)=49"
+                    f" AND local_type NOT IN (49,{(62 << 32) | 49})))")
+PROOF_OTHER_SQL = f"NOT coalesce({PROOF_BUBBLE_SQL},0)"
+PROOF_OTHERS = 200           # messages that are no bubble, at most, whose texts one conversation gives to the comparison
+PROOF_CHUNK = 200            # conversations read between two looks at the message database files
 # Sorts after every attachment ID ('g' is not a hex digit): a scan point past all attachments of one message time.
 AFTER_ATTACHMENTS = 'attachment_g'
 # A message or attachment ID of v0.3 or earlier, as a cursor of that version holds it.
@@ -1413,12 +1422,13 @@ class LiveRepository:
 
         A chat window shows the newest messages of one conversation and no conversation ID. A text that the databases
         hold for this conversation and for no other conversation ties a window that shows it to this conversation.
-        The texts are text messages among the newest PROOF_NEAR messages of the conversation. A text is left out
-        when any other conversation, direct or group, holds it among its newest PROOF_TAIL messages, in a message of
-        any type that has a text (a reply, a file name, a notice), so a greeting that many chats share proves
-        nothing. At most PROOF_MAX_TEXTS texts of PROOF_MIN_CHARACTERS to PROOF_MAX_CHARACTERS characters each are
-        given. An empty tuple means the databases hold no such text. Raises conversation_not_found, plus the read
-        codes.
+        Only messages that show as a bubble are counted (PROOF_BUBBLE_SQL). The texts are text messages among the
+        newest PROOF_NEAR of them. A text is left out when any other conversation, direct or group, holds it among
+        its newest PROOF_TAIL bubble messages, as the text of a message of any type or as the text that a reply
+        quotes, so a greeting that many chats share proves nothing. The text of a message that is no bubble counts
+        there too when the message is not older than those bubble messages. At most PROOF_MAX_TEXTS texts of
+        PROOF_MIN_CHARACTERS to PROOF_MAX_CHARACTERS characters each are given. An empty tuple means the databases
+        hold no such text. Raises conversation_not_found, plus the read codes.
         """
         valid_id(conversation_id, 'conversation')
         with self._source() as adapter:
@@ -1426,54 +1436,126 @@ class LiveRepository:
             record = people['by_id'].get(conversation_id)
             if record is None:
                 raise BridgeError('conversation_not_found')
-            tails = self._text_tails(adapter, people)
+            tails = self._text_tails(adapter, people, conversation_id)
             elsewhere = set()
             for other in people['records']:
                 if other['conversation_id'] != conversation_id:
-                    elsewhere.update(text for _, _, text in tails.get(other['conversation_id'], ()) if text)
+                    bubbles, others = tails[other['conversation_id']]
+                    for _, _, texts in bubbles:
+                        elsewhere.update(texts)
+                    elsewhere.update(others)
             proof = []
-            for position, is_text, text in tails.get(conversation_id, ()):
+            for position, is_text, texts in tails[conversation_id][0]:
                 if len(proof) == PROOF_MAX_TEXTS or position >= PROOF_NEAR:
                     break
-                if (is_text and text and PROOF_MIN_CHARACTERS <= len(text) <= PROOF_MAX_CHARACTERS
+                text = texts[0] if is_text and texts else None
+                if (text and PROOF_MIN_CHARACTERS <= len(text) <= PROOF_MAX_CHARACTERS
                         and text not in elsewhere and text not in proof):
                     proof.append(text)
             return tuple(proof)
 
-    def _text_tails(self, adapter, people):
-        """{conversation ID: ((position, is a text message, text or None), ...)} of the newest PROOF_TAIL messages of
-        every conversation.
+    def _text_tails(self, adapter, people, asked):
+        """{conversation ID: (bubbles, others)} of every conversation; see _text_tail for the two parts.
 
-        position counts from the newest message, which is 0. text is what the message holds as text, whatever its
-        type. Keyed on the conversations and on the message databases, so a new message is seen at the next call.
+        While no message database has changed, the last answer is given again. After a change, a conversation is
+        read again unless the rows that its kept answer came from are the same rows: its tables, and a checksum
+        (adapter.window_sums) of every row not older than its oldest compared bubble message, or of every row when
+        it has fewer than PROOF_TAIL of them. A new, removed or changed row there gives another checksum. The asked
+        conversation is always read again, as its proof must be what its chat shows now. An answer is kept for the
+        next call only when the message database files were the same before its rows were read and after their
+        checksum was read, so a write between the two reads cannot hide behind the checksum. Not seen in another
+        conversation: a write that changes only the content of a message to a content of the same length.
         """
-        def build():
-            tails = {}
-            for record in people['records']:
-                username = record['source_username']
-                keys = []
-                for schema, table in adapter.message_tables(username):
-                    for count, (sort, local_id) in enumerate(adapter.message_keys(schema, table, descending=True, batch_size=PROOF_TAIL)):
-                        if count >= PROOF_TAIL:
-                            break
-                        keys.append((sort, local_id, schema, table))
-                keys.sort(key=lambda key: (key[0], key[1]), reverse=True)
-                keys = keys[:PROOF_TAIL]
-                decoded = {}
-                for schema, table in {(key[2].relative_path, key[3]): (key[2], key[3]) for key in keys}.values():
-                    ids = [key[1] for key in keys if key[2].relative_path == schema.relative_path and key[3] == table]
-                    for local_id, message in adapter.messages_at(schema, table, username, ids).items():
-                        decoded[(schema.relative_path, table, local_id)] = message
-                tail = []
-                for position, (_, local_id, schema, table) in enumerate(keys):
-                    message = decoded.get((schema.relative_path, table, local_id))
-                    text = message.text if message is not None and isinstance(message.text, str) and message.text else None
-                    tail.append((position, message is not None and message.type == 'text', text))
-                tails[record['conversation_id']] = tuple(tail)
-            return tails
         shards = [schema.relative_path for schema in self._shards(adapter)]
         key = (file_signature(adapter, shards), tuple(sorted(r['conversation_id'] for r in people['records'])))
-        return self._cached('text_tails', key, build)
+        hit = self._caches.get('text_tails')
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        kept = self._caches.get('text_tail_parts') or {}
+        tables = {r['conversation_id']: tuple(adapter.message_tables(r['source_username'])) for r in people['records']}
+        names = {found: tuple((schema.relative_path, table) for schema, table in tables[found]) for found in tables}
+        check = [found for found in tables if found != asked and found in kept and kept[found][0] == names[found]
+                 and kept[found][2] is not None]
+        sums = self._window_sums(adapter, {found: (tables[found], kept[found][1]) for found in check})
+        parts = {found: kept[found] for found in check if sums.get(found) == kept[found][2]}
+        todo = [r for r in people['records'] if r['conversation_id'] not in parts]
+        for offset in range(0, len(todo), PROOF_CHUNK):
+            before = file_signature(adapter, shards)
+            read = {r['conversation_id']: self._text_tail(adapter, r['source_username'], tables[r['conversation_id']])
+                    for r in todo[offset:offset + PROOF_CHUNK]}
+            sums = self._window_sums(adapter, {found: (tables[found], bound) for found, (_, _, bound) in read.items()})
+            quiet = file_signature(adapter, shards) == before
+            for found, (bubbles, others, bound) in read.items():
+                parts[found] = (names[found], bound, sums.get(found) if quiet else None, (bubbles, others))
+        self._caches['text_tail_parts'] = parts
+        tails = {found: part[3] for found, part in parts.items()}
+        self._caches['text_tails'] = (key, tails)
+        return tails
+
+    @staticmethod
+    def _window_sums(adapter, wanted):
+        """{conversation ID: the adapter.window_sums value of each of its tables} for wanted, {conversation ID:
+        (tables, create_time bound)}; a conversation with a table whose checksum could not be read is left out."""
+        by_shard = {}
+        for tables, bound in wanted.values():
+            for schema, table in tables:
+                by_shard.setdefault(schema.relative_path, (schema, {}))[1][table] = bound
+        found = {path: adapter.window_sums(schema, lowers) for path, (schema, lowers) in by_shard.items()}
+        sums = {}
+        for conversation_id, (tables, _) in wanted.items():
+            got = tuple(found[schema.relative_path].get(table) for schema, table in tables)
+            if None not in got:
+                sums[conversation_id] = got
+        return sums
+
+    @staticmethod
+    def _text_tail(adapter, username, tables):
+        """(bubbles, others, bound) of one conversation's tables.
+
+        bubbles is ((position, is a text message, texts), ...) of the newest PROOF_TAIL messages that show as a
+        bubble, where position counts from the newest, which is 0, and texts holds what the message has as text,
+        whatever its type, and then the text that a reply quotes. others holds the texts of the messages that are
+        no bubble and not older than the oldest of those bubble messages, from at most PROOF_OTHERS of them. bound
+        is the create_time of that oldest bubble message, or None when fewer than PROOF_TAIL bubble messages exist
+        or it has no valid time: both parts come only from rows with a create_time of at least bound.
+        """
+        def newest(type_sql, most, lower=None):
+            keys = []
+            for schema, table in tables:
+                stream = adapter.message_keys(schema, table, descending=True, lower=lower, type_sql=type_sql,
+                                              batch_size=most)
+                for count, (sort, local_id) in enumerate(stream):
+                    if count >= most:
+                        break
+                    keys.append((sort, local_id, schema, table))
+            keys.sort(key=lambda key: (key[0], key[1]), reverse=True)
+            return keys[:most]
+
+        def decoded(keys):
+            found = {}
+            for schema, table in {(key[2].relative_path, key[3]): (key[2], key[3]) for key in keys}.values():
+                ids = [key[1] for key in keys if key[2].relative_path == schema.relative_path and key[3] == table]
+                for local_id, message in adapter.messages_at(schema, table, username, ids).items():
+                    found[(schema.relative_path, table, local_id)] = message
+            return [found.get((key[2].relative_path, key[3], key[1])) for key in keys]
+
+        def texts_of(message):
+            if message is None:
+                return ()
+            quoted = message.reply.quoted_text if message.reply is not None else None
+            return tuple(text for text in (message.text, quoted) if isinstance(text, str) and text)
+
+        keys = newest(PROOF_BUBBLE_SQL, PROOF_TAIL)
+        bubbles = []
+        for position, message in enumerate(decoded(keys)):
+            is_text = message is not None and message.type == 'text' and isinstance(message.text, str) and bool(message.text)
+            bubbles.append((position, is_text, texts_of(message)))
+        # With fewer bubble messages than PROOF_TAIL, or an oldest one without a valid time, no time bounds the others.
+        oldest = keys[-1][0] if len(keys) == PROOF_TAIL and keys[-1][0] != NO_TIME else None
+        others = []
+        for message in decoded(newest(PROOF_OTHER_SQL, PROOF_OTHERS, oldest)):
+            others.extend(texts_of(message))
+        return tuple(bubbles), tuple(dict.fromkeys(others)), oldest
 
     # ---- Moments (search/moments.py) ----------------------------------------------------------------------------
 

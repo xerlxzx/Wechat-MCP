@@ -210,3 +210,173 @@ def test_a_chat_that_shows_its_own_text_gets_the_message(world):
     reply = run_tool(world, driver, body)
     assert reply.structured_content['state'] == 'sent' and clicks(driver) == ['click']
     assert driver.bubbles == ['older', LINES[ERIN], 'hello'] and driver.proofs == [(LINES[ERIN],)] * 2
+
+
+# Only messages that show as a bubble count ------------------------------------------------------------------------
+
+NOTICE = (10000, 'A member changed the group name')
+PAT = ((62 << 32) | 49, '<msg><appmsg><title>A pat</title><type>62</type></appmsg></msg>')
+UNKNOWN = (99, 'a type that this version does not know')
+
+
+@pytest.mark.parametrize('filler', [NOTICE, PAT, UNKNOWN])
+def test_notices_in_another_chat_do_not_push_a_text_out_of_the_comparison(world, live, filler):
+    """A notice shows as a line between the bubbles, so a text under many notices can still be the newest bubble
+    on the screen of the other chat. Such messages do not count toward the 40."""
+    add_chat(world, 'fictional-frank', 'Frank Moss', ['shared text'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['shared text'] + [filler] * (PROOF_TAIL + 25))
+    found = proofs(live)
+    assert found['Frank Moss'] == () and found['Gail Reed'] == ()
+
+
+@pytest.mark.parametrize('filler', [NOTICE, PAT, UNKNOWN])
+def test_notices_above_a_text_do_not_make_it_too_old_to_prove_its_chat(world, live, filler):
+    add_chat(world, 'fictional-frank', 'Frank Moss', ['still the newest bubble'] + [filler] * (PROOF_NEAR + 30))
+    assert proofs(live)['Frank Moss'] == ('still the newest bubble',)
+
+
+def test_the_text_that_a_reply_in_another_chat_quotes_is_no_proof(world, live):
+    """The group holds a reply with the text "A reply" that quotes "Quoted text"."""
+    add_chat(world, 'fictional-frank', 'Frank Moss', ['Quoted text', 'A reply', 'kept one'])
+    assert proofs(live)['Frank Moss'] == ('kept one',)
+
+
+def test_after_a_new_message_only_the_chat_that_got_it_is_read_again(world, live, monkeypatch):
+    add_chat(world, 'fictional-frank', 'Frank Moss', ['hello there'])
+    read = []
+    real = LiveRepository._text_tail
+    monkeypatch.setattr(LiveRepository, '_text_tail', staticmethod(lambda adapter, username, tables: read.append(username) or real(adapter, username, tables)))
+    first = proofs(live)
+    assert len(read) == len(first) and len(set(read)) == len(read)       # every conversation once
+    del read[:]
+    assert proofs(live) == first and read == []                          # nothing changed: nothing is read
+    more(world, 'fictional-frank', 'A line for Dana', 'and one more')
+    erin = next(c['conversation_id'] for c in live.directory()[0] if c['display_name'] == ERIN)
+    assert live.proof_texts(erin) == first[ERIN]
+    assert len(read) == 2 and read.count('fictional-frank') == 1         # the chat with the new message, and the asked chat
+    del read[:]
+    second = proofs(live)
+    assert read == []
+    assert second[DANA] == () and second['Frank Moss'] == ('and one more', 'hello there') and second[ERIN] == first[ERIN]
+
+
+def test_the_text_of_a_notice_in_another_chat_is_no_proof(world, live):
+    """A notice is no bubble, so it does not count toward the 40. Its text still counts against a proof."""
+    add_chat(world, 'fictional-frank', 'Frank Moss', [NOTICE[1], 'kept one'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['Only Gail has this', NOTICE])
+    found = proofs(live)
+    assert found['Frank Moss'] == ('kept one',) and found['Gail Reed'] == ('Only Gail has this',)
+
+
+def test_a_notice_older_than_the_compared_bubbles_does_not_count(world, live):
+    add_chat(world, 'fictional-frank', 'Frank Moss', [NOTICE[1]])
+    add_chat(world, 'fictional-gail', 'Gail Reed', [NOTICE] + [f'gail line {n}' for n in range(PROOF_TAIL)])
+    assert proofs(live)['Frank Moss'] == (NOTICE[1],)
+    add_chat(world, 'fictional-hugo', 'Hugo Lane', [f'hugo line {n}' for n in range(PROOF_TAIL - 1)] + [NOTICE, 'last'])
+    assert proofs(live)['Frank Moss'] == ()
+
+
+def test_a_notice_in_its_own_chat_is_no_proof(world, live):
+    add_chat(world, 'fictional-frank', 'Frank Moss', [(10000, 'Only this notice holds this text')])
+    assert proofs(live)['Frank Moss'] == ()
+
+
+def test_a_message_removed_from_the_asked_chat_is_seen_at_once(world, live):
+    """The asked conversation is read again after any change, also when its newest row is the same."""
+    add_chat(world, 'fictional-frank', 'Frank Moss', ['first line', 'second line'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['Only Gail has this'])
+    frank = next(c['conversation_id'] for c in live.directory()[0] if c['display_name'] == 'Frank Moss')
+    assert live.proof_texts(frank) == ('second line', 'first line')
+    table = 'Msg_' + hashlib.md5(b'fictional-frank').hexdigest()
+    write_sql(world, 'message/message_0.db', f"UPDATE {table} SET local_type=10000 WHERE local_id=1")
+    assert live.proof_texts(frank) == ('second line',)
+
+
+def test_bubbles_of_another_chat_that_become_notices_bring_an_old_text_back_into_the_comparison(world, live):
+    """Another chat holds the text under 40 newer bubbles, so the text proves the first chat. Then 39 of the 40 become
+    notices in place, and the newest row stays as it was: the other chat now shows the text as its second bubble."""
+    add_chat(world, 'fictional-frank', 'Frank Moss', ['shared text'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['shared text'] + [f'gail line {n}' for n in range(PROOF_TAIL)])
+    frank = next(c['conversation_id'] for c in live.directory()[0] if c['display_name'] == 'Frank Moss')
+    assert live.proof_texts(frank) == ('shared text',)
+    table = 'Msg_' + hashlib.md5(b'fictional-gail').hexdigest()
+    write_sql(world, 'message/message_0.db', f"UPDATE {table} SET local_type=10000 WHERE local_id BETWEEN 2 AND {PROOF_TAIL}")
+    assert live.proof_texts(frank) == ()
+
+
+def test_bubbles_of_another_chat_that_are_removed_bring_an_old_text_back_into_the_comparison(world, live):
+    add_chat(world, 'fictional-frank', 'Frank Moss', ['shared text'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['shared text'] + [f'gail line {n}' for n in range(PROOF_TAIL)])
+    frank = next(c['conversation_id'] for c in live.directory()[0] if c['display_name'] == 'Frank Moss')
+    assert live.proof_texts(frank) == ('shared text',)
+    table = 'Msg_' + hashlib.md5(b'fictional-gail').hexdigest()
+    write_sql(world, 'message/message_0.db', f"DELETE FROM {table} WHERE local_id BETWEEN 2 AND {PROOF_TAIL}")
+    assert live.proof_texts(frank) == ()
+
+
+def test_an_old_message_of_another_chat_that_gets_the_text_in_place_is_seen(world, live):
+    """The checksum of the compared rows holds the length of each content."""
+    add_chat(world, 'fictional-frank', 'Frank Moss', ['shared text'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['aaaa', 'bbbb'])
+    frank = next(c['conversation_id'] for c in live.directory()[0] if c['display_name'] == 'Frank Moss')
+    assert live.proof_texts(frank) == ('shared text',)
+    table = 'Msg_' + hashlib.md5(b'fictional-gail').hexdigest()
+    write_sql(world, 'message/message_0.db', f"UPDATE {table} SET message_content='shared text' WHERE local_id=1")
+    assert live.proof_texts(frank) == ()
+
+
+def test_a_content_of_the_same_length_written_in_place_in_another_chat_is_seen_late(world, live):
+    """A stated limit: with the same length and nothing else changed, the kept answer of the other chat stays until
+    that chat gets a new message. WeChat has no function that changes the text of a sent message."""
+    add_chat(world, 'fictional-frank', 'Frank Moss', ['shared text'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['same length', 'bbbb'])
+    frank = next(c['conversation_id'] for c in live.directory()[0] if c['display_name'] == 'Frank Moss')
+    assert live.proof_texts(frank) == ('shared text',)
+    table = 'Msg_' + hashlib.md5(b'fictional-gail').hexdigest()
+    write_sql(world, 'message/message_0.db', f"UPDATE {table} SET message_content='shared text' WHERE local_id=1")
+    assert live.proof_texts(frank) == ('shared text',)
+    more(world, 'fictional-gail', 'a new line')
+    assert live.proof_texts(frank) == ()
+
+
+def test_a_write_between_the_read_of_a_chat_and_the_read_of_its_checksum_is_seen_at_the_next_call(world, live, monkeypatch):
+    """The other chat gets the text after its messages were read and before its checksum is read. That answer is
+    not kept, so the next call reads the chat again."""
+    add_chat(world, 'fictional-frank', 'Frank Moss', ['shared text'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['Only Gail has this'])
+    frank = next(c['conversation_id'] for c in live.directory()[0] if c['display_name'] == 'Frank Moss')
+    real, wrote = LiveRepository._window_sums, []
+
+    def late(adapter, wanted):
+        if wanted and not wrote:       # the first call with rows to check comes after the chats were read
+            wrote.append(True)
+            more(world, 'fictional-gail', 'shared text')
+        return real(adapter, wanted)
+    monkeypatch.setattr(LiveRepository, '_window_sums', staticmethod(late))
+    assert live.proof_texts(frank) == ('shared text',) and wrote     # read before the write landed
+    assert live.proof_texts(frank) == ()
+
+
+def test_the_checksum_of_the_compared_rows(world):
+    """window_sums changes with each column that the kept answer depends on, and only with rows inside the bound."""
+    from wechat_bridge.adapters.wechat_4_1 import open_adapter
+    add_chat(world, 'fictional-frank', 'Frank Moss', ['first line', 'second line', 'third line'])
+    table = 'Msg_' + hashlib.md5(b'fictional-frank').hexdigest()
+
+    def sums(lower):
+        with open_adapter(world.config) as adapter:
+            schema = next(s for s, t in adapter.message_tables('fictional-frank'))
+            return adapter.window_sums(schema, {table: lower})[table]
+    whole, newer = sums(None), sums(1700001001)
+    assert whole != newer and sums(1700009999) == 0
+    for change in ("local_type=3", "create_time=1700001001", "message_content='first lin'", "message_content=CAST('first line' AS BLOB)",
+                   "WCDB_CT_message_content=4", "local_id=77"):
+        write_sql(world, 'message/message_0.db', f"UPDATE {table} SET {change} WHERE local_id=1")
+        assert sums(None) != whole, change
+        if change != "create_time=1700001001":
+            assert sums(1700001001) == newer, change       # the row is older than the bound
+        write_sql(world, 'message/message_0.db', f"DELETE FROM {table} WHERE local_id IN (1,77)",
+                  f"INSERT INTO {table}({COLUMNS}) VALUES (1,1,1,1,1700001000,'first line',0)")
+        whole = sums(None)
+    write_sql(world, 'message/message_0.db', f"DELETE FROM {table} WHERE local_id=2")
+    assert sums(None) != whole and sums(1700001001) != newer
