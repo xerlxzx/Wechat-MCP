@@ -452,6 +452,8 @@ def test_a_context_message_of_the_same_chat_passes_and_one_of_another_chat_is_re
                 made_up = await client.call_tool('send_message', base | {'context_message_id': forged})
                 assert made_up.is_error and made_up.structured_content['error'] == expected, forged
                 assert made_up.structured_content['next_action'] == 'fix_request'
+            older = await client.call_tool('send_message', base | {'context_message_id': 'message_' + '0' * 64})
+            assert older.structured_content == tool_error('invalid_id', 'fix_request', reason='id_from_older_version')
             assert driver.calls == []                                    # every refusal, and the window was never used
             first = await client.call_tool('send_message', base | {'context_message_id': in_group})
             assert first.structured_content['state'] == 'sent'

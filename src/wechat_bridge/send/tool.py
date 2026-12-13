@@ -89,7 +89,7 @@ def register_send(server, allowed_arguments, get_config, *, metadata, error, dri
         try:
             return metadata(callback())
         except BridgeError as failure:
-            return error(failure.code)
+            return error(failure.code, reason=failure.reason)
         except Exception:
             return error("internal_error")
 
