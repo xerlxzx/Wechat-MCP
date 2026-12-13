@@ -111,11 +111,13 @@ def test_a_public_build_folder_is_refused(tmp_path):
 def test_argv_carries_only_the_command_and_the_name_goes_on_stdin(tmp_path):
     mac, runner, _ = driver(tmp_path)
     mac.open_chat(77, 'Fictional Name', 'group')
-    mac.click_send(77, 'Fictional Name', 'direct', 'hello')
+    mac.click_send(77, 'Fictional Name', 'direct', 'hello', ('a line', 'another line'))
     for args, kwargs in runner.runs:
         assert len(args) == 2 and 'Fictional Name' not in ' '.join(args)
     request = json.loads(runner.runs[0][1]['input'])
-    assert request == {'pid': 77, 'name': 'Fictional Name', 'kind': 'group', 'text': ''}
+    assert request == {'pid': 77, 'name': 'Fictional Name', 'kind': 'group', 'text': '', 'proof': []}
+    press = json.loads(runner.runs[1][1]['input'])
+    assert press == {'pid': 77, 'name': 'Fictional Name', 'kind': 'direct', 'text': 'hello', 'proof': ['a line', 'another line']}
     assert json.loads(runner.runs[1][1]['input'])['text'] == 'hello'
 
 
@@ -143,13 +145,13 @@ def test_helper_error_codes_pass_through_only_when_known(tmp_path, capsys):
 @pytest.mark.parametrize('reply', ['not json', subprocess.TimeoutExpired('x', 1), OSError()])
 def test_unclear_output_at_the_press_is_press_uncertain_elsewhere_ui_error(tmp_path, reply):
     mac, runner, _ = driver(tmp_path, Runner({'click_send': reply, 'set_composer': reply}))
-    assert code(lambda: mac.click_send(1, 'n', 'direct', 't'), PressUncertain) == 'ui_unavailable'
-    assert code(lambda: mac.set_composer(1, 'n', 'direct', 't')) == 'ui_unavailable'
+    assert code(lambda: mac.click_send(1, 'n', 'direct', 't', ('p',)), PressUncertain) == 'ui_unavailable'
+    assert code(lambda: mac.set_composer(1, 'n', 'direct', 't', ('p',))) == 'ui_unavailable'
 
 
 def test_a_refusal_reply_at_the_press_is_a_ui_error(tmp_path):
     mac, runner, _ = driver(tmp_path, Runner({'click_send': {'error': 'state_changed'}}))
-    assert code(lambda: mac.click_send(1, 'n', 'direct', 't')) == 'state_changed'
+    assert code(lambda: mac.click_send(1, 'n', 'direct', 't', ('p',))) == 'state_changed'
 
 
 def test_helper_source_takes_names_from_stdin_and_refuses_duplicate_rows():

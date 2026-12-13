@@ -169,8 +169,8 @@ class MacDriver:
         return reply
 
     @staticmethod
-    def _request(pid, name="", kind="", text=""):
-        return {"pid": pid, "name": name, "kind": kind, "text": text}
+    def _request(pid, name="", kind="", text="", proof=()):
+        return {"pid": pid, "name": name, "kind": kind, "text": text, "proof": list(proof)}
 
     def wechat_pid(self) -> int:
         pid = self._call("pid").get("pid")
@@ -201,11 +201,11 @@ class MacDriver:
                            send_enabled=send if isinstance(send, bool) else None,
                            bubbles=tuple(b for b in bubbles if isinstance(b, str)) if isinstance(bubbles, list) else ())
 
-    def set_composer(self, pid: int, name: str, kind: str, text: str) -> None:
-        self._call("set_composer", self._request(pid, name, kind, text))
+    def set_composer(self, pid: int, name: str, kind: str, text: str, proof: tuple) -> None:
+        self._call("set_composer", self._request(pid, name, kind, text, proof))
 
     def clear_composer(self, pid: int, name: str, kind: str, text: str) -> None:
         self._call("clear_composer", self._request(pid, name, kind, text))
 
-    def click_send(self, pid: int, name: str, kind: str, text: str) -> None:
-        self._call("click_send", self._request(pid, name, kind, text), pressing=True)
+    def click_send(self, pid: int, name: str, kind: str, text: str, proof: tuple) -> None:
+        self._call("click_send", self._request(pid, name, kind, text, proof), pressing=True)

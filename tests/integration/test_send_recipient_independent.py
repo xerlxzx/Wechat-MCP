@@ -97,12 +97,18 @@ async def directory(client):
     return found
 
 
+# The text message that each synthetic chat holds. A real window shows the messages of the chat that is open, so the
+# fake window shows this line after it opens the chat with that name.
+LINES = {DANA: 'A line for Dana', ERIN: 'A line for Erin', GROUP: 'Known message'}
+
+
 class Window(Fake):
-    """The fake window, keeping the name, kind and text each step was given, with optional hooks after a step."""
-    def __init__(self, *args, after_open=None, after_write=None, open_delay=0.0, record=None, **kwargs):
+    """The fake window, keeping the name, kind and text each step was given, with optional hooks after a step. It
+    shows an older bubble and the line of the chat that is open."""
+    def __init__(self, *args, after_open=None, after_write=None, open_delay=0.0, record=None, lines=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.after_open, self.after_write, self.open_delay, self.record = after_open, after_write, open_delay, record
-        self.seen = []
+        self.seen, self.lines = [], LINES | (lines or {})
 
     def _note(self):
         if self.record is not None:
@@ -111,15 +117,16 @@ class Window(Fake):
     def open_chat(self, pid, name, kind):
         self.seen.append(('open', name, kind))
         super().open_chat(pid, name, kind)
+        self.bubbles = ['older'] + ([self.lines[self.title]] if self.title in self.lines else [])
         if self.open_delay:
             time.sleep(self.open_delay)
         self._note()
         if self.after_open:
             self.after_open()
 
-    def set_composer(self, pid, name, kind, text):
+    def set_composer(self, pid, name, kind, text, proof):
         self.seen.append(('set', name, kind, text))
-        super().set_composer(pid, name, kind, text)
+        super().set_composer(pid, name, kind, text, proof)
         self._note()
         if self.after_write and self.composer == text:
             self.after_write()
@@ -129,10 +136,10 @@ class Window(Fake):
         super().clear_composer(pid, name, kind, text)
         self._note()
 
-    def click_send(self, pid, name, kind, text):
+    def click_send(self, pid, name, kind, text, proof):
         self.seen.append(('click', name, kind, text))
         try:
-            super().click_send(pid, name, kind, text)
+            super().click_send(pid, name, kind, text, proof)
         finally:
             self._note()
 
@@ -473,7 +480,7 @@ def test_listed_confusables_count_as_a_second_holder_and_marks_stay_a_difference
     write_sql(world, 'contact/contact.db',
               f"UPDATE contact SET nick_name='{target}' WHERE username='fictional-dana'",
               f"INSERT INTO contact VALUES(80,'fictional-twin','{other}','')")
-    driver = direct_window()
+    driver = direct_window(lines={target: LINES[DANA]})   # the renamed chat still holds its line
 
     async def body(client, chats):
         return await client.call_tool('send_message', send(chats[target], target))
@@ -509,7 +516,7 @@ def test_documented_look_alikes_refuse_and_names_a_person_tells_apart_send(world
     write_sql(world, 'contact/contact.db',
               f"UPDATE contact SET nick_name='{target}' WHERE username='fictional-dana'",
               f"INSERT INTO contact VALUES(80,'fictional-twin','{other}','')")
-    driver = direct_window()
+    driver = direct_window(lines={target: LINES[DANA]})   # the renamed chat still holds its line
 
     async def body(client, chats):
         return await client.call_tool('send_message', send(chats[target], target))
@@ -744,7 +751,7 @@ def test_a_direct_chat_that_becomes_a_group_stops_the_send_at_each_point(tmp_pat
 
     def resolve(conversation_id):
         reads.append(conversation_id)
-        return Recipient(DANA, 'group' if len(reads) >= read else 'direct', 1)
+        return Recipient(DANA, 'group' if len(reads) >= read else 'direct', 1, ('older',))
     driver = direct_window()
     log = SendLog(tmp_path, b'k' * 32)
     sender = Sender(driver, log, resolve, check_allowlist=lambda c: None, check_account=lambda pid: None,

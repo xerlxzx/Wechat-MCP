@@ -52,8 +52,8 @@ def test_a_name_that_is_empty_or_not_text_is_refused_before_any_lookup(tmp_path,
 # The switch and the allowlist come before the recipient --------------------------------------------------------------
 
 
-@pytest.mark.parametrize('chat', [Recipient('Alice', 'direct', 1), Recipient('Alice', 'direct', 2),
-                                  Recipient(None, 'direct', 1), Recipient('Alice\u200b', 'direct', 1), None])
+@pytest.mark.parametrize('chat', [Recipient('Alice', 'direct', 1, ('older',)), Recipient('Alice', 'direct', 2, ('older',)),
+                                  Recipient(None, 'direct', 1, ('older',)), Recipient('Alice\u200b', 'direct', 1, ('older',)), None])
 def test_with_sending_off_the_answer_is_send_disabled_and_no_chat_is_read(tmp_path, chat):
     """The first answer does not depend on the chat: a caller cannot learn about a chat while sending is off."""
     world, asked = World(tmp_path), []
@@ -65,8 +65,8 @@ def test_with_sending_off_the_answer_is_send_disabled_and_no_chat_is_read(tmp_pa
     assert world.resolved == [] and asked == [] and world.driver.calls == []
 
 
-@pytest.mark.parametrize('chat', [Recipient('Alice', 'direct', 1), Recipient('Alice', 'direct', 2),
-                                  Recipient(None, 'direct', 1), Recipient('Alice\u200b', 'direct', 1), None])
+@pytest.mark.parametrize('chat', [Recipient('Alice', 'direct', 1, ('older',)), Recipient('Alice', 'direct', 2, ('older',)),
+                                  Recipient(None, 'direct', 1, ('older',)), Recipient('Alice\u200b', 'direct', 1, ('older',)), None])
 def test_a_chat_off_the_allowlist_is_refused_as_not_allowed_and_is_not_read(tmp_path, chat):
     world, asked = World(tmp_path), []
     world.sender.confirm = lambda *shown: asked.append(shown) or True
@@ -135,8 +135,8 @@ def test_a_window_error_at_the_write_takes_the_text_back_out(tmp_path, failing):
     if failing == 'set_composer':
         write = world.driver.set_composer
 
-        def set_composer(pid, name, kind, text):
-            write(pid, name, kind, text)      # the text is in the box, then the helper reports an error
+        def set_composer(pid, name, kind, text, proof):
+            write(pid, name, kind, text, proof)      # the text is in the box, then the helper reports an error
             raise UiError('ui_unavailable')
         world.driver.set_composer = set_composer
     else:
@@ -192,6 +192,9 @@ class Chats:
 
     def directory(self):
         return self.conversations, []
+
+    def proof_texts(self, conversation_id):
+        return ('a line of this chat',)
 
 
 def test_a_second_conversation_with_the_name_counts_without_any_contact_row(tmp_path):

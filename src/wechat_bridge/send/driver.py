@@ -40,14 +40,15 @@ class UiDriver(Protocol):
     def activate(self, pid: int) -> None: ...
     def open_chat(self, pid: int, name: str, kind: str) -> None: ...
     def state(self, pid: int) -> WindowState: ...
-    def set_composer(self, pid: int, name: str, kind: str, text: str) -> None:
-        """Write `text` only if, in the same step, the named chat is open and the composer is still empty."""
+    def set_composer(self, pid: int, name: str, kind: str, text: str, proof: tuple) -> None:
+        """Write `text` only if, in the same step, the named chat is open, it shows a bubble equal to one of the
+        `proof` texts and the composer is still empty."""
         ...
     def clear_composer(self, pid: int, name: str, kind: str, text: str) -> None:
         """Empty the composer only if, in the same step, the named chat is open and holds exactly `text`."""
         ...
-    def click_send(self, pid: int, name: str, kind: str, text: str) -> None:
-        """Re-verify title, kind and composer text in the same step, then press Send once.
+    def click_send(self, pid: int, name: str, kind: str, text: str, proof: tuple) -> None:
+        """Re-verify title, kind, a `proof` bubble and composer text in the same step, then press Send once.
 
         UiError means nothing was pressed; any other exception means the press may have happened.
         """

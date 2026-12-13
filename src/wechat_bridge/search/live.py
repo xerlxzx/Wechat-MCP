@@ -190,6 +190,13 @@ def _budget(items):
 MAX_RECENT_KEYS = 20000
 # Most key times one kept attachment head joins from its earlier scans; past it, only the latest scan is kept.
 MAX_KEPT_KEYS = 256
+# The send window check (proof_texts): how many of the newest messages of a conversation may prove it, and how many
+# of the newest messages of every other conversation are compared with them.
+PROOF_NEAR = 12
+PROOF_TAIL = 40
+PROOF_MAX_TEXTS = 6          # the helper request stays small
+PROOF_MIN_CHARACTERS = 4     # a shorter text is too likely to show in another chat before the databases hold it there
+PROOF_MAX_CHARACTERS = 500
 # Sorts after every attachment ID ('g' is not a hex digit): a scan point past all attachments of one message time.
 AFTER_ATTACHMENTS = 'attachment_g'
 # A message or attachment ID of v0.3 or earlier, as a cursor of that version holds it.
@@ -1400,6 +1407,73 @@ class LiveRepository:
         with self._source() as adapter:
             contacts, people = self._people(adapter)
             return people['records'], contacts['records']
+
+    def proof_texts(self, conversation_id: str) -> tuple:
+        """The recent text messages that only this conversation holds, newest first, for the send window check.
+
+        A chat window shows the newest messages of one conversation and no conversation ID. A text that the databases
+        hold for this conversation and for no other conversation ties a window that shows it to this conversation.
+        The texts are text messages among the newest PROOF_NEAR messages of the conversation. A text is left out
+        when any other conversation, direct or group, holds it among its newest PROOF_TAIL messages, in a message of
+        any type that has a text (a reply, a file name, a notice), so a greeting that many chats share proves
+        nothing. At most PROOF_MAX_TEXTS texts of PROOF_MIN_CHARACTERS to PROOF_MAX_CHARACTERS characters each are
+        given. An empty tuple means the databases hold no such text. Raises conversation_not_found, plus the read
+        codes.
+        """
+        valid_id(conversation_id, 'conversation')
+        with self._source() as adapter:
+            _, people = self._people(adapter)
+            record = people['by_id'].get(conversation_id)
+            if record is None:
+                raise BridgeError('conversation_not_found')
+            tails = self._text_tails(adapter, people)
+            elsewhere = set()
+            for other in people['records']:
+                if other['conversation_id'] != conversation_id:
+                    elsewhere.update(text for _, _, text in tails.get(other['conversation_id'], ()) if text)
+            proof = []
+            for position, is_text, text in tails.get(conversation_id, ()):
+                if len(proof) == PROOF_MAX_TEXTS or position >= PROOF_NEAR:
+                    break
+                if (is_text and text and PROOF_MIN_CHARACTERS <= len(text) <= PROOF_MAX_CHARACTERS
+                        and text not in elsewhere and text not in proof):
+                    proof.append(text)
+            return tuple(proof)
+
+    def _text_tails(self, adapter, people):
+        """{conversation ID: ((position, is a text message, text or None), ...)} of the newest PROOF_TAIL messages of
+        every conversation.
+
+        position counts from the newest message, which is 0. text is what the message holds as text, whatever its
+        type. Keyed on the conversations and on the message databases, so a new message is seen at the next call.
+        """
+        def build():
+            tails = {}
+            for record in people['records']:
+                username = record['source_username']
+                keys = []
+                for schema, table in adapter.message_tables(username):
+                    for count, (sort, local_id) in enumerate(adapter.message_keys(schema, table, descending=True, batch_size=PROOF_TAIL)):
+                        if count >= PROOF_TAIL:
+                            break
+                        keys.append((sort, local_id, schema, table))
+                keys.sort(key=lambda key: (key[0], key[1]), reverse=True)
+                keys = keys[:PROOF_TAIL]
+                decoded = {}
+                for schema, table in {(key[2].relative_path, key[3]): (key[2], key[3]) for key in keys}.values():
+                    ids = [key[1] for key in keys if key[2].relative_path == schema.relative_path and key[3] == table]
+                    for local_id, message in adapter.messages_at(schema, table, username, ids).items():
+                        decoded[(schema.relative_path, table, local_id)] = message
+                tail = []
+                for position, (_, local_id, schema, table) in enumerate(keys):
+                    message = decoded.get((schema.relative_path, table, local_id))
+                    text = message.text if message is not None and isinstance(message.text, str) and message.text else None
+                    tail.append((position, message is not None and message.type == 'text', text))
+                tails[record['conversation_id']] = tuple(tail)
+            return tails
+        shards = [schema.relative_path for schema in self._shards(adapter)]
+        key = (file_signature(adapter, shards), tuple(sorted(r['conversation_id'] for r in people['records'])))
+        return self._cached('text_tails', key, build)
 
     # ---- Moments (search/moments.py) ----------------------------------------------------------------------------
 

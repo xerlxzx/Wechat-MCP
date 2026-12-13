@@ -240,6 +240,8 @@ class Directory:
                           column: other}]
     def directory(self):
         return self.conversations, self.contacts
+    def proof_texts(self, conversation_id):
+        return ('a line of this chat',)
 
 
 @pytest.mark.parametrize('target, other', [

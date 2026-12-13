@@ -68,6 +68,8 @@ CODE_MESSAGES = {
     "send_disabled": "Sending is off (read-only mode). Only the person can turn it on: run wechat-bridge enable-send in a terminal, start the server without --read-only, then restart the client.",
     "refused_recipient_mismatch": "Nothing was sent: recipient_name is not this conversation's display name. Take the ID and the name from one result. If more than one chat fits, ask the user.",
     "refused_context_mismatch": "Nothing was sent: the context message is not in this conversation. Take the ID and name from the result that holds it. Do not drop context_message_id to pass. If unsure, ask the user.",
+    "refused_recipient_unverifiable": "Nothing was sent: this chat has no recent text message that only it holds, so its window cannot be told from another chat. A new text message in the chat fixes this. Tell the user.",
+    "refused_chat_unverified": "Nothing was sent: the chat that WeChat opened under this name does not show this conversation's recent messages. It may be another chat or scrolled up. Do not call again; tell the user.",
     "send_cancelled": "The send was cancelled before anything was sent. Do not call again unless the user asks.",
     "send_confirmation_unavailable": "The send-message command has no terminal to ask the person in. Nothing was sent.",
     "cdn_download_disabled": "The CDN download is off. Only the person can turn it on, in a terminal.",

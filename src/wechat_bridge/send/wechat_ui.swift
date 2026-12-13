@@ -3,8 +3,10 @@
 // WeChat window helper for the send path. One command per run; prints one JSON object. It runs as a child of
 // the bridge process, so Accessibility trust is the host app's. It never types a keystroke; all writes are AX
 // value sets and real mouse clicks. argv carries only the command word. Every command except `trusted` and `pid`
-// reads one JSON object on stdin: {"pid": Int, "name": String, "kind": "direct"|"group", "text": String}, so the
-// chat name never appears in the process list. Commands:
+// reads one JSON object on stdin: {"pid": Int, "name": String, "kind": "direct"|"group", "text": String,
+// "proof": [String]}, so the chat name never appears in the process list. A window shows a title and no chat ID, so
+// the steps that write the text and press Send also need a visible message bubble equal to one of the proof texts
+// (texts that the databases hold for this chat only). Commands:
 //   trusted | pid | activate | state | open | set_composer | click_send | clear_composer
 import ApplicationServices
 import AppKit
@@ -47,7 +49,7 @@ if command == "pid" { out(["pid": Int(app.processIdentifier)]) }
 // The request on stdin. The pid must be the one the account check approved.
 let request: [String: Any] = {
     let data = FileHandle.standardInput.readDataToEndOfFile()
-    guard data.count <= 65536, let o = try? JSONSerialization.jsonObject(with: data), let d = o as? [String: Any] else { fail("usage") }
+    guard data.count <= 131072, let o = try? JSONSerialization.jsonObject(with: data), let d = o as? [String: Any] else { fail("usage") }
     return d
 }()
 guard let expectedPid = request["pid"] as? Int, expectedPid == Int(app.processIdentifier) else { fail("wechat_changed") }
@@ -60,9 +62,17 @@ let text = request["text"] as? String ?? ""
 func scalars(_ s: String) -> [Unicode.Scalar] { Array(s.unicodeScalars) }
 func same(_ a: String?, _ b: String) -> Bool { a.map { scalars($0) == scalars(b) } ?? false }
 let nameScalars = scalars(name)
+let proof = ((request["proof"] as? [Any]) ?? []).compactMap { $0 as? String }.filter { !$0.isEmpty }.map(scalars)
 
 let ax = AXUIElementCreateApplication(app.processIdentifier)
-func window() -> AXUIElement? { (attr(ax, kAXWindowsAttribute) as? [AXUIElement])?.first }
+/// The main window is the one with the chat list. A chat can also be open in a window of its own, and that window can
+/// be first in the list, so the window with the chat list is taken when there is one. With none (the main window
+/// shows another tab), the first window is taken as before: `open` then succeeds only when that window already shows
+/// the named chat, and every later check runs on that same window.
+func window() -> AXUIElement? {
+    let all = (attr(ax, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+    return all.first(where: { w in findFresh(w, { ident($0) == "session_list" }) != nil }) ?? all.first
+}
 func isFront() -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier }
 func run(_ path: String, _ args: [String]) { let p = Process(); p.executableURL = URL(fileURLWithPath: path); p.arguments = args; try? p.run(); p.waitUntilExit() }
 let systemWide = AXUIElementCreateSystemWide()
@@ -96,15 +106,16 @@ func mouseClick(_ target: AXUIElement, recheck: (() -> Void)? = nil) {
 }
 func str(_ e: AXUIElement?, _ a: String = kAXValueAttribute) -> String? { e.flatMap { attr($0, a) as? String } }
 
-/// The Send control: exactly one AXButton titled 发送 right of the composer centre and just below its top edge.
-/// Zero or several candidates mean the layout changed: no match.
+/// The Send control: exactly one AXButton with the Send title of a WeChat language, right of the composer centre and
+/// just below its top edge. Zero or several candidates mean the layout changed: no match.
+let sendTitles: Set<String> = ["发送", "Send"]
 func sendButton(_ w: AXUIElement, _ cf: CGRect) -> AXUIElement? {
     var found: [AXUIElement] = []
     visited = 0
     func walk(_ e: AXUIElement, _ depth: Int) {
         if depth > 16 || visited > 6000 { return }
         visited += 1
-        if (attr(e, kAXRoleAttribute) as? String) == "AXButton", (str(e, kAXTitleAttribute) ?? "") == "发送", let f = frameOf(e),
+        if (attr(e, kAXRoleAttribute) as? String) == "AXButton", sendTitles.contains(str(e, kAXTitleAttribute) ?? ""), let f = frameOf(e),
            f.minX > cf.midX, f.minY >= cf.maxY - 20, f.minY < cf.maxY + 120, f.maxX <= cf.maxX + 40 { found.append(e) }
         for k in children(e) { walk(k, depth + 1) }
     }
@@ -128,6 +139,11 @@ func chatState(_ w: AXUIElement) -> [String: Any]? {
 }
 /// The named chat is open, with the right kind, in this same run.
 func chatIs(_ s: [String: Any]?) -> Bool { same(s?["title"] as? String, name) && (s?["count_label"] is String) == group }
+/// The open chat shows a bubble equal, scalar by scalar, to one of the proof texts. No proof text means no proof.
+func proven(_ s: [String: Any]?) -> Bool {
+    guard !proof.isEmpty, let bubbles = s?["bubbles"] as? [String] else { return false }
+    return bubbles.contains { b in let bs = scalars(b); return proof.contains { $0 == bs } }
+}
 
 switch command {
 case "activate":
@@ -199,10 +215,11 @@ case "open":
     }
     diag("row_not_visible")
 case "set_composer":
-    // Writes only if, in this same run, the named chat is open and the composer is still empty, so a chat switch or
-    // a draft typed since the last read is never overwritten.
+    // Writes only if, in this same run, the named chat is open, shows a proof text and the composer is still empty,
+    // so a chat switch or a draft typed since the last read is never overwritten.
     guard !name.isEmpty, let w = window() else { fail("usage") }
     let s = chatState(w)
+    if chatIs(s), !proven(s) { fail("chat_unverified") }
     guard chatIs(s), (s?["composer_text"] as? String) == "", let c = findFresh(w, { ident($0) == "chat_input_field" }) else { fail("state_changed") }
     AXUIElementSetAttributeValue(c, kAXValueAttribute as CFString, text as CFString) == .success ? out(["ok": true]) : fail("ui_unavailable")
 case "click_send":
@@ -212,8 +229,10 @@ case "click_send":
     guard !name.isEmpty, let w = window() else { fail("usage") }
     func verified() -> Bool {
         let s = chatState(w)
-        return chatIs(s) && same(s?["composer_text"] as? String, text) && (s?["send_enabled"] as? Bool) == true
+        return chatIs(s) && proven(s) && same(s?["composer_text"] as? String, text) && (s?["send_enabled"] as? Bool) == true
     }
+    let first = chatState(w)
+    if chatIs(first), !proven(first) { fail("chat_unverified") }
     guard verified() else { fail("state_changed") }
     guard let composer = findFresh(w, { ident($0) == "chat_input_field" }), let cf = frameOf(composer),
           let b = sendButton(w, cf) else { fail("send_control_not_found") }

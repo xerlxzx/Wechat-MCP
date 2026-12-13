@@ -12,10 +12,12 @@ from .names import look_alike_keys, name_keys
 
 @dataclass(frozen=True)
 class Recipient:
-    """Display name and kind of one conversation, and how many distinct contacts and conversations use that name."""
+    """Display name and kind of one conversation, how many distinct contacts and conversations use that name, and
+    the recent texts that only this conversation holds (search/live.py proof_texts), newest first."""
     display_name: str | None = field(repr=False)
     kind: str | None
     name_count: int
+    proof: tuple = field(default=(), repr=False)
 
 
 def resolve_recipient(config, conversation_id: str, *, repository=None, adapter_factory=None) -> Recipient:
@@ -26,6 +28,9 @@ def resolve_recipient(config, conversation_id: str, *, repository=None, adapter_
     name, so "Mom" and "Mom" + U+200B count as 2. This includes contacts that have no chat and so never show in
     WeChat's chat list. The target itself counts once, so a unique name gives 1. A name with an empty key
     gives 0, which the sender refuses as ambiguous.
+    proof is read only for a name with a count of 1: the window check needs it only then. The names in the
+    databases do not cover every title that WeChat shows (a group without a stored name shows its members' names),
+    so the name count alone does not tell which chat a window shows; the proof texts do.
     repository is the live layer to read through (the MCP server passes its own, so the caches are shared); without
     it a new one is made. Raises conversation_not_found, plus the live layer's open and read codes.
     """
@@ -33,11 +38,14 @@ def resolve_recipient(config, conversation_id: str, *, repository=None, adapter_
         from ..search.live import LiveRepository
         repository = LiveRepository(config, adapter_factory=adapter_factory)
         try:
-            conversations, contacts = repository.directory()
+            return _resolve(repository, conversation_id)
         finally:
-            repository.close()  # One read: keep no connection open after it.
-    else:
-        conversations, contacts = repository.directory()
+            repository.close()  # One call: keep no connection open after it.
+    return _resolve(repository, conversation_id)
+
+
+def _resolve(repository, conversation_id: str) -> Recipient:
+    conversations, contacts = repository.directory()
     matches = [c for c in conversations if c["conversation_id"] == conversation_id]
     if len(matches) != 1:
         raise BridgeError("conversation_not_found")
@@ -54,7 +62,8 @@ def resolve_recipient(config, conversation_id: str, *, repository=None, adapter_
                     if any(same(c.get(column)) for column in ("display_name", "remark", "nickname"))}
         holders.add(record["source_username"])
         count = len(holders)
-    return Recipient(name, record.get("kind"), count)
+    proof = repository.proof_texts(conversation_id) if count == 1 else ()
+    return Recipient(name, record.get("kind"), count, proof)
 
 
 def message_conversation(config, message_id: str, *, repository=None, adapter_factory=None) -> str:

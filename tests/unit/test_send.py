@@ -25,6 +25,7 @@ class Fake:
         self.title, self.count, self.composer, self.echo, self._trusted = title, count, composer, echo, trusted
         self.bubbles = ['older']; self.calls = []; self.send_enabled = True; self.pid = pid; self.pids = []
         self.fail_after_click = False; self.open_title = open_title; self.set_ignored = False; self.press_error = None
+        self.proofs = []
 
     def wechat_pid(self):
         self.calls.append('pid')
@@ -37,8 +38,10 @@ class Fake:
     def state(self, pid):
         self.pids.append(pid)
         return WindowState(self.title, self.count, self.composer, self.send_enabled if self.composer else False, tuple(self.bubbles))
-    def set_composer(self, pid, name, kind, text):
-        self.calls.append('set:' + text)
+    def set_composer(self, pid, name, kind, text, proof):
+        self.calls.append('set:' + text); self.proofs.append(proof)
+        if self.title == name and not any(bubble in proof for bubble in self.bubbles):
+            raise UiError('chat_unverified')   # like the helper: the open chat shows none of the proof texts
         if self.title != name or self.composer != '':
             raise UiError('state_changed')
         if not self.set_ignored:
@@ -47,17 +50,20 @@ class Fake:
         self.calls.append('clear')
         if self.title == name and self.composer == text:
             self.composer = ''
-    def click_send(self, pid, name, kind, text):
-        self.calls.append('click')
+    def click_send(self, pid, name, kind, text, proof):
+        self.calls.append('click'); self.proofs.append(proof)
         if self.press_error:
             raise self.press_error
+        if self.title == name and not any(bubble in proof for bubble in self.bubbles):
+            raise UiError('chat_unverified')   # like the helper: every check runs again in the step that presses
         if self.echo:
             self.bubbles.append(self.composer); self.composer = ''
         if self.fail_after_click:
             raise PressUncertain('ui_unavailable')
 
 
-def build(tmp_path, driver=None, *, name='Alice', kind='direct', count=1, allowed=None, account_error=None, confirm=None, start=1000.0):
+def build(tmp_path, driver=None, *, name='Alice', kind='direct', count=1, allowed=None, account_error=None, confirm=None, start=1000.0,
+          proof=('older',)):
     driver = driver or Fake(count=None if kind == 'direct' else '(3)')
     now = [start]
     log = SendLog(tmp_path, KEY, clock=lambda: now[0])
@@ -73,7 +79,7 @@ def build(tmp_path, driver=None, *, name='Alice', kind='direct', count=1, allowe
             raise BridgeError(account_error)
 
     ticks = iter(range(10 ** 6))
-    sender = Sender(driver, log, lambda conversation_id: Recipient(name, kind, count), check_allowlist=check_allowlist,
+    sender = Sender(driver, log, lambda conversation_id: Recipient(name, kind, count, proof), check_allowlist=check_allowlist,
                     check_account=check_account, lock=nullcontext, confirm=confirm, sleep=lambda s: None,
                     clock=lambda: next(ticks) * 0.5)
     sender.checked = checked
@@ -265,13 +271,13 @@ def test_unblock_lifts_the_block(tmp_path):
 
 def test_an_older_identical_bubble_does_not_confirm_a_new_send(tmp_path):
     driver = Fake(echo=False); driver.bubbles = ['hi']
-    sender, *_ = build(tmp_path, driver)
+    sender, *_ = build(tmp_path, driver, proof=('hi',))
     assert sender.send(CONV, 'Alice', 'hi')['state'] == 'unconfirmed'
 
 
 def test_an_identical_text_sent_again_is_confirmed_by_the_extra_bubble(tmp_path):
     driver = Fake(); driver.bubbles = ['hi']
-    sender, *_ = build(tmp_path, driver)
+    sender, *_ = build(tmp_path, driver, proof=('hi',))
     assert sender.send(CONV, 'Alice', 'hi')['state'] == 'sent'
 
 
@@ -280,7 +286,7 @@ class NoSend(Fake):
     def __init__(self, arriving, **kwargs):
         super().__init__(**kwargs)
         self.arriving = arriving
-    def click_send(self, pid, name, kind, text):
+    def click_send(self, pid, name, kind, text, proof):
         self.calls.append('click')
         self.composer = ''
         self.bubbles.extend(self.arriving)
@@ -295,19 +301,19 @@ def test_an_incoming_identical_bubble_with_any_other_change_is_unconfirmed(tmp_p
 
 def test_a_send_is_confirmed_when_older_bubbles_scroll_out_at_the_top(tmp_path):
     class Window(Fake):
-        def click_send(self, pid, name, kind, text):
-            super().click_send(pid, name, kind, text)
+        def click_send(self, pid, name, kind, text, proof):
+            super().click_send(pid, name, kind, text, proof)
             del self.bubbles[0]
     driver = Window(); driver.bubbles = ['a', 'hi', 'c']
-    sender, *_ = build(tmp_path, driver)
+    sender, *_ = build(tmp_path, driver, proof=('c',))
     assert sender.send(CONV, 'Alice', 'hi')['state'] == 'sent'
     assert driver.bubbles == ['hi', 'c', 'hi']
 
 
 def test_a_list_that_only_lost_its_top_bubble_is_unconfirmed(tmp_path):
     class Shrink(NoSend):
-        def click_send(self, pid, name, kind, text):
-            super().click_send(pid, name, kind, text)
+        def click_send(self, pid, name, kind, text, proof):
+            super().click_send(pid, name, kind, text, proof)
             del self.bubbles[0]
     driver = Shrink([]); driver.bubbles = ['older', 'hi']
     sender, *_ = build(tmp_path, driver)

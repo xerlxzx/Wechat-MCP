@@ -20,7 +20,7 @@ from tests.support.errors import tool_error
 def case(tmp_path, monkeypatch):
     from wechat_bridge.send import account, recipient
     case, _ = service_case(tmp_path)
-    monkeypatch.setattr(recipient, 'resolve_recipient', lambda cfg, cid, **kw: Recipient('Fictional group', 'group', 1))
+    monkeypatch.setattr(recipient, 'resolve_recipient', lambda cfg, cid, **kw: Recipient('Fictional group', 'group', 1, ('older',)))
     monkeypatch.setattr(account, 'check_account', lambda cfg, pid, runner=None: None)
     turn_send_on(case.config.state_dir)
     return case
@@ -425,7 +425,7 @@ def test_a_context_message_of_the_same_chat_passes_and_one_of_another_chat_is_re
     from wechat_bridge.mcp.server import create_server
     from wechat_bridge.search.live import LiveRepository
     case = real_case(tmp_path, monkeypatch)
-    driver = Fake(title='Fictional group', count='(3)')
+    driver = Fake(title='Fictional group', count='(3)'); driver.bubbles = ['older', 'Known message']   # the group's text
     made, init = [], LiveRepository.__init__
     monkeypatch.setattr(LiveRepository, '__init__', lambda self, *a, **kw: made.append(self) or init(self, *a, **kw))
 
@@ -467,7 +467,7 @@ def test_the_second_chat_by_its_own_id_name_and_message_gets_the_text_and_the_re
     """The lookups find a chat that is not the first one, and a message in its own table."""
     from wechat_bridge.mcp.server import create_server
     case = real_case(tmp_path, monkeypatch)
-    driver = Fake(title='Fictional Carol')
+    driver = Fake(title='Fictional Carol'); driver.bubbles = ['older', 'A line in the other chat']
 
     async def scenario():
         async with Client(create_server(case.config, send_driver=driver)) as client:
@@ -478,7 +478,8 @@ def test_the_second_chat_by_its_own_id_name_and_message_gets_the_text_and_the_re
             assert reply.structured_content['conversation_id'] == direct
             assert reply.structured_content['recipient'] == {'display_name': 'Fictional Carol', 'kind': 'direct'}
     asyncio.run(scenario())
-    assert touched(driver) == ['activate', 'open', 'set:hello', 'click'] and driver.bubbles == ['older', 'hello']
+    assert touched(driver) == ['activate', 'open', 'set:hello', 'click']
+    assert driver.bubbles == ['older', 'A line in the other chat', 'hello']
 
 
 def test_the_id_of_one_chat_with_the_name_of_another_is_refused(tmp_path, monkeypatch):
@@ -615,7 +616,7 @@ def test_a_client_that_disconnects_while_the_chat_opens_writes_nothing(tmp_path)
         'from wechat_bridge.send.recipient import Recipient\n'
         'from wechat_bridge.send.tool import call_abandoned\n'
         'case, _ = service_case(pathlib.Path(sys.argv[1]))\n'
-        'recipient.resolve_recipient = lambda cfg, cid, **kw: Recipient("Fictional group", "group", 1)\n'
+        'recipient.resolve_recipient = lambda cfg, cid, **kw: Recipient("Fictional group", "group", 1, ("older",))\n'
         'account.check_account = lambda cfg, pid, runner=None: None\n'
         'class Slow(Fake):\n'
         '    saw_abandoned = None\n'

@@ -33,7 +33,7 @@ def setup(tmp_path, source_root, monkeypatch):
     from wechat_bridge.core.config import create_config
     from wechat_bridge.send import account, recipient
     config = create_config(tmp_path / 'state', source_root, repo_root=tmp_path / 'repo')
-    monkeypatch.setattr(recipient, 'resolve_recipient', lambda cfg, cid: Recipient('Alice', 'direct', 1))
+    monkeypatch.setattr(recipient, 'resolve_recipient', lambda cfg, cid: Recipient('Alice', 'direct', 1, ('older',)))
     monkeypatch.setattr(account, 'check_account', lambda cfg, pid, runner=None: None)
     return config
 

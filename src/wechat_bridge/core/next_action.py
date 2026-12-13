@@ -122,11 +122,13 @@ _SEND_GROUPS = {
         "refused_recipient_name_unsafe",
         "refused_no_accessibility", "refused_wechat_not_running", "refused_wechat_ambiguous", "refused_wrong_account",
         "refused_wechat_not_frontmost", "refused_target_obscured", "refused_no_window", "refused_chat_list_not_showing",
-        "refused_chat_not_in_list", "refused_chat_ambiguous", "refused_row_not_visible", "refused_draft_present"),
+        "refused_chat_not_in_list", "refused_chat_ambiguous", "refused_row_not_visible", "refused_draft_present",
+        "refused_recipient_unverifiable"),
     "stop_and_report": (
         "send_cancelled", "throttled", "duplicate_send", "refused_busy", "send_log_unavailable",
         "refused_account_unverified", "refused_state_changed", "refused_send_control_not_found",
-        "refused_ui_unavailable", "refused_wrong_chat", "refused_composer_mismatch", "send_helper_untrusted"),
+        "refused_ui_unavailable", "refused_wrong_chat", "refused_chat_unverified", "refused_composer_mismatch",
+        "send_helper_untrusted"),
 }
 
 # Moments (search/moments.py). moments_unavailable: the action for reasons key_missing and unreadable;

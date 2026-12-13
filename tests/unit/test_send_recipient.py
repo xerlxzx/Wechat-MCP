@@ -23,7 +23,7 @@ KEY = b'k' * 32
 class World:
     """Two chats, one message in each, and one window. The test changes the world while a send runs."""
     def __init__(self, tmp_path):
-        self.chats = {ALICE: Recipient('Alice', 'direct', 1), BOB: Recipient('Bob', 'direct', 1)}
+        self.chats = {ALICE: Recipient('Alice', 'direct', 1, ('older',)), BOB: Recipient('Bob', 'direct', 1, ('older',))}
         self.messages = {IN_ALICE: ALICE, IN_BOB: BOB}
         self.allowed, self.enabled, self.gone, self.time = None, True, False, 1000.0
         self.resolved, self.held, self.on_lock, self.on_resolve = [], 0, None, {}
@@ -81,11 +81,11 @@ class Recording(Fake):
     def open_chat(self, pid, name, kind):
         self.seen.append(('open', name, kind)); super().open_chat(pid, name, kind)
 
-    def set_composer(self, pid, name, kind, text):
-        self.seen.append(('set', name, kind, text)); super().set_composer(pid, name, kind, text)
+    def set_composer(self, pid, name, kind, text, proof):
+        self.seen.append(('set', name, kind, text)); super().set_composer(pid, name, kind, text, proof)
 
-    def click_send(self, pid, name, kind, text):
-        self.seen.append(('click', name, kind, text)); super().click_send(pid, name, kind, text)
+    def click_send(self, pid, name, kind, text, proof):
+        self.seen.append(('click', name, kind, text)); super().click_send(pid, name, kind, text, proof)
 
 
 # The positive case ---------------------------------------------------------------------------------------------------
@@ -113,7 +113,7 @@ def test_no_person_is_asked_and_no_answer_is_needed(tmp_path):
 def test_the_window_gets_the_name_and_kind_read_from_the_databases_not_the_callers_words(tmp_path):
     """The caller gives a name only to prove which chat it means. The steps use what the lookup returned."""
     world = World(tmp_path)
-    world.chats[ALICE] = Recipient('Team', 'group', 1)
+    world.chats[ALICE] = Recipient('Team', 'group', 1, ('older',))
     world.driver = world.sender.driver = Recording(title='Team', count='(3)')
     assert world.send(name='Team')['recipient'] == {'display_name': 'Team', 'kind': 'group'}
     assert world.driver.seen[0] == ('open', 'Team', 'group')
@@ -139,14 +139,14 @@ def test_a_name_that_is_close_but_not_equal_is_refused(tmp_path, name):
 
 
 @pytest.mark.parametrize('recipient, expected', [
-    (Recipient('Alice', 'direct', 2), 'refused_recipient_ambiguous'),    # another contact or chat has the name
-    (Recipient('Alice', 'direct', 0), 'refused_recipient_ambiguous'),
-    (Recipient('Alice', 'group', 3), 'refused_recipient_ambiguous'),
-    (Recipient(None, 'direct', 1), 'refused_recipient_unnamed'),
-    (Recipient('', 'direct', 1), 'refused_recipient_unnamed'),
-    (Recipient('Alice', None, 1), 'refused_recipient_unnamed'),
-    (Recipient('Alice', 'channel', 1), 'refused_recipient_unnamed'),
-    (Recipient('Alice\u200b', 'direct', 1), 'refused_recipient_name_unsafe')])
+    (Recipient('Alice', 'direct', 2, ('older',)), 'refused_recipient_ambiguous'),    # another contact or chat has the name
+    (Recipient('Alice', 'direct', 0, ('older',)), 'refused_recipient_ambiguous'),
+    (Recipient('Alice', 'group', 3, ('older',)), 'refused_recipient_ambiguous'),
+    (Recipient(None, 'direct', 1, ('older',)), 'refused_recipient_unnamed'),
+    (Recipient('', 'direct', 1, ('older',)), 'refused_recipient_unnamed'),
+    (Recipient('Alice', None, 1, ('older',)), 'refused_recipient_unnamed'),
+    (Recipient('Alice', 'channel', 1, ('older',)), 'refused_recipient_unnamed'),
+    (Recipient('Alice\u200b', 'direct', 1, ('older',)), 'refused_recipient_name_unsafe')])
 def test_a_chat_whose_name_does_not_mean_one_chat_is_refused(tmp_path, recipient, expected):
     world = World(tmp_path)
     world.chats[ALICE] = recipient
@@ -238,23 +238,23 @@ def empty_allowlist(world):
 
 
 def become_group(world):
-    world.chats[ALICE] = Recipient('Alice', 'group', 1)
+    world.chats[ALICE] = Recipient('Alice', 'group', 1, ('older',))
 
 
 def rename(world):
-    world.chats[ALICE] = Recipient('Alice B', 'direct', 1)
+    world.chats[ALICE] = Recipient('Alice B', 'direct', 1, ('older',))
 
 
 def swap_with_bob(world):
-    world.chats[ALICE] = Recipient('Bob', 'direct', 1)   # the same ID now means another chat
+    world.chats[ALICE] = Recipient('Bob', 'direct', 1, ('older',))   # the same ID now means another chat
 
 
 def share_the_name(world):
-    world.chats[ALICE] = Recipient('Alice', 'direct', 2)
+    world.chats[ALICE] = Recipient('Alice', 'direct', 2, ('older',))
 
 
 def lose_the_name(world):
-    world.chats[ALICE] = Recipient(None, 'direct', 1)
+    world.chats[ALICE] = Recipient(None, 'direct', 1, ('older',))
 
 
 def vanish(world):
@@ -278,16 +278,16 @@ def test_a_change_during_the_wait_for_the_lock_touches_nothing(tmp_path, change,
 
 
 @pytest.mark.parametrize('after, expected', [
-    (Recipient('Alice', 'group', 1), 'refused_state_changed'),          # same name, now a group
-    (Recipient('Alice ', 'direct', 1), 'refused_state_changed'),         # renamed by one space
-    (Recipient('Alice\u0301', 'direct', 1), 'refused_state_changed'),    # renamed by a combining mark
-    (Recipient('\uff21lice', 'direct', 1), 'refused_state_changed'),     # a look-alike first letter
-    (Recipient('Bob', 'direct', 1), 'refused_state_changed'),            # the ID now means another chat
-    (Recipient('Alice', 'direct', 2), 'refused_recipient_ambiguous'),    # a second chat took the same name
-    (Recipient('Alice', 'direct', 0), 'refused_recipient_ambiguous'),
-    (Recipient(None, 'direct', 1), 'refused_recipient_unnamed'),
-    (Recipient('Alice', None, 1), 'refused_recipient_unnamed'),
-    (Recipient('Alice\u200b', 'direct', 1), 'refused_recipient_name_unsafe')])
+    (Recipient('Alice', 'group', 1, ('older',)), 'refused_state_changed'),          # same name, now a group
+    (Recipient('Alice ', 'direct', 1, ('older',)), 'refused_state_changed'),         # renamed by one space
+    (Recipient('Alice\u0301', 'direct', 1, ('older',)), 'refused_state_changed'),    # renamed by a combining mark
+    (Recipient('\uff21lice', 'direct', 1, ('older',)), 'refused_state_changed'),     # a look-alike first letter
+    (Recipient('Bob', 'direct', 1, ('older',)), 'refused_state_changed'),            # the ID now means another chat
+    (Recipient('Alice', 'direct', 2, ('older',)), 'refused_recipient_ambiguous'),    # a second chat took the same name
+    (Recipient('Alice', 'direct', 0, ('older',)), 'refused_recipient_ambiguous'),
+    (Recipient(None, 'direct', 1, ('older',)), 'refused_recipient_unnamed'),
+    (Recipient('Alice', None, 1, ('older',)), 'refused_recipient_unnamed'),
+    (Recipient('Alice\u200b', 'direct', 1, ('older',)), 'refused_recipient_name_unsafe')])
 def test_a_recipient_that_is_different_at_the_second_read_is_refused(tmp_path, after, expected):
     world = World(tmp_path)
     world.on_lock = lambda: world.chats.__setitem__(ALICE, after)
@@ -318,8 +318,8 @@ def test_a_change_after_the_text_is_written_presses_nothing(tmp_path, change, ex
     world = World(tmp_path)
     set_composer = world.driver.set_composer
 
-    def then_change(pid, name, kind, text):
-        set_composer(pid, name, kind, text)
+    def then_change(pid, name, kind, text, proof):
+        set_composer(pid, name, kind, text, proof)
         change(world)
     world.driver.set_composer = then_change
     assert code(world.send) == expected
@@ -331,7 +331,7 @@ def test_a_change_after_the_text_is_written_presses_nothing(tmp_path, change, ex
     # Nothing was pressed, so the same text is not a duplicate once the change is undone.
     world.driver.set_composer = set_composer
     world.gone, world.enabled, world.allowed = False, True, None
-    world.chats[ALICE] = Recipient('Alice', 'direct', 1)
+    world.chats[ALICE] = Recipient('Alice', 'direct', 1, ('older',))
     world.time += 5
     assert world.send()['state'] == 'sent'
 

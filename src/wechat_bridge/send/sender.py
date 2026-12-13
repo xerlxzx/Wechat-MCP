@@ -9,6 +9,14 @@ again before the text is written, and again before Send is pressed, the sender c
 that sending is still on, that the allowlist still holds the conversation and that it still resolves to the same
 unique name and kind; any difference refuses.
 
+The window shows a title and no conversation ID, and WeChat shows some chats under a title that the databases do not
+hold. So a title alone does not say which conversation is open. The open chat must also show a message bubble equal
+to a proof text: a recent text message that the databases hold for this conversation and for no other conversation
+(search/live.py proof_texts). A conversation without such a text is refused before any window
+step (refused_recipient_unverifiable), and a window that shows none of them is refused before anything is written
+(refused_chat_unverified). The helper checks the same thing again in the step that writes the text and in the step
+that presses Send.
+
 A wrong conversation that is given with its own ID and its own name passes these checks: the sender cannot know
 which chat the user meant. The allowlist limits where a send can go, and the result names the chat that got it.
 
@@ -26,6 +34,7 @@ from .names import emoji_joiner, ignorable, unsafe_name
 
 MAX_TEXT_CHARACTERS = 2000
 CONFIRM_SECONDS = 3.0
+PROOF_SECONDS = 2.0   # how long the window may take to show the bubbles of a chat that was just opened
 CONVERSATION_ID = re.compile(r"conversation_[0-9a-f]{64}")
 
 # Helper codes and the public code each one maps to. Every helper code is reported before anything is pressed.
@@ -42,6 +51,7 @@ UI_REFUSALS = {
     "chat_name_ambiguous": "refused_chat_ambiguous",
     "row_not_visible": "refused_row_not_visible",
     "state_changed": "refused_state_changed",
+    "chat_unverified": "refused_chat_unverified",
     "send_control_not_found": "refused_send_control_not_found",
     "ui_unavailable": "refused_ui_unavailable",
     "helper_unavailable": "send_helper_unavailable",
@@ -102,6 +112,11 @@ def title_matches(state: WindowState, name: str, kind: str) -> bool:
     return state.title == name and (state.count_label is not None) == (kind == "group")
 
 
+def shows_proof(state: WindowState, proof: tuple) -> bool:
+    """A visible bubble equals one of the proof texts, compared code point by code point like the helper."""
+    return any(bubble in proof for bubble in state.bubbles)
+
+
 @dataclass(frozen=True)
 class Target:
     """What one send was resolved to: one conversation, its name and kind as read from the databases, and the text."""
@@ -155,12 +170,14 @@ class Sender:
             raise BridgeError("refused_recipient_name_unsafe")
         self.check_enabled()
         self.check_allowlist(conversation_id)
-        name, kind = self._resolved(conversation_id)
+        name, kind, proof = self._resolved(conversation_id)
         if recipient_name != name:
             raise BridgeError("refused_recipient_mismatch")
         if context_message_id is not None:
             if self.message_conversation is None or self.message_conversation(context_message_id) != conversation_id:
                 raise BridgeError("refused_context_mismatch")
+        if not proof:
+            raise BridgeError("refused_recipient_unverifiable")   # before the question and before any window step
         if self.confirm is not None and self.confirm(name, kind, text) is not True:
             raise BridgeError("send_cancelled")
         target = Target(conversation_id, name, kind, text)
@@ -170,7 +187,7 @@ class Sender:
             return self._send_locked(target)
 
     def _resolved(self, conversation_id):
-        """Name and kind of the conversation, read live; refuses a missing, unsafe or shared name."""
+        """Name, kind and proof texts of the conversation, read live; refuses a missing, unsafe or shared name."""
         recipient = self.resolve(conversation_id)
         name, kind = recipient.display_name, recipient.kind
         if not name or kind not in ("direct", "group"):
@@ -179,20 +196,26 @@ class Sender:
             raise BridgeError("refused_recipient_name_unsafe")
         if recipient.name_count != 1:
             raise BridgeError("refused_recipient_ambiguous")
-        return name, kind
+        proof = recipient.proof
+        if not isinstance(proof, tuple) or not all(isinstance(text, str) and text for text in proof):
+            raise BridgeError("refused_recipient_unverifiable")
+        return name, kind, proof
 
-    def _check_again(self, target: Target) -> None:
+    def _check_again(self, target: Target) -> tuple:
         """Before the first window step, before the text is written and before Send is pressed: the call is still
         wanted, sending is still on, the allowlist still holds the conversation and it still resolves to the same
-        unique name and kind."""
+        unique name and kind. Returns the proof texts as the databases hold them now; none refuses."""
         # The database read comes first: it can wait behind a read call, and the other three must be fresh after it.
-        resolved = self._resolved(target.conversation_id)
+        name, kind, proof = self._resolved(target.conversation_id)
         if self.abandoned():
             raise BridgeError("send_cancelled")
         self.check_enabled()
         self.check_allowlist(target.conversation_id)
-        if resolved != (target.name, target.kind):
+        if (name, kind) != (target.name, target.kind):
             raise BridgeError("refused_state_changed")
+        if not proof:
+            raise BridgeError("refused_recipient_unverifiable")
+        return proof
 
     def _state(self, pid) -> WindowState:
         try:
@@ -246,10 +269,11 @@ class Sender:
             raise BridgeError("refused_ui_unavailable")
         if state.composer_text != "":
             raise BridgeError("refused_draft_present")
+        proof = self._check_again(target)   # opening the chat took time: nothing is written if anything changed
+        state = self._proven(pid, name, kind, proof, state)
         baseline = state.bubbles
-        self._check_again(target)   # opening the chat took time: nothing is written if anything changed
         try:
-            driver.set_composer(pid, name, kind, text)
+            driver.set_composer(pid, name, kind, text, proof)
             state = self._state(pid)
             if not title_matches(state, name, kind) or state.composer_text != text or state.send_enabled is not True:
                 raise BridgeError("refused_composer_mismatch")
@@ -268,7 +292,7 @@ class Sender:
             self._clear_if_ours(pid, name, kind, text)
             raise
         try:
-            self._check_again(target)   # the last look before the press
+            proof = self._check_again(target)   # the last look before the press
         except BaseException:
             # Nothing was pressed: take our text back out, close the attempt as refused and lift the pending block.
             self._clear_if_ours(pid, name, kind, text)
@@ -276,7 +300,7 @@ class Sender:
             self._lift(conversation_id)
             raise
         try:
-            driver.click_send(pid, name, kind, text)
+            driver.click_send(pid, name, kind, text, proof)
         except UiError as error:
             # The helper refused before pressing: nothing was sent. Take our text back out and say so.
             code = ui_refusal(error.code)
@@ -302,6 +326,22 @@ class Sender:
         except BridgeError:
             pass   # The pending block written before the press already holds.
         return sent_to(UNCONFIRMED, target)
+
+    def _proven(self, pid, name, kind, proof, state) -> WindowState:
+        """The window state once the open chat shows a proof text; refused_chat_unverified when it shows none.
+
+        A chat that was just opened can take a moment to show its bubbles, so the window is read again for a short
+        time. The title and kind must hold in every read."""
+        end = self.clock() + PROOF_SECONDS
+        while True:
+            if not title_matches(state, name, kind):
+                raise BridgeError("refused_wrong_chat")
+            if shows_proof(state, proof):
+                return state
+            if self.clock() >= end:
+                raise BridgeError("refused_chat_unverified")
+            self.sleep(0.25)
+            state = self._state(pid)
 
     def _clear_if_ours(self, pid, name, kind, text):
         """Take our text back out. The driver checks chat and contents in the same step it clears, so a chat switch

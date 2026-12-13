@@ -1,0 +1,170 @@
+"""The open chat must show a text that the databases hold for the target conversation only (a proof text).
+
+A window shows a title and no conversation ID, and WeChat shows some chats under a title that the databases do not
+hold. These cases use the fake window: a chat with the right title and kind that shows other messages gets nothing.
+"""
+import pytest
+
+from tests.unit.test_send import CONV, Fake, build, code, events
+from tests.unit.test_send_recipient import ALICE, World
+from wechat_bridge.send.driver import WindowState
+from wechat_bridge.send.recipient import Recipient
+from wechat_bridge.send.sender import shows_proof, ui_refusal
+
+OPENED = ['pid', 'activate', 'open']
+MINE = 'a line of this chat'
+
+
+@pytest.mark.parametrize('kind, count', [('direct', None), ('group', '(3)')])
+@pytest.mark.parametrize('shown', [[], ['a line of some other chat'], ['A line of this chat'], [MINE + ' '],
+                                   ['a line of this chat́'], ['older', 'hello']])
+def test_a_chat_with_the_right_title_and_kind_that_shows_other_messages_gets_nothing(tmp_path, kind, count, shown):
+    driver = Fake(count=count); driver.bubbles = list(shown)
+    sender, driver, log, _ = build(tmp_path, driver, kind=kind, proof=(MINE,))
+    assert code(lambda: sender.send(CONV, 'Alice', 'hello')) == 'refused_chat_unverified'
+    assert driver.calls == OPENED and driver.composer == '' and driver.bubbles == shown
+    assert log.blocks() == {} and [e['event'] for e in events(log)] == ['refused']   # counts toward the limits
+
+
+@pytest.mark.parametrize('shown', [[MINE], ['one', MINE, 'two'], [MINE, MINE]])
+def test_a_chat_that_shows_a_proof_text_gets_the_message(tmp_path, shown):
+    driver = Fake(); driver.bubbles = list(shown)
+    sender, driver, _, _ = build(tmp_path, driver, proof=('not on the screen', MINE))
+    assert sender.send(CONV, 'Alice', 'hello')['state'] == 'sent'
+    assert driver.calls == OPENED + ['set:hello', 'click'] and driver.bubbles == shown + ['hello']
+    assert driver.proofs == [('not on the screen', MINE)] * 2      # the write and the press both got the proof
+
+
+@pytest.mark.parametrize('proof', [(), None, [MINE], MINE, (MINE, 3), ('',), (MINE, ''), (None,), {MINE}])
+def test_a_conversation_without_a_usable_proof_is_refused_before_any_window_step(tmp_path, proof):
+    asked = []
+    driver = Fake(); driver.bubbles = [MINE]
+    sender, driver, log, _ = build(tmp_path, driver, proof=proof, confirm=lambda *a: asked.append(a) or True)
+    assert code(lambda: sender.send(CONV, 'Alice', 'hello')) == 'refused_recipient_unverifiable'
+    assert driver.calls == [] and asked == [] and sender.checked == [] and log.blocks() == {}
+
+
+class Late(Fake):
+    """The messages of the chat show only at read number `at` of the window after the chat opens."""
+    def __init__(self, at, **kwargs):
+        super().__init__(**kwargs)
+        self.at, self.reads, self.then_title = at, 0, None
+
+    def open_chat(self, pid, name, kind):
+        super().open_chat(pid, name, kind)
+        self.reads, self.bubbles = 0, []
+
+    def state(self, pid):
+        self.reads += 1
+        if self.reads == self.at:
+            self.bubbles = [MINE]
+            self.title = self.then_title or self.title
+        return super().state(pid)
+
+
+def test_a_chat_that_shows_its_messages_a_moment_after_it_opens_gets_the_message(tmp_path):
+    sender, driver, _, _ = build(tmp_path, Late(3), proof=(MINE,))
+    assert sender.send(CONV, 'Alice', 'hello')['state'] == 'sent'
+    assert driver.calls == OPENED + ['set:hello', 'click']
+
+
+def test_the_wait_for_a_proof_text_ends(tmp_path):
+    sender, driver, _, _ = build(tmp_path, Late(10 ** 6), proof=(MINE,))
+    assert code(lambda: sender.send(CONV, 'Alice', 'hello')) == 'refused_chat_unverified'
+    assert driver.calls == OPENED and 2 <= driver.reads <= 12
+
+
+def test_a_window_that_changes_chat_during_the_wait_is_the_wrong_chat(tmp_path):
+    driver = Late(3); driver.then_title = 'Bob'       # the proof text shows, but under another title
+    sender, driver, _, _ = build(tmp_path, driver, proof=(MINE,))
+    assert code(lambda: sender.send(CONV, 'Alice', 'hello')) == 'refused_wrong_chat'
+    assert driver.calls == OPENED
+
+
+def test_each_step_gets_the_proof_that_the_databases_hold_at_that_moment(tmp_path):
+    """The databases are read before the write and again before the press, and each step gets the proof of its own
+    read, so a text that another chat has got in between is no longer a proof at the press."""
+    world = World(tmp_path)
+    world.driver.bubbles = ['older', 'newer']
+    world.on_resolve = {3: lambda: world.chats.update({ALICE: Recipient('Alice', 'direct', 1, ('newer', 'older'))}),
+                        4: lambda: world.chats.update({ALICE: Recipient('Alice', 'direct', 1, ('newer',))})}
+    assert world.send()['state'] == 'sent'
+    assert world.driver.proofs == [('newer', 'older'), ('newer',)]
+
+
+@pytest.mark.parametrize('late, expected', [((), 'refused_recipient_unverifiable'), (('not shown',), 'refused_chat_unverified'),
+                                            (None, 'refused_recipient_unverifiable')])
+def test_a_proof_that_is_gone_before_the_press_presses_nothing(tmp_path, late, expected):
+    """After the write, the databases hold the only proof text for a second chat as well (or hold no proof at all):
+    nothing is pressed, the text is taken back out and the chat is not left blocked."""
+    world = World(tmp_path)
+    world.on_resolve = {4: lambda: world.chats.update({ALICE: Recipient('Alice', 'direct', 1, late)})}
+    assert code(world.send) == expected
+    assert world.driver.calls[:5] == OPENED + ['set:hello'] + (['click'] if late else ['clear'])
+    assert 'clear' in world.driver.calls and world.driver.calls.count('click') == (1 if late else 0)
+    assert world.driver.composer == '' and world.driver.bubbles == ['older'] and world.log.blocks() == {}
+
+
+def test_a_window_that_shows_another_chat_at_the_write_gets_nothing(tmp_path):
+    """The sender saw the proof, then the window changed to a chat with the same title before the write. The step
+    that writes looks again and refuses."""
+    class Swap(Fake):
+        def set_composer(self, pid, name, kind, text, proof):
+            self.bubbles = ['a line of some other chat']     # same title and kind, other messages
+            super().set_composer(pid, name, kind, text, proof)
+    sender, driver, log, _ = build(tmp_path, Swap())
+    assert code(lambda: sender.send(CONV, 'Alice', 'hello')) == 'refused_chat_unverified'
+    assert driver.composer == '' and 'click' not in driver.calls and log.blocks() == {}
+
+
+def test_a_window_that_shows_another_chat_at_the_press_is_not_pressed(tmp_path):
+    class Swap(Fake):
+        def click_send(self, pid, name, kind, text, proof):
+            self.bubbles = ['a line of some other chat']
+            super().click_send(pid, name, kind, text, proof)
+    sender, driver, log, _ = build(tmp_path, Swap())
+    assert code(lambda: sender.send(CONV, 'Alice', 'hello')) == 'refused_chat_unverified'
+    assert driver.bubbles == ['a line of some other chat'] and log.blocks() == {}
+    assert [(e['event'], e.get('state')) for e in events(log)] == [
+        ('attempt', None), ('result', 'refused_chat_unverified'), ('refused', None)]
+
+
+def test_shows_proof_compares_whole_texts_code_point_by_code_point():
+    def window(*bubbles):
+        return WindowState('Alice', None, '', False, tuple(bubbles))
+    assert shows_proof(window('x', MINE), (MINE,))
+    assert not shows_proof(window(MINE), ())
+    assert not shows_proof(window(), (MINE,))
+    for near in (MINE.upper(), MINE + '\n', ' ' + MINE, MINE[:-1], MINE + MINE, 'café'):
+        assert not shows_proof(window(near), (MINE, 'café'))
+    assert shows_proof(window('café'), (MINE, 'café'))
+
+
+def test_the_helper_code_for_an_unproven_chat_has_its_own_refusal():
+    assert ui_refusal('chat_unverified') == 'refused_chat_unverified'
+
+
+class Directory:
+    """A live layer stand-in: one chat named Alice, and a second holder of the name when `twin` is set."""
+    def __init__(self, twin):
+        self.twin, self.asked = twin, []
+
+    def directory(self):
+        chats = [{'conversation_id': CONV, 'source_username': 'fictional-a', 'display_name': 'Alice', 'kind': 'direct'}]
+        contacts = [{'source_username': 'fictional-b', 'display_name': 'Alice' if self.twin else 'Bob', 'remark': '',
+                     'nickname': ''}]
+        return chats, contacts
+
+    def proof_texts(self, conversation_id):
+        self.asked.append(conversation_id)
+        return (MINE,)
+
+
+def test_the_recipient_lookup_reads_the_proof_of_the_named_conversation_and_only_for_a_unique_name():
+    from wechat_bridge.send.recipient import resolve_recipient
+    unique, shared = Directory(twin=False), Directory(twin=True)
+    found = resolve_recipient(None, CONV, repository=unique)
+    assert (found.name_count, found.proof) == (1, (MINE,)) and unique.asked == [CONV]
+    found = resolve_recipient(None, CONV, repository=shared)
+    assert (found.name_count, found.proof) == (2, ()) and shared.asked == []
+    assert MINE not in repr(resolve_recipient(None, CONV, repository=unique))
