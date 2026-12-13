@@ -1,4 +1,4 @@
-"""The enable-send switch: only a person at a terminal turns it on, with a typed phrase; off needs nothing."""
+"""The send switch: on by default, `disable-send` turns it off, and only a person at a terminal turns it on again."""
 import json
 import os
 import stat
@@ -9,7 +9,7 @@ from wechat_bridge.cli import main
 from wechat_bridge.core.config import write_private_json
 from wechat_bridge.core.errors import BridgeError
 from wechat_bridge.core.switches import (SEND_PHRASE, SEND_RISKS, SEND_STATE_FILE, disable_send, enable_send,
-                                         send_switch_on)
+                                         send_allowed, send_state, send_switch_on)
 
 
 class Terminal:
@@ -42,6 +42,47 @@ def state(tmp_path):
 
 def test_the_switch_is_off_by_default(state):
     assert send_switch_on(state) is False and send_switch_on(None) is False
+
+
+def test_sending_is_on_by_default_and_the_switch_has_three_states(state):
+    """No file: the default, on. `disable-send`: off, and it stays off. `enable-send`: on again."""
+    assert (send_state(state), send_allowed(state)) == ("default", True)
+    state.mkdir(mode=0o700)
+    assert (send_state(state), send_allowed(state)) == ("default", True)
+    disable_send(state)
+    assert (send_state(state), send_allowed(state), send_switch_on(state)) == ("turned_off", False, False)
+    enable_send(state, stdin=Terminal(SEND_PHRASE + "\n"), stderr=Terminal())
+    assert (send_state(state), send_allowed(state), send_switch_on(state)) == ("turned_on", True, True)
+
+
+def test_no_state_folder_to_look_in_is_off():
+    assert (send_state(None), send_allowed(None)) == ("unreadable", False)
+
+
+@pytest.mark.parametrize("content", ['{"version": 2, "enabled": true}', '{"version": 1, "enabled": "true"}',
+                                     '{"version": 1, "enabled": 1}', '{"version": 1}', '[]', 'not json', ''])
+def test_a_switch_file_that_is_not_a_valid_switch_is_off(state, content):
+    """Fail closed: only a file that is absent means the default. Anything unclear means read-only."""
+    state.mkdir(mode=0o700)
+    path = state / SEND_STATE_FILE
+    path.write_text(content)
+    path.chmod(0o600)
+    assert (send_state(state), send_allowed(state), send_switch_on(state)) == ("unreadable", False, False)
+
+
+def test_a_symlinked_or_shared_switch_file_is_off_even_when_it_says_on(state, tmp_path):
+    target = tmp_path / "elsewhere.json"
+    write_private_json(target, {"version": 1, "enabled": True})
+    state.mkdir(mode=0o700)
+    (state / SEND_STATE_FILE).symlink_to(target)
+    assert (send_state(state), send_allowed(state)) == ("unreadable", False)
+    (state / SEND_STATE_FILE).unlink()
+    (state / SEND_STATE_FILE).symlink_to(tmp_path / "nowhere.json")   # a dangling link is not "no file"
+    assert (send_state(state), send_allowed(state)) == ("unreadable", False)
+    (state / SEND_STATE_FILE).unlink()
+    write_private_json(state / SEND_STATE_FILE, {"version": 1, "enabled": True})
+    os.chmod(state / SEND_STATE_FILE, 0o644)
+    assert (send_state(state), send_allowed(state)) == ("unreadable", False)
 
 
 @pytest.mark.parametrize("stdin_tty, stderr_tty", [(False, True), (True, False), (False, False)])
