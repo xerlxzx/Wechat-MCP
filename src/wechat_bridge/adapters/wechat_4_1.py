@@ -1355,12 +1355,13 @@ class Wechat41Adapter:
     def payloads_at(self, schema, table, local_ids):
         """{local_id: the payload bytes of the row} for the given rows of one message table that still exist.
 
-        zstd is removed as decode_message does and nothing else is changed. For a payload that decode_payload
-        refuses, the value is what readable_payload still gives, which can be None. Rows are read 200 at a time, and a batch over the reader's result limit is split in
-        half and read again, as messages_at does; only a single row that is itself too large raises
-        result_too_large.
+        zstd is removed as decode_message does and nothing else is changed. A payload that decode_payload refuses
+        (over 1 MiB, an unknown compression flag, zstd data that it cannot read in full) raises its code: a reader
+        that compares texts cannot read such a row, so it must not go on as if the row held none. Rows are read 200
+        at a time, and a batch over the reader's result limit is split in half and read again, as messages_at
+        does; only a single row that is itself too large raises result_too_large.
         """
-        from .messages import decode_payload, readable_payload
+        from .messages import decode_payload
         found = {}
         ids = sorted({i for i in local_ids if type(i) is int})
         pending = [ids[i:i + 200] for i in range(0, len(ids), 200)]
@@ -1378,10 +1379,7 @@ class Wechat41Adapter:
                     pending[:0] = [chunk[:len(chunk) // 2], chunk[len(chunk) // 2:]]
                     continue
                 for row in rows:
-                    try:
-                        found[row["local_id"]] = decode_payload(row["content"], row["flag"])
-                    except BridgeError:
-                        found[row["local_id"]] = readable_payload(row["content"], row["flag"])
+                    found[row["local_id"]] = decode_payload(row["content"], row["flag"])
             self.observations[schema.database_id] = now_utc()
         return found
 

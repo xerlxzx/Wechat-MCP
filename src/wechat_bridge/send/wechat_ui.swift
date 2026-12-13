@@ -160,6 +160,8 @@ func proven(_ s: [String: Any]?) -> Bool {
 /// gives each command. The steps that write and press call this in their own run, right before they look for a
 /// proof text, so the proof is always read from the end of the chat that is open at that moment.
 let scrollSteps = 24
+/// Written to stderr right before the press (PRESS_MARK in macos.py).
+let pressMark = "wechat_ui: pressing"
 func scrollToEnd(_ w: AXUIElement) {
     func messageList() -> AXUIElement? { findFresh(w) { ident($0) == "chat_message_list" } }
     func shown() -> String? {
@@ -286,6 +288,9 @@ case "click_send":
     guard verified() else { fail("state_changed") }
     guard let composer = findFresh(w, { ident($0) == "chat_input_field" }), let cf = frameOf(composer),
           let b = sendButton(w, cf) else { fail("send_control_not_found") }
+    // The bridge reads this line only when the run ends without a reply (a crash or its time limit). Without it the
+    // run ended before the press, so nothing can have been sent.
+    FileHandle.standardError.write(Data((pressMark + "\n").utf8))
     mouseClick(b, recheck: { if !verified() { fail("state_changed") } })
     out(["ok": true])
 case "clear_composer":

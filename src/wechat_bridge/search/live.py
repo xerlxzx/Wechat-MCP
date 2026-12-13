@@ -89,8 +89,31 @@ RESOURCE_DB, HARDLINK_DB = 'message/message_resource.db', 'hardlink/hardlink.db'
 _STORED_ATTRIBUTE = re.compile(r"""="([^"]*)"|='([^']*)'""")
 _TAG_STOP = re.compile(r"""[>"']""")
 STORED_DEPTH = 3     # markup inside a text (escaped XML, XML in a CDATA section) is read again this many times
-STORED_JOIN = 5000   # a text that is joined from pieces has at most this many characters before entities are replaced
+STORED_JOIN = 5000   # a text that is joined from pieces has at most this many characters, without the white space at its ends
 STORED_PIECES = 64   # and at most this many pieces
+
+
+_CHARACTER_ZEROS = re.compile(r'&#([xX]?)0+(?=[0-9A-Fa-f])')
+_LONG_CHARACTER = re.compile(r'&#(?:[xX][0-9A-Fa-f]{7,}|[0-9]{8,});?')
+_XML_ENTITY = re.compile(r'&(?:#[xX]([0-9A-Fa-f]{1,6})|#([0-9]{1,7})|(lt|gt|amp|quot|apos));')
+_XML_NAMED = {'lt': '<', 'gt': '>', 'amp': '&', 'quot': '"', 'apos': "'"}
+
+
+def _html_unescape(text: str) -> str:
+    """html.unescape, with a numeric reference past the last code point replaced first: Python refuses to read a
+    number of more than 4,300 digits, and html.unescape gives U+FFFD for any number past U+10FFFF."""
+    return html.unescape(_LONG_CHARACTER.sub('\ufffd', text)) if '&' in text else text
+
+
+def _xml_unescape(text: str) -> str:
+    """The references that an XML parser replaces: the five named ones and numeric ones, each to its own code point.
+    html.unescape maps U+0080 to U+009F to other characters, and an XML parser does not."""
+    def one(match):
+        if match.group(3):
+            return _XML_NAMED[match.group(3)]
+        number = int(match.group(1), 16) if match.group(1) else int(match.group(2))
+        return chr(number) if 0 < number <= 0x10FFFF and not 0xD800 <= number <= 0xDFFF else match.group(0)
+    return _XML_ENTITY.sub(one, text) if '&' in text else text
 
 
 def _stored_parts(text: str) -> list:
@@ -112,10 +135,11 @@ def _markup_parts(text: str) -> list:
     Each piece of character data and each CDATA section; the pieces between two tags joined, so a comment or a
     second CDATA section does not split a text; all the text inside an element joined; and each attribute value,
     which may have white space around its "=", as written and with its tabs and line breaks as spaces. A joined
-    text is given as written and with the entities of its character data replaced. A join over STORED_JOIN
-    characters or STORED_PIECES pieces is left out. A tag that never ends is character data.
+    text is given as written (when that has at most STORED_JOIN characters) and with the entities of its character
+    data replaced (when that has at most STORED_JOIN characters without the white space at its ends). A join of more
+    than STORED_PIECES pieces is left out. A tag that never ends is character data.
     """
-    parts, pieces, ends, opened, gone = [], [], [0], [], set()
+    parts, pieces, ends, proper_ends, opened, gone = [], [], [0], [0], [], set()
 
     def find(mark, start):
         if mark in gone:
@@ -127,14 +151,35 @@ def _markup_parts(text: str) -> list:
 
     def data(raw, plain):
         if raw:
-            pieces.append((raw, raw if plain else html.unescape(raw)))
+            proper = raw if plain else _html_unescape(raw)
+            xml = raw if plain else _xml_unescape(raw)
+            # (as written, entities replaced as html does, as an XML parser does, white space at the start and end)
+            pieces.append((raw, proper, xml, len(proper) - len(proper.lstrip()), len(proper) - len(proper.rstrip())))
             ends.append(ends[-1] + len(raw))
+            proper_ends.append(proper_ends[-1] + len(proper))
             parts.append(raw)
 
     def joined(start):
-        if 2 <= len(pieces) - start <= STORED_PIECES and ends[-1] - ends[start] <= STORED_JOIN:
-            parts.append(''.join(raw for raw, _ in pieces[start:]))
-            parts.append(''.join(proper for _, proper in pieces[start:]))
+        count = len(pieces) - start
+        if not 2 <= count <= STORED_PIECES:
+            return
+        if ends[-1] - ends[start] <= STORED_JOIN:
+            parts.append(''.join(piece[0] for piece in pieces[start:]))
+        # Without the white space at its two ends, measured from the lengths alone, so that no long text is built.
+        first, last = start, len(pieces) - 1
+        while first <= last and pieces[first][3] == len(pieces[first][1]):
+            first += 1
+        while last >= first and pieces[last][4] == len(pieces[last][1]):
+            last -= 1
+        if first > last:
+            return
+        core = proper_ends[last + 1] - proper_ends[first] - pieces[first][3] - pieces[last][4]
+        if core <= STORED_JOIN:
+            for form in (1, 2):
+                words = [piece[form] for piece in pieces[first:last + 1]]
+                words[0] = words[0].lstrip()
+                words[-1] = words[-1].rstrip()
+                parts.append(''.join(words))
 
     run = at = 0      # the first piece since the last tag; the place in the text
     while at < len(text):
@@ -205,14 +250,18 @@ def stored_texts(data: bytes | None) -> tuple:
     """The texts that the payload of a message row holds and that a chat could show for it as a label.
 
     The whole payload, the payload without a leading "sender:" line, and what its markup holds (_markup_parts and
-    _stored_parts), each as stored and with its XML entities replaced, each also with CR LF and CR as LF, and each
-    without the white space around it. A text that holds markup itself (escaped XML, XML in a CDATA section) is
+    _stored_parts), each as stored and with its references replaced (as html.unescape does and as an XML parser
+    does, after leading zeros in numeric references are removed), each also with CR LF and CR as LF, and each
+    without the white space around it. A payload that declares an entity raises xml_declaration_denied. A text that holds markup itself (escaped XML, XML in a CDATA section) is
     read in the same way, STORED_DEPTH times. Bytes that are not UTF-8 are replaced and also left out, and NUL is
     removed, so a row that the message decoder refuses still gives its text. Only texts of PROOF_MIN_CHARACTERS to
     PROOF_MAX_CHARACTERS characters are kept: no other text can equal a proof text.
     """
     if not data:
         return ()
+    if re.search(rb'<!entity', data, re.I):
+        # A parser that reads the declaration would replace an entity with any text, which no reader here follows.
+        raise BridgeError("xml_declaration_denied")
     level = []
     for errors in ('replace', 'ignore'):     # a chat may show a mark for a bad byte, or leave it out
         whole = data.decode('utf-8', errors).replace('\0', '')
@@ -223,7 +272,8 @@ def stored_texts(data: bytes | None) -> tuple:
     for depth in range(STORED_DEPTH + 2):
         inner = []
         for text in level:
-            forms = [text, html.unescape(text)]
+            text = _CHARACTER_ZEROS.sub(r'&#\1', text)     # XML allows any number of leading zeros in a reference
+            forms = [text, _html_unescape(text), _xml_unescape(text)]
             forms += [form.replace('\r\n', '\n').replace('\r', '\n') for form in forms if '\r' in form]
             for form in forms:
                 if form not in found:

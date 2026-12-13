@@ -541,37 +541,98 @@ def test_a_line_end_that_a_parser_reads_as_a_line_feed_counts_against_a_proof(wo
     assert proofs(live)['Frank Moss'] == ('kept',)
 
 
-@pytest.mark.parametrize('flag', [0, 4])
-def test_a_payload_that_is_too_large_for_the_decoder_still_counts_against_a_proof(world, live, flag):
+def _two_frames(xml):
     from compression import zstd
+    half = len(xml) // 2
+    return zstd.compress(xml[:half]) + zstd.compress(xml[half:])
+
+
+def _large_window(xml):
+    from compression import zstd
+    return zstd.compress(xml, options={zstd.CompressionParameter.window_log: 25})
+
+
+ROW_P = f'<msg><appmsg><title>{P}</title></appmsg></msg>'.encode()
+UNREADABLE = {
+    'over 1 MiB, not compressed': (lambda: (ROW_P[:-6] + b'<des>' + b'x' * (1 << 20) + b'</des></msg>', 0), 'payload_too_large'),
+    'over 1 MiB once unpacked': (lambda: (__import__('compression.zstd').zstd.compress(ROW_P[:-6] + b'<des>' + b'x' * (1 << 20) + b'</des></msg>'), 4), 'payload_too_large'),
+    'an unknown compression flag': (lambda: (ROW_P, 9), 'unsupported_compression'),
+    'two compressed frames': (lambda: (_two_frames(ROW_P), 4), 'malformed_compression'),
+    'a frame and a plain tail': (lambda: (__import__('compression.zstd').zstd.compress(ROW_P) + b'tail', 4), 'malformed_compression'),
+    'a frame with a large window': (lambda: (_large_window(ROW_P + b' ' * (1 << 24)), 4), 'payload_too_large'),
+}
+
+
+@pytest.mark.parametrize('form', sorted(UNREADABLE))
+def test_a_row_that_cannot_be_read_in_full_stops_the_proof_texts(world, live, form):
+    """A row of another chat that the bridge cannot read in full could hold the words. So no proof text is given
+    while it is in the compared range, and no send goes out."""
+    make, expected = UNREADABLE[form]
+    payload, flag = make()
     add_chat(world, 'fictional-frank', 'Frank Moss', [P, 'kept'])
     add_chat(world, 'fictional-gail', 'Gail Reed', ['placeholder'])
-    import random
-    chance = random.Random(4)
-    filler = ' '.join(''.join(chance.choice('abcdefghijklmnopqrstuvwxyz') for _ in range(chance.randint(2, 9))) for _ in range(190_000))
-    xml = f'<msg><appmsg><des>{filler}</des><title>{P}</title></appmsg></msg>'.encode()
-    stored = zstd.compress(xml) if flag else xml
-    assert len(xml) > 1 << 20 and (not flag or P.encode() not in stored)      # the compressed row does not show the words
-    put(world, 'fictional-gail', LINK, stored, flag)
+    put(world, 'fictional-gail', LINK, payload, flag)
+    with pytest.raises(BridgeError) as raised:
+        proofs(live)
+    assert raised.value.code in (expected, 'malformed_compression', 'payload_too_large')
+
+
+def test_a_row_that_declares_an_entity_stops_the_proof_texts(world, live):
+    add_chat(world, 'fictional-frank', 'Frank Moss', [P, 'kept'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['placeholder'])
+    put(world, 'fictional-gail', LINK, b'<!DOCTYPE msg [<!ENTITY e "a line that">]><msg><appmsg><title>&e; two chats could show</title></appmsg></msg>')
+    with pytest.raises(BridgeError) as raised:
+        proofs(live)
+    assert raised.value.code == 'xml_declaration_denied'
+
+
+REFERENCE_FORMS = {
+    'zero-padded reference and a comment': '<msg><appmsg><title>&#x' + '0' * 5000 + '61; line that <!-- -->two chats could show</title></appmsg></msg>',
+    'two zero-padded decimal references': '<msg><appmsg><title>&#' + '0' * 2600 + '97; line that <!---->two chats could sh&#' + '0' * 2600 + '111;w</title></appmsg></msg>',
+    'white space before a split text': '<msg><appmsg><title>' + ' ' * 5000 + 'a line that <!-- -->two chats could show' + '\n' * 3000 + '</title></appmsg></msg>',
+    'escaped comment before it': '<msg><a>&lt;!--</a><appmsg><title>&#x' + '0' * 5000 + '61; line that <!-- -->two chats could show</title></appmsg></msg>',
+}
+
+
+@pytest.mark.parametrize('form', sorted(REFERENCE_FORMS))
+def test_padding_does_not_move_a_text_past_the_join_limit(world, live, form):
+    add_chat(world, 'fictional-frank', 'Frank Moss', [P, 'kept'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['placeholder'])
+    put(world, 'fictional-gail', LINK, REFERENCE_FORMS[form].encode())
     assert proofs(live)['Frank Moss'] == ('kept',)
 
 
-def test_known_limit_a_row_that_is_too_large_to_read_stops_the_proof_texts(world, live):
-    """Known limit: one row over the size that the reader gives back makes the read fail. No proof text is given,
-    so no send goes out."""
-    add_chat(world, 'fictional-frank', 'Frank Moss', [P, 'kept'])
+@pytest.mark.parametrize('reference', ['&#' + '0' * 4400 + '65;', '&#1' + '2' * 4400 + ';', '&#x1' + 'f' * 4400 + ';'])
+def test_a_very_long_character_reference_does_not_stop_the_proof_texts(world, live, reference):
+    add_chat(world, 'fictional-frank', 'Frank Moss', ['Only Frank has this', 'kept'])
     add_chat(world, 'fictional-gail', 'Gail Reed', ['placeholder'])
-    table = 'Msg_' + hashlib.md5(b'fictional-gail').hexdigest()
-    write_sql(world, 'message/message_0.db', f"UPDATE {table} SET local_type={LINK}, message_content=zeroblob(9 * 1024 * 1024) WHERE local_id=1")
-    with pytest.raises(BridgeError) as raised:
-        proofs(live)
-    assert raised.value.code == 'result_too_large'
+    put(world, 'fictional-gail', LINK, f'<msg><appmsg><title>{reference} a title</title></appmsg></msg>'.encode())
+    assert proofs(live)['Frank Moss'] == ('kept', 'Only Frank has this')
 
 
-def test_a_payload_with_a_flag_that_the_decoder_refuses_still_counts_against_a_proof(world, live):
-    add_chat(world, 'fictional-frank', 'Frank Moss', [P, 'kept'])
+@pytest.mark.parametrize('title', ['caf&eacute; au lait in the morning', 'caf&eacute; au <!-- -->lait in the morning',
+                                   '<b>caf&eacute;</b> au lait in the morning'])
+def test_a_named_reference_that_a_browser_knows_counts_against_a_proof(world, live, title):
+    """A chat that shows the label with a web view would show "é" for "&eacute;", which an XML parser refuses."""
+    add_chat(world, 'fictional-frank', 'Frank Moss', ['café au lait in the morning', 'kept'])
     add_chat(world, 'fictional-gail', 'Gail Reed', ['placeholder'])
-    put(world, 'fictional-gail', LINK, f'<msg><appmsg><title>{P}</title></appmsg></msg>'.encode(), flag=9)
+    put(world, 'fictional-gail', LINK, f'<msg><appmsg><title>{title}</title></appmsg></msg>'.encode())
+    assert proofs(live)['Frank Moss'] == ('kept',)
+
+
+def test_a_split_text_with_a_reference_that_html_maps_to_another_character(world, live):
+    words = 'a line\x85with a next-line mark'
+    add_chat(world, 'fictional-frank', 'Frank Moss', [words, 'kept'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['placeholder'])
+    put(world, 'fictional-gail', LINK, b'<msg><a>&lt;!--</a><appmsg><title>a line&#x85;with a <!-- -->next-line mark</title></appmsg></msg>')
+    assert proofs(live)['Frank Moss'] == ('kept',)
+
+
+def test_a_reference_that_html_maps_to_another_character_counts_as_an_xml_parser_reads_it(world, live):
+    words = 'a line\x85with a next-line mark'
+    add_chat(world, 'fictional-frank', 'Frank Moss', [words, 'kept'])
+    add_chat(world, 'fictional-gail', 'Gail Reed', ['placeholder'])
+    put(world, 'fictional-gail', LINK, b'<msg><appmsg><title>a line&#x85;with a next-line mark</title></appmsg></msg>')
     assert proofs(live)['Frank Moss'] == ('kept',)
 
 

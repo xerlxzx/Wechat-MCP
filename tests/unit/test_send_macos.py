@@ -29,6 +29,8 @@ class Runner:
         reply = self.replies.get(args[1], {'ok': True})
         if isinstance(reply, BaseException):
             raise reply
+        if isinstance(reply, tuple):     # (stdout, stderr)
+            return subprocess.CompletedProcess(args, 0, reply[0], reply[1])
         return subprocess.CompletedProcess(args, 0, reply if isinstance(reply, str) else json.dumps(reply), '')
 
 
@@ -145,11 +147,34 @@ def test_helper_error_codes_pass_through_only_when_known(tmp_path, capsys):
     assert 'rows_now=3 steps=2' in capsys.readouterr().err
 
 
-@pytest.mark.parametrize('reply', ['not json', subprocess.TimeoutExpired('x', 1), OSError()])
-def test_unclear_output_at_the_press_is_press_uncertain_elsewhere_ui_error(tmp_path, reply):
+MARK = 'wechat_ui: pressing\n'
+
+
+@pytest.mark.parametrize('reply', [('not json', MARK), ('', 'other line\n' + MARK), subprocess.TimeoutExpired('x', 1, stderr=MARK),
+                                   subprocess.TimeoutExpired('x', 1, stderr=MARK.encode())])
+def test_unclear_output_after_the_press_mark_is_press_uncertain_elsewhere_ui_error(tmp_path, reply):
     mac, runner, _ = driver(tmp_path, Runner({'click_send': reply, 'set_composer': reply}))
     assert code(lambda: mac.click_send(1, 'n', 'direct', 't', ('p',)), PressUncertain) == 'ui_unavailable'
     assert code(lambda: mac.set_composer(1, 'n', 'direct', 't', ('p',))) == 'ui_unavailable'
+
+
+@pytest.mark.parametrize('reply', ['not json', ('not json', 'wechat_ui: pressing later\n'), subprocess.TimeoutExpired('x', 1),
+                                   subprocess.TimeoutExpired('x', 1, stderr='scrolling\n'), OSError()])
+def test_a_press_step_that_ends_without_a_reply_before_the_mark_pressed_nothing(tmp_path, reply):
+    """The helper writes the mark right before the press. A run that ends without a reply and without the mark,
+    for example at its time limit while it scrolls the chat, ended before the press: nothing can have been sent."""
+    mac, runner, _ = driver(tmp_path, Runner({'click_send': reply}))
+    assert code(lambda: mac.click_send(1, 'n', 'direct', 't', ('p',))) == 'ui_unavailable'
+
+
+def test_the_press_mark_of_the_driver_is_the_one_that_the_helper_writes_right_before_the_press():
+    from pathlib import Path
+    import wechat_bridge.send.macos as macos
+    source = (Path(macos.__file__).parent / 'wechat_ui.swift').read_text(encoding='utf-8')
+    assert f'let pressMark = "{macos.PRESS_MARK}"\n' in source
+    press = source[source.index('case "click_send":'):source.index('case "clear_composer":')]
+    mark = '    FileHandle.standardError.write(Data((pressMark + "\\n").utf8))\n    mouseClick(b, recheck:'
+    assert mark in press and press.count('pressMark') == 1 and press.index('scrollToEnd(w)') < press.index('pressMark')
 
 
 def test_a_refusal_reply_at_the_press_is_a_ui_error(tmp_path):

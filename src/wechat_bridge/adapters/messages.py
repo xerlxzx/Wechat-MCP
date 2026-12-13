@@ -14,7 +14,6 @@ from .models import Message
 from .wire import parse_fields
 
 MAX_PAYLOAD = 1048576
-READABLE_PAYLOAD = 8 * MAX_PAYLOAD
 
 
 def decode_payload(content: bytes | str | None, flag: int) -> bytes:
@@ -43,24 +42,6 @@ def decode_payload(content: bytes | str | None, flag: int) -> bytes:
         return result
     except zstd.ZstdError:
         raise BridgeError("malformed_compression") from None
-
-
-def readable_payload(content: bytes | str | None, flag: int) -> bytes | None:
-    """The bytes that can still be read of a payload that decode_payload refuses, for a reader that only looks for
-    texts in it. A payload over 1 MiB is given whole when it is not compressed; a zstd payload is given up to
-    READABLE_PAYLOAD bytes of its content; a payload with another flag, or zstd data that cannot be read, is given
-    as stored. None when the content is no text and no bytes.
-    """
-    data = content.encode("utf-8") if isinstance(content, str) else content
-    if not isinstance(data, bytes):
-        return None
-    if flag == 4:
-        try:
-            decoder = zstd.ZstdDecompressor(options={zstd.DecompressionParameter.window_log_max: 23})
-            return decoder.decompress(data, READABLE_PAYLOAD)
-        except zstd.ZstdError:
-            return data
-    return data
 
 
 def payload_text(data: bytes) -> str:

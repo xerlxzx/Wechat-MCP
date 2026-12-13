@@ -31,6 +31,7 @@ PREFIX = "wechat-ui-"
 BUILD_TIMEOUT = 300
 OPEN_TIMEOUT = 120
 STEP_TIMEOUT = 20
+PRESS_MARK = "wechat_ui: pressing"   # the helper writes this line to stderr right before it presses Send
 DIAG = re.compile(r"(?:(?:rows_now|rows_max|steps|at_end|list|front)=(?:\d+|true|false|True|False)(?: |$))+", re.ASCII)
 
 
@@ -148,18 +149,29 @@ class MacDriver:
     def _call(self, command: str, request: dict | None = None, *, timeout=STEP_TIMEOUT, pressing=False) -> dict:
         """One helper run. A reply carrying an error code is a UiError (the helper reports errors only before it acts).
 
-        With pressing=True a crash, timeout or unreadable output raises PressUncertain, since the press may have happened.
+        With pressing=True a crash, timeout or unreadable output raises PressUncertain once the helper has written
+        PRESS_MARK, since the press may have happened. Without the mark the run ended before the press: UiError.
         """
         helper = self._helper()
-        fail = PressUncertain if pressing else UiError
+
+        def fail(stderr=None):
+            if isinstance(stderr, bytes):
+                stderr = stderr.decode("utf-8", "replace")
+            pressed = pressing and isinstance(stderr, str) and PRESS_MARK in stderr.splitlines()
+            return (PressUncertain if pressed else UiError)("ui_unavailable")
         try:
             result = self.runner([str(helper), command], input=json.dumps(request) if request is not None else "",
                                  capture_output=True, encoding="utf-8", timeout=timeout, env=_clean_env(), check=False)
-            reply = json.loads(result.stdout)
+        except subprocess.TimeoutExpired as error:
+            raise fail(error.stderr) from None
         except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-            raise fail("ui_unavailable") from None
+            raise fail() from None
+        try:
+            reply = json.loads(result.stdout)
+        except (ValueError, TypeError):
+            raise fail(result.stderr) from None
         if not isinstance(reply, dict):
-            raise fail("ui_unavailable")
+            raise fail(result.stderr)
         if "error" in reply:
             code = reply["error"]
             diag = reply.get("diag")
