@@ -27,9 +27,10 @@ you ask.
 Status: experimental. v0.4.0 as released is verified on synthetic data only.
 One earlier v0.4.0 build had a short read-only run of the read tools on a
 real account.
-Sending was tested with synthetic databases and a simulated WeChat window; it
-has not been run against a real WeChat account, and the helper program that
-works the WeChat window was compiled, not run.
+Sending was tested with synthetic databases and a simulated WeChat window. No
+message has been sent to a real WeChat account: of the helper program that
+works the WeChat window, only the steps that read the window and open a chat
+ran against a real WeChat.
 [Test status](docs/compatibility.md#test-status) gives the details.
 
 ## What you can ask

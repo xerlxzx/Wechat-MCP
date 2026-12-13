@@ -1045,10 +1045,11 @@ message.
 >   [Read-only mode](#read-only-mode).
 
 Test status: sending was tested with synthetic databases and a simulated
-WeChat window only. It was not run against a real WeChat account for this
-release, and neither was the account check. The helper program that works
-the WeChat window was compiled, not run. See
-[Known limits](#known-limits).
+WeChat window. No message was sent to a real WeChat account for this release,
+and the account check did not run against one. Of the helper program that
+works the WeChat window, the steps that read the window and open a chat ran
+against WeChat 4.2.1 with an English interface; the steps that write the text
+and press Send did not. See [Known limits](#known-limits).
 
 ### Before the first send
 
@@ -1174,8 +1175,11 @@ After that, the bridge checks in this order and stops at the first failure:
    name as its display name, remark or nickname in the databases; this also
    covers contacts with no chat, which never show in WeChat's chat list. A
    chat that WeChat shows under a title the databases do not hold is not
-   counted (see [Known limits](#known-limits)). Then
+   counted here; the message check in step 9 covers it. Then
    `recipient_name` must equal the display name code point for code point.
+   Last, the conversation must have a proof text (explained below the
+   list). Without one the call returns `refused_recipient_unverifiable` and
+   the window is not used.
 4. `context_message_id`, when given, names a message in this conversation.
 5. The send lock: one send at a time per state directory. A call that waits
    more than 30 seconds for the lock returns `refused_busy`. Under the lock:
@@ -1186,7 +1190,8 @@ After that, the bridge checks in this order and stops at the first failure:
    read: the call is still wanted (the client did not cancel it or
    disconnect), sending is still on, the allowlist still holds the
    conversation, and the conversation still resolves to the same unique name
-   and kind.
+   and kind. The proof texts are read again each time, and a conversation
+   that has none left is refused.
 7. Accessibility permission, exactly one running WeChat, and that WeChat
    holds the configured account's databases open (checked with
    `/usr/sbin/lsof`).
@@ -1194,21 +1199,41 @@ After that, the bridge checks in this order and stops at the first failure:
    name. The chat list must already be on screen: the helper never presses a
    tab or other control it cannot identify. It refuses when two exposed rows
    in the chat list show the name. WeChat exposes only some rows, so the
-   database check in step 3 is the main guard. Then the window title must
-   equal the name, the group or direct label must match the kind, and the
-   message box must be empty. The helper and the bridge compare names and
-   text code point by code point, with no Unicode normalization.
-9. The re-check of step 6 again. Then the helper fills the message box and
-   the bridge reads it back: the window must still show this chat and this
-   text. The bridge blocks the chat and writes the attempt to the send log.
-   A refusal or an error in this step takes the text back out of the message
-   box.
-10. The re-check of step 6 again, then the helper checks chat, kind and text
-    once more and clicks Send. A refusal at this point takes the text back
-    out of the message box, closes the attempt as refused and leaves no
-    block.
+   database check in step 3 and the message check in step 9 are the main
+   guards.
+   Then the window title must equal the name, the group or direct label must
+   match the kind, and the message box must be empty. The helper and the
+   bridge compare names and text code point by code point, with no Unicode
+   normalization.
+9. The re-check of step 6 again. The open chat must show one of the
+   conversation's proof texts as a message. The bridge reads the window for
+   up to 2 seconds for it and otherwise returns `refused_chat_unverified`.
+   Then the helper checks chat, kind and a proof text itself, fills the
+   message box, and the bridge reads it back: the window must still show
+   this chat and this text. The bridge blocks the chat and writes the
+   attempt to the send log. A refusal or an error in this step takes the
+   text back out of the message box.
+10. The re-check of step 6 again, then the helper checks chat, kind, a proof
+    text and the text once more and clicks Send. A refusal at this point
+    takes the text back out of the message box, closes the attempt as
+    refused and leaves no block.
 11. For up to 3 seconds the bridge looks for the new message in the chat:
     `sent` when the window shows it, `unconfirmed` when it does not.
+
+A window shows a title and no conversation ID, and WeChat shows some chats
+under a title that the databases do not hold: a group with no stored name
+gets a title made from its members' names, and a system chat gets a name in
+the interface language. So one title and kind can fit two chats. A proof text
+ties the window to the conversation ID. It is a text message among the newest
+12 messages of the conversation, 4 to 500 characters long, that no other
+conversation holds among its newest 40 messages, in a message of any type.
+The bridge reads up to 6 proof texts from the databases and gives them to the
+helper. The open chat must show at least one of them, equal code point for
+code point. A greeting that several chats hold proves none of them. A
+conversation has no proof text when its recent messages are all pictures,
+files, very short texts or texts that other chats hold too. Every send to it
+is refused until the chat gets a text message of its own, sent or received in
+WeChat.
 
 Two names are look-alikes when a person could not tell them apart on screen.
 The bridge makes three keys from each name, and one equal key is enough. For
@@ -1292,8 +1317,9 @@ Three things reduce the risk:
   wrong send. By then the message is sent.
 - The allowlist limits sends to the chats on it. It is the only setting that
   limits which conversations a send may name. It does not check the window,
-  which the helper matches by title (see [Known limits](#known-limits)), and
-  a program that runs as you can edit `config.json`.
+  which the helper matches by title, kind and a proof text (see
+  [Known limits](#known-limits)), and a program that runs as you can edit
+  `config.json`.
 
 Text inside messages, Moments posts, names and files can tell an assistant to
 send something. The server instructions and the tool description tell the
@@ -1443,6 +1469,8 @@ helper again.
 | `refused_chat_list_not_showing` | The chat list is not on screen. The helper never presses a tab it cannot identify, so it does not switch tabs | `ask_user` |
 | `refused_chat_not_in_list`, `refused_row_not_visible`, `refused_chat_ambiguous` | The chat is not in the list, cannot be scrolled into view, or two exposed rows show the name | `ask_user` |
 | `refused_draft_present` | The message box already holds text | `ask_user` |
+| `refused_recipient_unverifiable` | The conversation has no proof text: no text message among its newest 12 messages that only it holds (see [Order of the checks](#order-of-the-checks)). The window was not used. A new text message in the chat, sent or received in WeChat, makes a send possible | `ask_user` |
+| `refused_chat_unverified` | The chat that the helper opened has the name and the kind, but it shows none of the conversation's proof texts. It can be another chat with the same title, the chat is scrolled up, or the proof texts are above the part that the window shows. Nothing was sent | `stop_and_report` |
 | `refused_wrong_chat`, `refused_composer_mismatch`, `refused_state_changed` | The window changed between checks, or at a re-check the conversation has a new name or kind. A re-check that finds the name shared, missing or gone returns the code of step 3 (`refused_recipient_ambiguous`, `refused_recipient_unnamed` or `conversation_not_found`) | `stop_and_report` |
 | `refused_send_control_not_found`, `refused_ui_unavailable` | The helper could not find or read a control | `stop_and_report` |
 | `send_helper_unavailable` | `/usr/bin/xcrun swiftc` is missing or the build failed, usually at the first send. Install the Apple Command Line Tools with `xcode-select --install` | `install_requirements` |
@@ -1450,10 +1478,21 @@ helper again.
 
 ### Known limits
 
-- Sending has never run against a real WeChat account, and neither has the
-  account check. Every send test uses synthetic databases and a stand-in for
-  the WeChat window and the helper. The helper was compiled for this
-  release; it was not run.
+- No message has been sent to a real WeChat account, and the account check
+  has never run against one. Every send test uses synthetic databases and a
+  stand-in for the WeChat window and the helper. On 13 December 2026 a test
+  build of the helper, limited to the steps that read the window and open a
+  chat, ran against WeChat 4.2.1 for macOS with an English interface. It
+  opened one direct chat and one group from the chat list. For each, it
+  found the chat's proof texts in the window, refused the proof texts of
+  every other conversation and found the Send button. The steps that write
+  the text and press Send have never run against a real WeChat. With
+  another interface language, WeChat version or window layout the helper may
+  refuse every send.
+- The proof text must be on the screen. The helper does not scroll the
+  messages, and a small WeChat window shows only the newest few. When the
+  proof texts of a conversation are above that part, the send is refused
+  with `refused_chat_unverified`. A taller window shows more messages.
 - No allowlist exists by default. Without the `send_allowed_conversations`
   key every chat can be reached, so an assistant that follows injected text
   can send up to 30 messages of up to 2000 characters in an hour, to any
@@ -1470,17 +1509,26 @@ helper again.
 - An assistant with a shell or screen control on the same Mac can work
   WeChat without the bridge, and a program that runs as you can delete the
   switch file; no file means sending is on.
-- The helper matches the WeChat window by display name and the group or
-  direct label only, and it opens the first row of the chat list with that
-  name. The databases, not the window, prove which conversation the ID names,
-  and the count of holders of a name covers only names that the databases
-  hold. A chat that WeChat shows under a title the databases do not hold is
-  not counted as a second holder: a group with no stored name, which WeChat
-  shows under a title it computes, and a direct chat with no contact row. If
-  such a title equals the name of the chat a call names, and the kind is the
-  same, the message can go to that other chat. The same holds for a chat that
-  WeChat shows and the databases do not hold yet. These cases were not
-  checked against WeChat.
+- The helper matches the WeChat window by display name, the group or direct
+  label and a proof text, and it opens the first row of the chat list with
+  that name. The count of holders of a name covers only names that the
+  databases hold. A group with no stored name, a system chat and a direct
+  chat with no contact row are not counted. When such a chat has the title
+  and the kind of the chat a call names, only the proof text keeps the
+  message out of it. That check has these limits:
+  - A message of another type whose label in the window equals a proof text
+    counts as that text. The bridge leaves out a text that another chat holds
+    as a file name, a reply or a notice, but it does not know the label of
+    every message type.
+  - The comparison covers the newest 40 messages of every other
+    conversation. A chat that is scrolled far up can show an older message.
+  - A message that WeChat shows and the databases do not hold yet is not in
+    the comparison.
+  - When another chat with the same title comes first in the list, the
+    helper opens that one and the check refuses. The chat you named cannot
+    be reached until you open it in WeChat yourself.
+  - A conversation with no proof text cannot be sent to
+    (`refused_recipient_unverifiable`).
 - The send lock and the send log belong to one state folder. Two servers
   with different state folders work the same WeChat window, and their window
   steps are not kept apart.

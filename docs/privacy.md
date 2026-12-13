@@ -71,7 +71,10 @@ bridge then sends a real message from your account that you cannot take back.
 The bridge checks that the call names one real chat and that the name matches
 it and no other name in the databases, but it never sees what you asked for: a call that names
 another real chat, with that chat's own ID and name, sends there. The result
-names the chat that got the message. Without an allowlist, nothing on the
+names the chat that got the message. To check that the right chat is open,
+the bridge gives the helper program up to 6 recent text messages of that chat
+for each send. They go to the helper's standard input on your Mac and are not
+written to a file. Without an allowlist, nothing on the
 server stops a send to any chat; the allowlist is the only setting that limits
 which chats a send may name. Whether your client asks before a tool call
 depends on the client and its settings, and it may not ask. If your client
@@ -79,7 +82,7 @@ offers a prompt, keep it on for `send_message` and do not choose "always
 allow". A program that runs as you, or an assistant with a shell or screen
 control, can turn sending on again or use WeChat directly. The WeChat terms of
 use forbid unauthorized third-party tools, and Tencent may limit, log out or
-ban the account. Sending has not been run against a real WeChat account.
+ban the account. No message has been sent to a real WeChat account in testing.
 
 To keep the bridge read-only, add `--read-only` after `serve` in your client
 configuration, or run `uv run wechat-bridge disable-send`; a read-only server

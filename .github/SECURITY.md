@@ -193,8 +193,8 @@ The checks of every send, in the order of
   chat of the configured account, with a name and a kind. It refuses a name
   that any other contact or chat uses, or a look-alike of it, as its display
   name, remark or nickname in the databases. A chat that WeChat shows under a
-  title the databases do not hold is not counted; see the known limits in
-  [docs/mcp.md](../docs/mcp.md#known-limits). A look-alike differs only by case, width, hidden
+  title the databases do not hold is not counted here; the message check of
+  the window step covers it. A look-alike differs only by case, width, hidden
   characters, or characters that the Unicode confusables data (UTS #39) lists
   as looking the same, such as a Cyrillic or Greek letter or the digit 0 or 1
   for a Latin letter. `recipient_name` must equal the display name exactly. Names
@@ -207,7 +207,9 @@ The checks of every send, in the order of
 - A check that the running WeChat holds the configured account's databases.
 - The window: the helper opens the chat by name, and the window title and the
   group or direct label must match before the text is written and before
-  Send is pressed.
+  Send is pressed. The open chat must also show a proof text: a recent text
+  message that the databases hold for this conversation and for no other. A
+  conversation without one is refused before the window is used.
 
 After the lock wait, before the text is written and right before Send is
 pressed, the bridge reads the recipient from the databases again and then
@@ -238,8 +240,8 @@ not vulnerabilities:
   reduce this. With no allowlist (the default), nothing on the server limits
   which chat a call names. The allowlist is the only setting that limits
   which conversations a send may name. It does not check the window, which
-  the helper matches by title, and a program that runs as the user can edit
-  `config.json`.
+  the helper matches by title, kind and a proof text, and a program that
+  runs as the user can edit `config.json`.
 - A process of the same macOS user: the switch is a 0600 file in the
   private folder. A program that runs as the user can delete it, and no file
   means sending is on. Such a program can also edit `config.json`, lift a
@@ -249,13 +251,15 @@ not vulnerabilities:
   gives the assistant a shell or control of the screen on the same Mac lets
   it run `wechat-bridge` itself or work the WeChat window directly, without
   the bridge and its checks. Read-only mode does not stop that.
-- The window match: the helper matches the WeChat window by display name
-  and the group or direct label only. The databases, not the window, prove
-  which conversation the ID names. A second chat with the same name that
-  WeChat shows and the databases do not hold yet cannot be ruled out. A
-  group with no stored name, which WeChat shows under a computed title equal
-  to the target group's name, is not counted as a second holder of the name.
-  This was not checked against WeChat.
+- The window match: the helper matches the WeChat window by display name,
+  the group or direct label and a proof text. WeChat shows some chats under
+  a title that the databases do not hold (a group with no stored name, a
+  system chat), so a title and a kind can fit a second chat, and the count
+  of holders of a name does not see it. The proof text tells the two apart.
+  Its limits: a message of another type whose label equals the text, a chat
+  that is scrolled far up, and a message that WeChat shows and the databases
+  do not hold yet. See the known limits in
+  [docs/mcp.md](../docs/mcp.md#known-limits).
 - No allowlist by default: a missing `send_allowed_conversations` key means
   every chat can be reached. Within the rate limits, an assistant that
   follows injected text can send up to 30 messages of up to 2000 characters
@@ -285,9 +289,11 @@ not defend against such a process.
 
 ## Known limitations
 
-- Sending has never run against a real WeChat account, and neither has the
-  account check. Every send test uses synthetic databases and a stand-in for
-  WeChat and the helper. The helper was compiled for this release, not run.
+- No message has been sent to a real WeChat account, and the account check
+  has never run against one. Every send test uses synthetic databases and a
+  stand-in for WeChat and the helper. Of the helper, only the steps that
+  read the window and open a chat ran against a real WeChat; see
+  [docs/compatibility.md](../docs/compatibility.md#test-status).
 - No person is asked before a send of the `send_message` tool. Text in
   messages can steer an assistant into a send, and a call that names another
   real chat with its own ID and name sends there. Only an allowlist bounds
@@ -297,9 +303,10 @@ not defend against such a process.
 - Any program that runs as the same macOS user can delete the switch file,
   and no file means sending is on.
 - The helper finds the chat in the WeChat window by its display name. The
-  bridge checks that the name is unique in the databases right before, but it
-  cannot rule out a second chat with that name that WeChat shows and the
-  databases do not hold yet.
+  bridge checks that the name is unique in the databases right before, and
+  that the open chat shows a recent text message that only this conversation
+  holds. A chat with no such message cannot be sent to. The check does not
+  cover a message that WeChat shows and the databases do not hold yet.
 - The helper finds the open chat by its title label in WeChat's Accessibility
   tree. If your WeChat build hides that label, the helper refuses every send.
 - A send brings WeChat to the front and moves the mouse. Keys you type in

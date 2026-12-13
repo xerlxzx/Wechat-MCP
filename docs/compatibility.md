@@ -35,10 +35,11 @@ maintainer machine and one account, not a guarantee for other accounts.
 | v0.2.0 (archive) | Dated runs in October 2026; see [Observations from live runs](#observations-from-live-runs) | Passed |
 | v0.3.2, and a v0.4.0 release candidate (live reading) | One short read-only run of the main read tools on 12 December 2026, done to compare speed. No setup, send, CDN download or WeChat-opening helper ran | Passed |
 | v0.4.0 as released | Not run on a real account. Later fixes on top of the candidate above are verified on synthetic data only | Passed |
-| v0.4.0 sending: on by default, nobody asked before a send | Never run against a real WeChat account. The helper program that works the WeChat window was compiled, not run | Passed, with synthetic databases and a stand-in for WeChat and the helper |
+| v0.4.0 sending: on by default, nobody asked before a send | No message sent to a real WeChat account. On 13 December 2026 a test build of the send helper, limited to the steps that read the window and open a chat, ran against WeChat 4.2.1 with an English interface: it opened one direct chat and one group, found each chat's proof texts in the window and refused those of every other conversation. The steps that write the text and press Send, and the account check, have never run | Passed, with synthetic databases and a stand-in for WeChat and the helper |
 
-Sending, the account check, the CDN download, the offspace fetch and the
-WeChat-opening helper have not run on a real account in any version.
+The account check, the CDN download, the offspace fetch and the
+WeChat-opening helper have not run on a real account in any version, and no
+version has sent a message to one.
 
 ## Build evidence
 

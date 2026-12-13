@@ -89,8 +89,8 @@ To run the bridge read-only, do one of these:
 
 The first send compiles a small helper with Apple's command line tools, and
 needs Accessibility permission for the app that runs your assistant.
-Sending was tested with synthetic data and a simulated WeChat window only; it
-has not been run against a real WeChat account.
+Sending was tested with synthetic data and a simulated WeChat window; no
+message has been sent to a real WeChat account in testing.
 [Sending messages](mcp.md#sending-messages) has the details and the limits.
 An assistant that also has a shell or screen control on this Mac can work
 WeChat without the bridge, so read-only mode does not stop that.
@@ -103,8 +103,8 @@ WeChat without the bridge, so read-only mode does not stop that.
 | Legacy | Branch `legacy/v0.3.2`, tag and release `v0.3.2` | Off by default; turning it on needs `enable-send` and `serve --enable-send` |
 
 Stable is the maintained channel. The name says where fixes go, not how much
-was tested: 0.4.0 is verified on synthetic data, and sending and the account
-check have not been run against a real WeChat account. [Test status](compatibility.md#test-status) has the details. The
+was tested: 0.4.0 is verified on synthetic data, no message has been sent to a real
+WeChat account in testing, and the account check has not run against one. [Test status](compatibility.md#test-status) has the details. The
 legacy channel gets no further changes.
 
 You choose a channel with the tag in the install command: `v0.4.0` in the

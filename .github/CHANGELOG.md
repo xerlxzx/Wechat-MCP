@@ -16,9 +16,11 @@ attachment IDs change once. `main` and the `v0.4.x` tags are the stable
 channel. 0.3.2 stays available as the legacy release on the `legacy/v0.3.2`
 branch and gets no further changes.
 
-Sending was tested with synthetic databases and a simulated WeChat window
-only. It was not run against a real WeChat account for this release, and the
-helper program that works the WeChat window was compiled, not run.
+Sending was tested with synthetic databases and a simulated WeChat window. No
+message was sent to a real WeChat account for this release. Of the helper
+program that works the WeChat window, the steps that read the window and open
+a chat ran once against a real WeChat (4.2.1, English interface); the steps
+that write the text and press Send did not.
 
 ### Upgrading from 0.3.2
 
@@ -81,6 +83,20 @@ helper program that works the WeChat window was compiled, not run.
   gone `refused_recipient_ambiguous`, `refused_recipient_unnamed` or
   `conversation_not_found`. A refusal right before the press takes the text
   back out of the chat and leaves no block.
+- A send needs proof of the open chat. Before the helper writes the text,
+  and again before it presses Send, the chat in the WeChat window must show
+  a proof text: a recent text message that the databases hold for the named
+  conversation and for no other. WeChat shows some chats under a title that
+  the databases do not hold, such as a group with no stored name, so a title
+  and a kind could fit a second chat, and the count of look-alike names did
+  not see it. 0.3.2 has this weakness. Two new codes:
+  `refused_recipient_unverifiable` (`ask_user`) when the conversation has no
+  proof text, in which case the window is not used, and
+  `refused_chat_unverified` (`stop_and_report`) when the open chat shows
+  none. A chat whose newest 12 messages are all pictures, files, texts
+  under 4 characters or texts that other chats hold too cannot be sent to
+  until it gets a text message of its own. The rule and its limits are in
+  [docs/mcp.md](../docs/mcp.md#order-of-the-checks).
 
 ### Changed
 
@@ -345,6 +361,13 @@ helper program that works the WeChat window was compiled, not run.
   will open, not for the default path. `setup prepare` refuses with
   `sqlcipher_unavailable` before any key capture when that library does not
   load.
+- The send helper finds the Send button when the WeChat interface is in
+  English. Before, it looked for the Chinese title of the button only, so
+  with an English interface every send was refused with
+  `refused_ui_unavailable`.
+- The send helper works in the WeChat window that has the chat list. Before,
+  it took the first window that WeChat listed, which can be a chat that is
+  open in a window of its own.
 - Two names that differ only in the case of the letter i, such as `Mia` and
   `MIA`, now count as look-alikes, so a send to one of them is refused as
   ambiguous. Before, a capital I was read as a small l and never met a

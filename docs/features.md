@@ -85,8 +85,8 @@ and `send`:
 echo "text" | uv run wechat-bridge send-message --conversation-id ID
 ```
 
-Sending was tested with synthetic data and a simulated WeChat window only; it
-has not been run against a real WeChat account. Reference, limits and refusal
+Sending was tested with synthetic data and a simulated WeChat window; no
+message has been sent to a real WeChat account in testing. Reference, limits and refusal
 codes: [mcp.md](mcp.md#sending-messages).
 
 ## The sql tool
