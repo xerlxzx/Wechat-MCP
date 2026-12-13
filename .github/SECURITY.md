@@ -168,9 +168,11 @@ controlling terminal, and a word typed there to confirm.
 
 These checks apply to every send:
 
-- For the `send_message` tool, the client's permission prompt. For the
-  `send-message` command, the recipient name and the word typed at the
-  terminal.
+- For the `send-message` command, the recipient name and the word typed at the
+  terminal. The `send_message` tool has no check by a person in the bridge. It
+  is annotated `destructiveHint` and `openWorldHint`, but whether the client
+  prompts depends on the client and its settings, and no client prompt has
+  been verified.
 - The tool description and the server instructions.
 - An optional allowlist in `config.json`. No tool or command writes it, and a
   malformed allowlist refuses every send.
@@ -184,10 +186,18 @@ These checks apply to every send:
 - A check that the running WeChat holds the configured account.
 - Rate limits.
 
+These checks make sure the message goes to the chat that the call names. They
+cannot tell when the call names the wrong chat: a valid ID of another chat,
+passed with that chat's own display name, passes all of them. With no
+allowlist (the default), nothing on the server stops such a call. The
+`send_message` result is
+`{"state": "sent", "evidence": "window_shows_message", "next_action": "none"}`
+and does not name the chat.
+
 After an unconfirmed send, the chat stays blocked until a person runs
 `send-unblock` at a terminal. None of this stops a model that follows injected
-text while the user approves each prompt without reading it, or while prompts
-are off.
+text when the client does not prompt, or when the user approves a prompt
+without reading it.
 
 The helper runs with the Accessibility permission of the app that runs the
 client. That permission controls the interface of every app, not only WeChat.
@@ -291,8 +301,10 @@ against such a process.
   first.
 - Register the MCP server with clients and models you trust with your
   messages, and review what a client does with retrieved content.
-- Leave sending off unless you need it. When it is on, read each
-  `send_message` prompt and never choose "always allow".
+- Leave sending off unless you need it. When it is on, set an allowlist. If
+  your client prompts before `send_message`, read each prompt and never choose
+  "always allow". Do not count on a prompt: it depends on the client and its
+  settings.
 - Review diagnostic output before you share it. Diagnostics are redacted
   aggregates by design, and only `search` and MCP results carry personal
   content.

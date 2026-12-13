@@ -43,10 +43,10 @@ Your assistant can send text messages through the WeChat app.
 
 > **DANGER: a message from someone else can tell your assistant to send
 > something.** If your assistant follows such text, the bridge sends a real
-> message from your account, and you cannot take it back. The only check before
-> each send is your MCP client's permission prompt. Never choose "always
-> allow" for `send_message`, and do not skip permission prompts while sending
-> is on.
+> message from your account, and you cannot take it back. The bridge does not
+> ask you before each send. Whether your MCP client asks depends on the client
+> and its settings, and it may not ask at all. If your client offers a prompt,
+> keep it on for `send_message` and do not choose "always allow".
 
 To turn it on:
 
@@ -57,7 +57,8 @@ To turn it on:
 3. Optional: in `config.json` in the private folder, add
    `"send_allowed_conversations": ["conversation_..."]`. No command writes
    this list. A malformed value refuses every send. To allow every chat,
-   remove the key or set it to `[]`.
+   remove the key or set it to `[]`. Without a list, a call that names the
+   wrong chat, with that chat's real ID and display name, passes every check.
 4. Run `uv run wechat-bridge enable-send` and type the phrase it shows.
 5. Add `--enable-send` after `serve` in your MCP client configuration, then
    start a new agent session.
@@ -65,7 +66,9 @@ To turn it on:
 
 The flag alone does nothing: the server lists `send_message` only after step 4.
 To turn it off, run `uv run wechat-bridge disable-send`. A running server then
-refuses every send. After an `unconfirmed` result, check the chat in WeChat.
+refuses every send. A `sent` result does not name the chat, so check WeChat
+to see where a message went. After an `unconfirmed` result, check the chat in
+WeChat.
 Sends to that chat stay blocked until you run
 `uv run wechat-bridge send-unblock --conversation-id ID` and type `unblock`.
 
@@ -100,8 +103,9 @@ servers.
 > **DANGER:** this feature has never been tested on a real WeChat account and
 > may not work. It sends requests from your Mac to Tencent servers. That may
 > break the WeChat terms of use, and Tencent may limit, log out or ban the
-> account. While it is on, an agent can start downloads without asking each
-> time. Leave it off unless you accept that risk.
+> account. While it is on, the bridge does not ask before each download, and
+> your client may not ask either, so an agent can start downloads on its own.
+> Leave it off unless you accept that risk.
 
 ```sh
 uv run wechat-bridge enable-cdn-download    # shows the risks, asks for a typed phrase

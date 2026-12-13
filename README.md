@@ -19,9 +19,9 @@ your chats and files where WeChat keeps them, at the moment you ask.
 >   Tencent could restrict the account. Read [Privacy and risk](docs/privacy.md)
 >   before setup.
 
-Status: experimental. v0.4.0 passes its synthetic test suite. Live reading,
-new in v0.3.0, has not been tried on a real WeChat account.
-[Compatibility](docs/compatibility.md) lists the earlier checks.
+Status: experimental. Live reading was run read-only on a real account for a
+v0.4.0 release candidate. This release is verified on synthetic data only.
+[Test status](docs/compatibility.md#test-status) gives the details.
 
 ## What you can ask
 
@@ -48,8 +48,9 @@ for each one.
 The easiest way is to let your agent do it. Open Claude Code or Codex in the
 folder where you want to use the bridge, and paste the prompt from
 [Option A in the install guide](docs/install.md#option-a-let-your-agent-do-it).
-The agent checks your Mac, asks before it installs anything, and asks again
-before key capture.
+The prompt tells the agent to check your Mac, ask before it installs
+anything, and ask again before key capture. The bridge does not enforce these
+stops, so watch the agent.
 
 To type the commands yourself, follow
 [Option B](docs/install.md#option-b-do-it-yourself). The short form:

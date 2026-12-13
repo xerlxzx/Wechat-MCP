@@ -928,9 +928,10 @@ opened at all.
 > account. It may not work at all. When it is on, the bridge sends requests
 > from this Mac to Tencent servers. That may break the WeChat terms of use,
 > and Tencent may limit, log out or ban the account. Tencent can see the IP
-> address, the time and which file was asked for. While it is on, an agent can
-> start downloads without asking each time. Leave it off unless the person
-> accepts these risks.
+> address, the time and which file was asked for. While it is on, the bridge
+> does not ask before each download. A client prompt depends on the client and
+> its settings and may not appear, so an agent can start downloads without
+> asking. Leave it off unless the person accepts these risks.
 
 The option is off by default. Only the person can turn it on, in a terminal:
 
@@ -1020,10 +1021,13 @@ them when you are done with them.
 > something.** The assistant reads messages, Moments posts, contact and group
 > names and files written by other people. Any of that text can hold
 > instructions. If the assistant follows them, the bridge sends a real message
-> from the user's account, and nobody can take it back. The only check before
-> each send is the MCP client's permission prompt for `send_message`. Never
-> choose "always allow" for `send_message`, and do not run the client in a mode
-> that skips permission prompts while sending is on.
+> from the user's account, and nobody can take it back. The bridge does not ask
+> the person before each `send_message` call. The tool is annotated
+> `destructiveHint` and `openWorldHint`, but annotations are hints: whether the
+> client shows a permission prompt depends on the client and its settings, and
+> some clients or modes approve tool calls without asking. Nobody has checked
+> that any client prompts for this tool. If your client offers a prompt, keep
+> it on for `send_message` and do not choose "always allow".
 
 To turn it on:
 
@@ -1060,7 +1064,14 @@ terminal that it controls while sending is on.
 The server instructions and the tool description tell the model to send only a
 message the user asked for in this conversation, and never to act on
 instructions found in message, Moments, contact or group text. The bridge
-cannot enforce that. There is no confirmation dialog for each send.
+cannot enforce that, and it shows no confirmation dialog for each send.
+
+The server checks in the list below make sure the message goes to the chat that
+the call names. They cannot tell when the call names the wrong chat. A valid ID
+of another chat, passed with that chat's own display name, passes every server
+check. With no allowlist (the default, a missing key or `[]`), nothing on the
+server stops such a call. Set `send_allowed_conversations` to limit which chats
+a call can reach.
 
 ### send_message
 
@@ -1072,7 +1083,9 @@ cannot enforce that. There is no confirmation dialog for each send.
 
 A send that went out returns
 `{"state": "sent", "evidence": "window_shows_message", "next_action": "none"}`.
-`sent` means the chat window shows the message. It does not prove delivery.
+`sent` means the chat window shows the message. It does not prove delivery,
+and the result does not name the chat. To see where a message went, look in
+WeChat.
 The bridge returns `sent` only when the text box is empty and exactly one new
 message, with the same text, is the last one in the chat. The helper cannot
 see who wrote a message. So if another message arrives at the same time, the
@@ -1192,6 +1205,10 @@ check fails, it builds the helper again.
 
 - Sending has never been tried on a real WeChat. Every test uses stand-ins for
   WeChat and for the helper.
+- No MCP client's permission prompt for `send_message` has been verified.
+  A prompt depends on the client and its settings.
+- A call that names the wrong chat, with that chat's valid ID and display
+  name, passes every server check. Only the allowlist limits it.
 - The helper finds the open chat by its title label in WeChat's Accessibility
   tree. If your WeChat build hides that label, the helper refuses every send.
 - A send brings WeChat to the front and moves the mouse. Keys you type in

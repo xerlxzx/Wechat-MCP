@@ -24,6 +24,21 @@ and an adapter change.
   saved keys and no recorded schema, and setup refuses the build. Wait for a
   project update.
 
+## Test status
+
+This table separates what has run against a real WeChat account from what has
+run only on synthetic data. A real-account run is a dated observation on one
+maintainer machine and one account, not a guarantee for other accounts.
+
+| Version | Real account | Synthetic test suite |
+| --- | --- | --- |
+| v0.2.0 (archive) | Dated runs in October 2026; see [Observations from live runs](#observations-from-live-runs) | Passed |
+| v0.3.2, and a v0.4.0 release candidate (live reading) | One short read-only run of the main read tools on 12 December 2026, done to compare speed. No setup, send, CDN download or WeChat-opening helper ran | Passed |
+| v0.4.0 as released | Not run on a real account. Later fixes on top of the candidate above are verified on synthetic data only | Passed |
+
+Sending, the CDN download, the offspace fetch and the WeChat-opening helper
+have not run on a real account in any version.
+
 ## Build evidence
 
 | WeChat | Build | Status | Evidence |

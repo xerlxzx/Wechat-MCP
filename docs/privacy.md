@@ -57,9 +57,13 @@ but they do not limit what it reads.
 Sending is off by default, and while it is off the bridge never loads the send
 code. When it is on, a message from someone else can tell your assistant to
 send something, and the bridge then sends a real message from your account that
-you cannot take back. The only check before each send is your client's
-permission prompt. Never choose "always allow" for `send_message`, and do not
-skip permission prompts while sending is on. The checks and limits are in
+you cannot take back. The bridge does not ask you before each send. Its checks
+make sure the message goes to the chat that the call names, but they cannot
+tell when the call names the wrong chat. Without an allowlist, nothing on the
+server stops a send to any chat. Whether your client asks before a tool call
+depends on the client and its settings, and it may not ask. If your client
+offers a prompt, keep it on for `send_message` and do not choose "always
+allow". The checks and limits are in
 [SECURITY.md](../.github/SECURITY.md#optional-sending) and
 [mcp.md](mcp.md#sending-messages-optional).
 
