@@ -1196,7 +1196,13 @@ After that, the bridge checks in this order and stops at the first failure:
    holds the configured account's databases open (checked with
    `/usr/sbin/lsof`).
 8. WeChat comes to the front and the helper opens the chat by its display
-   name. The chat list must already be on screen: the helper never presses a
+   name. WeChat can list a chat under another name: a remark, a nickname,
+   or a label of its interface (it lists the stored name `文件传输助手` as
+   "File Transfer" in English). When the display name is not in the list,
+   the helper tries each other name of the chat that no other contact or
+   conversation holds, or a look-alike of it. The proof text in step 9
+   still decides whether the open chat is the named one. The chat list must
+   already be on screen: the helper never presses a
    tab or other control it cannot identify. It refuses when two exposed rows
    in the chat list show the name. WeChat exposes only some rows, so the
    database check in step 3 and the message check in step 9 are the main
@@ -1212,7 +1218,8 @@ After that, the bridge checks in this order and stops at the first failure:
    no send was timed). If the list does not stop changing within 24 wheel
    steps, the send stops with `refused_chat_unverified`. A window that
    covers the list stops it with `refused_target_obscured`.
-   Then the window title must equal the name, the group or direct label must
+   Then the window title must equal the name under which the chat was
+   opened, the group or direct label must
    match the kind, and the message box must be empty. The helper and the
    bridge compare names and text code point by code point, with no Unicode
    normalization.

@@ -105,6 +105,12 @@ that write the text and press Send did not.
   parser refuses) stops every proof text while it is recent, so no send
   goes out; the call returns that row's code (for example `malformed_xml`)
   with `stop_and_report`.
+- A chat that WeChat lists under another name than its display name (a
+  remark, a nickname, or "File Transfer" for `文件传输助手` in English) is
+  opened under that name, when no other contact or conversation holds it or
+  a look-alike of it. Before, such a send stopped with
+  `refused_chat_not_in_list`. The proof text still decides which chat is
+  open.
 - The helper notes on its error output that it starts the press. A run
   that ends with no reply before that note (a crash, or the time limit,
   for example during the scroll) is a refusal: the text is taken back out
