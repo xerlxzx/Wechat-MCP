@@ -95,6 +95,8 @@ func moveMouse(_ p: CGPoint, within target: AXUIElement) { guardPoint(p, within:
 func mouseClick(_ target: AXUIElement, recheck: (() -> Void)? = nil) {
     guard let f = frameOf(target) else { fail("target_obscured") }
     let p = CGPoint(x: f.midX, y: f.midY)
+    // Keep this pause. click_send writes pressMark before this call, and the bridge reads a mark only when it reached
+    // stderr before the time limit killed the helper. The pause puts the press well after the mark.
     moveMouse(p, within: target); usleep(60_000)
     guard let f2 = frameOf(target), f2 == f else { fail("state_changed") }
     recheck?()

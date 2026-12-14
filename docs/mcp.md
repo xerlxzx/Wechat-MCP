@@ -1594,8 +1594,8 @@ helper again.
     "&" or "<". In the databases of one real account it read every stored
     row. A member of another chat who stores such a row with a modified
     client can stop sends until that chat has 40 newer text messages.
-    1 MiB of markup that is built to be slow took at most 0.11 seconds to
-    read.
+    1 MiB of markup that is built to be slow took up to 0.6 seconds to
+    read on an 8-core Mac that ran other work at the same time.
   - The helper cannot read how far a chat is scrolled: WeChat 4.2.1 gives
     the message list no scroll position. So the steps that open the chat,
     write the text and press Send each scroll it to its end first (steps 8
