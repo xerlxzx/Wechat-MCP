@@ -755,6 +755,17 @@ def test_markup_that_the_parser_refuses_stops_the_proof_texts(payload):
     assert raised.value.code == 'malformed_xml'
 
 
+def test_a_stored_document_inside_a_text_that_the_parser_refuses_stops_the_proof_texts():
+    with pytest.raises(BridgeError) as raised:
+        stored_texts(b'<msg><recorditem>&lt;msg&gt;&lt;title&gt;a line that two chats could show&lt;/msg&gt;</recorditem></msg>')
+    assert raised.value.code == 'malformed_xml'
+
+
+def test_a_plain_row_is_read_with_its_line_ends_and_references_as_a_parser_reads_them():
+    assert 'first line\nsecond line' in stored_texts(b'first line\r\nsecond line')
+    assert 'a line\x85with a next-line mark' in stored_texts(b'a line&#x85;with a next-line mark')
+
+
 def test_what_the_parser_reads_from_markup():
     assert 'two parts' in stored_texts(b'<t>two <!-- c -->parts</t>') and 'two parts' in stored_texts(b'<t>two <![CDATA[parts]]></t>')
     assert 'two parts' in stored_texts(b'<t>two <?pi x?>parts</t>')
