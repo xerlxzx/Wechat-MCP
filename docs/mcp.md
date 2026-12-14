@@ -1045,8 +1045,9 @@ message.
 >   [Read-only mode](#read-only-mode).
 
 Test status: sending was tested with synthetic databases and a simulated
-WeChat window. On 14 December 2026 the release candidate sent one text message on a real
-account (WeChat 4.2.1, English interface), to the account's own File
+WeChat window. On 14 December 2026 the release candidate sent one text
+message on a real account (WeChat 4.2.1, English interface), to the
+account's own File
 Transfer chat. The account check, the open under the chat's interface
 label, the proof check, the write and the press all ran; the result was
 `sent`, and the database held exactly one copy of the text. No group and

@@ -104,8 +104,9 @@ WeChat without the bridge, so read-only mode does not stop that.
 
 Stable is the maintained channel. The name says where fixes go, not how much
 was tested: 0.4.0 is verified on synthetic data, and on a real account it sent
-one test message to the account's own File Transfer chat. [Test status](compatibility.md#test-status) has the details. The
-legacy channel gets no further changes.
+one test message to the account's own File Transfer chat.
+[Test status](compatibility.md#test-status) has the details. The legacy
+channel gets no further changes.
 
 You choose a channel with the tag in the install command: `v0.4.0` in the
 steps below, or `v0.3.2` for the legacy channel. The install steps of 0.3.2

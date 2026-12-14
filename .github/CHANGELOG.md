@@ -118,9 +118,7 @@ no other chat was sent to.
   that ends with no reply before that note (a crash, or the time limit,
   for example during the scroll) is a refusal: the text is taken back out
   and the chat is not blocked. After the note, such a run is still
-  `unconfirmed` and blocks the chat.
-  The rule
-  and its limits are in
+  `unconfirmed` and blocks the chat. The rule and its limits are in
   [docs/mcp.md](../docs/mcp.md#order-of-the-checks).
 
 ### Changed
@@ -367,9 +365,9 @@ no other chat was sent to.
   states that the bridge does not ask before a CDN download, and that no
   client permission prompt is verified.
 - `docs/compatibility.md` has a test status section. 0.4.0 is verified on
-  synthetic data only. Sending, the account check, the CDN download, the
-  offspace fetch and the helper that opens WeChat have never run on a real
-  account.
+  synthetic data, and sending with the account check ran once on a real
+  account (see the start of this section). The CDN download, the offspace
+  fetch and the helper that opens WeChat have never run on a real account.
 - Known limits of setup, unchanged from 0.3.2, with their workarounds in
   `docs/troubleshooting.md`: `discover` stops when more than one account
   folder exists, and no option selects one; `doctor` does not check the

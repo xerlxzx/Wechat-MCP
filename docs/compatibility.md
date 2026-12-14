@@ -34,12 +34,13 @@ maintainer machine and one account, not a guarantee for other accounts.
 | --- | --- | --- |
 | v0.2.0 (archive) | Dated runs in October 2026; see [Observations from live runs](#observations-from-live-runs) | Passed |
 | v0.3.2, and a v0.4.0 release candidate (live reading) | One short read-only run of the main read tools on 12 December 2026, done to compare speed. No setup, send, CDN download or WeChat-opening helper ran | Passed |
-| v0.4.0 as released | Not run on a real account. Later fixes on top of the candidate above are verified on synthetic data only | Passed |
+| v0.4.0 as released | The read tools did not run again after the candidate above; the fixes made after it are verified on synthetic data only. Sending ran once on a real account: see the next row | Passed |
 | v0.4.0 sending: on by default, nobody asked before a send | One message sent on a real account: on 14 December 2026 the release candidate sent one text to the account's own File Transfer chat (WeChat 4.2.1, English interface); every step ran, the result was `sent`, and the database held one copy. On 13 December 2026 a test build of the send helper, limited to the steps that read the window, open a chat and scroll it to its end, ran against WeChat 4.2.1 with an English interface on chats without unread messages: it opened direct chats and groups, brought a chat that was scrolled up back to its end, found each chat's proof texts in the window and refused proof texts of other conversations. No group and no other chat was sent to | Passed, with synthetic databases and a stand-in for WeChat and the helper |
 
-The account check, the CDN download, the offspace fetch and the
-WeChat-opening helper have not run on a real account in any version, and no
-version has sent a message to one.
+The CDN download, the offspace fetch and the WeChat-opening helper have not
+run on a real account in any version. The account check and the steps that
+write the text and press Send ran on a real account once, in the send of
+14 December 2026 above, to a direct system chat. They have not run in a group.
 
 ## Build evidence
 
