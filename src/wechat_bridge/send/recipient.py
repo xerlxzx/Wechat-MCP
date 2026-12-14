@@ -7,7 +7,7 @@ retried.
 from dataclasses import dataclass, field
 
 from ..core.errors import BridgeError
-from .names import look_alike_keys, name_keys
+from .names import look_alike_keys, name_keys, unsafe_name
 
 
 @dataclass(frozen=True)
@@ -18,6 +18,14 @@ class Recipient:
     kind: str | None
     name_count: int
     proof: tuple = field(default=(), repr=False)
+    # The names that the WeChat window may show for this chat: the display name, then its other names (remark,
+    # nickname, the interface label of a system chat) that no other account uses. Empty: the display name alone.
+    window_names: tuple = field(default=(), repr=False)
+
+
+# WeChat's own system chats show a label of its interface in place of the name that the databases hold. English
+# interface labels; a label is used only when no other contact or conversation has it or a look-alike of it.
+WINDOW_LABELS = {"filehelper": ("File Transfer",)}
 
 
 def resolve_recipient(config, conversation_id: str, *, repository=None, adapter_factory=None, proof=True) -> Recipient:
@@ -64,7 +72,29 @@ def _resolve(repository, conversation_id: str, with_proof: bool) -> Recipient:
         holders.add(record["source_username"])
         count = len(holders)
     proof = repository.proof_texts(conversation_id) if with_proof and count == 1 else ()
-    return Recipient(name, record.get("kind"), count, proof)
+    windows = ()
+    if count == 1:
+        username = record["source_username"]
+        others = [c.get(column) for c in contacts if c.get("source_username") == username
+                  for column in ("remark", "nickname", "display_name")]
+        others += list(WINDOW_LABELS.get(username, ()))
+        labels = []
+        for label in others:
+            if (isinstance(label, str) and label and label != name and label not in labels and not unsafe_name(label)
+                    and _held_only_by(label, username, conversations, contacts)):
+                labels.append(label)
+        windows = (name, *labels) if labels else ()
+    return Recipient(name, record.get("kind"), count, proof, windows)
+
+
+def _held_only_by(label, username, conversations, contacts) -> bool:
+    """True when no account but username has label, or a look-alike of it, as a display name, remark or nickname."""
+    keys = name_keys(label)
+    def same(value):
+        return isinstance(value, str) and bool(value) and look_alike_keys(name_keys(value), keys)
+    holders = {c["source_username"] for c in conversations if same(c.get("display_name"))}
+    holders |= {c["source_username"] for c in contacts if any(same(c.get(column)) for column in ("display_name", "remark", "nickname"))}
+    return holders <= {username}
 
 
 def message_conversation(config, message_id: str, *, repository=None, adapter_factory=None) -> str:

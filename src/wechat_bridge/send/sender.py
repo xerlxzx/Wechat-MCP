@@ -129,6 +129,7 @@ class Target:
     name: str = field(repr=False)
     kind: str
     text: str = field(repr=False)
+    windows: tuple = field(default=(), repr=False)   # names the window may show (Recipient.window_names)
 
 
 def sent_to(result: dict, target: Target) -> dict:
@@ -175,7 +176,7 @@ class Sender:
             raise BridgeError("refused_recipient_name_unsafe")
         self.check_enabled()
         self.check_allowlist(conversation_id)
-        name, kind, proof = self._resolved(conversation_id)
+        name, kind, proof, windows = self._resolved(conversation_id)
         if recipient_name != name:
             raise BridgeError("refused_recipient_mismatch")
         if context_message_id is not None:
@@ -185,7 +186,7 @@ class Sender:
             raise BridgeError("refused_recipient_unverifiable")   # before the question and before any window step
         if self.confirm is not None and self.confirm(name, kind, text) is not True:
             raise BridgeError("send_cancelled")
-        target = Target(conversation_id, name, kind, text)
+        target = Target(conversation_id, name, kind, text, windows)
         with self.lock():
             self.log.check_allowed(conversation_id, text)
             self._check_again(target)   # the wait for the lock took time
@@ -204,19 +205,22 @@ class Sender:
         proof = recipient.proof
         if not isinstance(proof, tuple) or not all(isinstance(text, str) and text for text in proof):
             raise BridgeError("refused_recipient_unverifiable")
-        return name, kind, proof
+        windows = getattr(recipient, "window_names", ())
+        if not isinstance(windows, tuple) or not all(isinstance(w, str) and w and not unsafe_name(w) for w in windows):
+            raise BridgeError("refused_recipient_name_unsafe")
+        return name, kind, proof, windows
 
     def _check_again(self, target: Target) -> tuple:
         """Before the first window step, before the text is written and before Send is pressed: the call is still
         wanted, sending is still on, the allowlist still holds the conversation and it still resolves to the same
         unique name and kind. Returns the proof texts as the databases hold them now; none refuses."""
         # The database read comes first: it can wait behind a read call, and the other three must be fresh after it.
-        name, kind, proof = self._resolved(target.conversation_id)
+        name, kind, proof, windows = self._resolved(target.conversation_id)
         if self.abandoned():
             raise BridgeError("send_cancelled")
         self.check_enabled()
         self.check_allowlist(target.conversation_id)
-        if (name, kind) != (target.name, target.kind):
+        if (name, kind, windows) != (target.name, target.kind, target.windows):
             raise BridgeError("refused_state_changed")
         if not proof:
             raise BridgeError("refused_recipient_unverifiable")
@@ -239,13 +243,20 @@ class Sender:
             self.check_account(pid)
             activated = True
             driver.activate(pid)
-            driver.open_chat(pid, name, kind)
+            names = target.windows or (name,)
+            for shown in names:      # the display name first; a system chat's interface label only if that is not listed
+                try:
+                    driver.open_chat(pid, shown, kind)
+                    break
+                except UiError as error:
+                    if error.code != "chat_not_in_list" or shown == names[-1]:
+                        raise
         except UiError as error:
             if activated:
                 self._note_refused(conversation_id)   # WeChat came to the front; the refusal counts toward the cap
             raise BridgeError(ui_refusal(error.code)) from None
         try:
-            return self._after_open(target, pid)
+            return self._after_open(target, pid, shown)
         except BaseException:
             # Opening the chat already touched WeChat (it marks the chat read): a refusal, an interrupt or an error
             # nobody expected counts toward the limits.
@@ -264,8 +275,10 @@ class Sender:
         except BridgeError:
             pass   # The block stays: a person lifts it with send-unblock.
 
-    def _after_open(self, target: Target, pid):
-        conversation_id, name, kind, text = target.conversation_id, target.name, target.kind, target.text
+    def _after_open(self, target: Target, pid, shown):
+        # shown: the name that the window shows for this chat. Every window check below uses it; the re-checks of the
+        # databases (_check_again) use the stored name.
+        conversation_id, name, kind, text = target.conversation_id, shown, target.kind, target.text
         driver = self.driver
         state = self._state(pid)
         if not title_matches(state, name, kind):
