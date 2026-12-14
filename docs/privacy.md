@@ -82,7 +82,8 @@ offers a prompt, keep it on for `send_message` and do not choose "always
 allow". A program that runs as you, or an assistant with a shell or screen
 control, can turn sending on again or use WeChat directly. The WeChat terms of
 use forbid unauthorized third-party tools, and Tencent may limit, log out or
-ban the account. No message has been sent to a real WeChat account in testing.
+ban the account. In testing, one message was sent on a real account, to that
+account's own File Transfer chat.
 
 To keep the bridge read-only, add `--read-only` after `serve` in your client
 configuration, or run `uv run wechat-bridge disable-send`; a read-only server

@@ -103,8 +103,8 @@ WeChat without the bridge, so read-only mode does not stop that.
 | Legacy | Branch `legacy/v0.3.2`, tag and release `v0.3.2` | Off by default; turning it on needs `enable-send` and `serve --enable-send` |
 
 Stable is the maintained channel. The name says where fixes go, not how much
-was tested: 0.4.0 is verified on synthetic data, no message has been sent to a real
-WeChat account in testing, and the account check has not run against one. [Test status](compatibility.md#test-status) has the details. The
+was tested: 0.4.0 is verified on synthetic data, and on a real account it sent
+one test message to the account's own File Transfer chat. [Test status](compatibility.md#test-status) has the details. The
 legacy channel gets no further changes.
 
 You choose a channel with the tag in the install command: `v0.4.0` in the

@@ -293,10 +293,9 @@ not defend against such a process.
 
 ## Known limitations
 
-- No message has been sent to a real WeChat account, and the account check
-  has never run against one. Every send test uses synthetic databases and a
-  stand-in for WeChat and the helper. Of the helper, only the steps that
-  read the window and open a chat ran against a real WeChat; see
+- One message has been sent on a real account, to that account's own File
+  Transfer chat (WeChat 4.2.1, English interface). Every other send test
+  uses synthetic databases and a stand-in for WeChat and the helper; see
   [docs/compatibility.md](../docs/compatibility.md#test-status).
 - No person is asked before a send of the `send_message` tool. Text in
   messages can steer an assistant into a send, and a call that names another

@@ -16,12 +16,13 @@ attachment IDs change once. `main` and the `v0.4.x` tags are the stable
 channel. 0.3.2 stays available as the legacy release on the `legacy/v0.3.2`
 branch and gets no further changes.
 
-Sending was tested with synthetic databases and a simulated WeChat window. No
-message was sent to a real WeChat account for this release. Of the helper
-program that works the WeChat window, the steps that read the window and open
-a chat ran against a real WeChat (4.2.1, English interface); the steps
-that write the text and press Send did not. The account check passed against
-a real account.
+Sending was tested with synthetic databases and a simulated WeChat window.
+On 14 December 2026 the release candidate sent one text message on a real
+account (WeChat 4.2.1, English interface), to the account's own File
+Transfer chat. The account check, the open under the chat's interface
+label, the proof check, the write and the press all ran; the result was
+`sent`, and the database held exactly one copy of the text. No group and
+no other chat was sent to.
 
 ### Upgrading from 0.3.2
 

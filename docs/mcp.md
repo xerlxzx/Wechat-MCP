@@ -1045,11 +1045,13 @@ message.
 >   [Read-only mode](#read-only-mode).
 
 Test status: sending was tested with synthetic databases and a simulated
-WeChat window. No message was sent to a real WeChat account for this release;
-the account check passed against one. Of the helper program that
-works the WeChat window, the steps that read the window and open a chat ran
-against WeChat 4.2.1 with an English interface; the steps that write the text
-and press Send did not. See [Known limits](#known-limits).
+WeChat window. On 14 December 2026 the release candidate sent one text message on a real
+account (WeChat 4.2.1, English interface), to the account's own File
+Transfer chat. The account check, the open under the chat's interface
+label, the proof check, the write and the press all ran; the result was
+`sent`, and the database held exactly one copy of the text. No group and
+no other chat was sent to.
+See [Known limits](#known-limits).
 
 ### Before the first send
 
@@ -1523,19 +1525,18 @@ helper again.
 
 ### Known limits
 
-- No message has been sent to a real WeChat account. On 14 December 2026
-  the account check passed against a real account, and the release
-  candidate opened a system chat under its interface label ("File
-  Transfer"); the proof check then refused the send with
-  `refused_chat_unverified`, because no proof text was on the screen. Every
-  other send test uses synthetic databases and a
-  stand-in for the WeChat window and the helper. On 13 December 2026 a test
-  build of the helper, limited to the steps that read the window and open a
-  chat, ran against WeChat 4.2.1 for macOS with an English interface. It
-  opened one direct chat and one group from the chat list. For each, it
-  found the chat's proof texts in the window, refused the proof texts of
-  every other conversation and found the Send button. The steps that write
-  the text and press Send have never run against a real WeChat. With
+- One message has been sent on a real account. On 14 December 2026 the release
+  candidate sent one text message on a real account (WeChat 4.2.1, English
+  interface), to the account's own File Transfer chat. The account check, the
+  open under the chat's interface label, the proof check, the write and the
+  press all ran; the result was `sent`, and the database held exactly one copy
+  of the text. No group and no other chat was sent to. Every other send test
+  uses synthetic databases and a stand-in for the WeChat window and the
+  helper. On 13 December 2026 a test build of the helper, limited to the steps
+  that read the window and open a chat, ran against WeChat 4.2.1 for macOS
+  with an English interface. It opened one direct chat and one group from the
+  chat list. For each, it found the chat's proof texts in the window, refused
+  the proof texts of every other conversation and found the Send button. With
   another interface language, WeChat version or window layout the helper may
   refuse every send.
 - The proof text must be on the screen. The helper scrolls the chat to its
@@ -1545,8 +1546,9 @@ helper again.
   messages.
 - A message on the screen is a proof text only after WeChat has written it
   to its database. In one test on WeChat 4.2.1, a text typed into a chat
-  showed in the window, but the database held no row for it after more than
-  20 minutes, and none after WeChat quit; the cause is not known. When every
+  showed in the window, but the database held no row for it, and after
+  WeChat restarted and logged in again the text was gone from the window, so
+  WeChat had not sent it. When every
   message on the screen is such a message, a file, a link or a text that
   another chat also holds, the send is refused with
   `refused_chat_unverified`.

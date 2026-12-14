@@ -24,14 +24,14 @@ you ask.
 >   Tencent could restrict the account. Read [Privacy and risk](docs/privacy.md)
 >   before setup.
 
-Status: experimental. v0.4.0 as released is verified on synthetic data; on a
-real account, its account check passed and it opened a chat.
+Status: experimental. v0.4.0 as released is verified on synthetic data, and on
+a real account it sent one test message to the account's own File Transfer
+chat.
 One earlier v0.4.0 build had a short read-only run of the read tools on a
 real account.
-Sending was tested with synthetic databases and a simulated WeChat window. No
-message has been sent to a real WeChat account: of the helper program that
-works the WeChat window, only the steps that read the window and open a chat
-ran against a real WeChat.
+Sending was tested with synthetic databases and a simulated WeChat window,
+and with one real send to the account's own File Transfer chat. No group and
+no other chat was sent to.
 [Test status](docs/compatibility.md#test-status) gives the details.
 
 ## What you can ask
