@@ -24,7 +24,8 @@ you ask.
 >   Tencent could restrict the account. Read [Privacy and risk](docs/privacy.md)
 >   before setup.
 
-Status: experimental. v0.4.0 as released is verified on synthetic data only.
+Status: experimental. v0.4.0 as released is verified on synthetic data; on a
+real account, its account check passed and it opened a chat.
 One earlier v0.4.0 build had a short read-only run of the read tools on a
 real account.
 Sending was tested with synthetic databases and a simulated WeChat window. No
