@@ -6,7 +6,7 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## [Unreleased]
 
-## [0.4.0] - 2026-12-13
+## [0.4.0] - 2026-12-14
 
 Sending is on by default in this release, and the bridge asks nobody before
 a send: when the assistant calls `send_message` and the recipient checks
@@ -19,8 +19,9 @@ branch and gets no further changes.
 Sending was tested with synthetic databases and a simulated WeChat window. No
 message was sent to a real WeChat account for this release. Of the helper
 program that works the WeChat window, the steps that read the window and open
-a chat ran once against a real WeChat (4.2.1, English interface); the steps
-that write the text and press Send did not.
+a chat ran against a real WeChat (4.2.1, English interface); the steps
+that write the text and press Send did not. The account check passed against
+a real account.
 
 ### Upgrading from 0.3.2
 

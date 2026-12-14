@@ -1045,8 +1045,8 @@ message.
 >   [Read-only mode](#read-only-mode).
 
 Test status: sending was tested with synthetic databases and a simulated
-WeChat window. No message was sent to a real WeChat account for this release,
-and the account check did not run against one. Of the helper program that
+WeChat window. No message was sent to a real WeChat account for this release;
+the account check passed against one. Of the helper program that
 works the WeChat window, the steps that read the window and open a chat ran
 against WeChat 4.2.1 with an English interface; the steps that write the text
 and press Send did not. See [Known limits](#known-limits).
@@ -1522,8 +1522,12 @@ helper again.
 
 ### Known limits
 
-- No message has been sent to a real WeChat account, and the account check
-  has never run against one. Every send test uses synthetic databases and a
+- No message has been sent to a real WeChat account. On 14 December 2026
+  the account check passed against a real account, and the release
+  candidate opened a system chat under its interface label ("File
+  Transfer"); the proof check then refused the send with
+  `refused_chat_unverified`, because no proof text was on the screen. Every
+  other send test uses synthetic databases and a
   stand-in for the WeChat window and the helper. On 13 December 2026 a test
   build of the helper, limited to the steps that read the window and open a
   chat, ran against WeChat 4.2.1 for macOS with an English interface. It
@@ -1538,6 +1542,17 @@ helper again.
   messages. When the proof texts of a conversation are above that part, the
   send is refused with `refused_chat_unverified`. A taller window shows more
   messages.
+- WeChat can show a new message in its window long before it writes the
+  message to its database. In one test on WeChat 4.2.1, a typed text was not
+  in the database after more than 20 minutes, and not after WeChat quit. The
+  bridge reads only what WeChat has written, so a message sent a moment ago
+  cannot be a proof text yet. When every message on the screen is such a
+  message, a file, a link or a text that another chat also holds, the send
+  is refused with `refused_chat_unverified`.
+- The send needs the WeChat main window and an unlocked screen. With no
+  WeChat window, for example after the window was closed or hidden, the send
+  stops at the first window step with `refused_wechat_not_frontmost`.
+  Nothing is written then.
 - The proof texts cost time on a large account. The first send after the
   server starts reads the newest messages of every conversation. On synthetic
   accounts with 60 text messages in each conversation, that read took 1.0
