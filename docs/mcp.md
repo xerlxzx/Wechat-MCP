@@ -1095,7 +1095,7 @@ tools keep working. A chat that is not on a valid list is refused with
 | Argument | Rule |
 | --- | --- |
 | `conversation_id` | `conversation_<64 hex>`, from `list_conversations` |
-| `recipient_name` | 1 to 256 characters: the conversation's full display name, exactly as the bridge reads it, from the same result as `conversation_id` |
+| `recipient_name` | 1 to 256 characters: the conversation's full display name, exactly as the bridge reads it, from the same result as `conversation_id`; or its remark, nickname or interface label (such as "File Transfer") when no other contact or conversation holds that name or a look-alike |
 | `text` | 1 to 2000 characters; no control character except newline, and no character that hides or reorders text (see `invalid_text`) |
 | `context_message_id` | Optional. The full `message_` ID of the message this send answers. The send is refused unless that message is in this conversation |
 
@@ -1176,7 +1176,9 @@ After that, the bridge checks in this order and stops at the first failure:
    covers contacts with no chat, which never show in WeChat's chat list. A
    chat that WeChat shows under a title the databases do not hold is not
    counted here; the message check in step 9 covers it. Then
-   `recipient_name` must equal the display name code point for code point.
+   `recipient_name` must equal the display name code point for code point,
+   or one of the other names that step 8 tries (a remark, nickname or
+   interface label that no other contact or conversation holds).
 4. `context_message_id`, when given, names a message in this conversation.
    Then the conversation must have a proof text (explained below the list).
    Without one the call returns `refused_recipient_unverifiable` and the
@@ -1306,7 +1308,7 @@ look-alikes count as one character, such as `未` and `末`, `土` and `士`,
 `日` and `曰`, and the katakana `カ` and the character `力`; variant forms such
 as `吴` and `吳` count as one too. A pair that the data does not list is not
 caught. The keys only find other holders of a name; the comparison of
-`recipient_name` with the display name and with the window title stays exact.
+`recipient_name` with the chat's names and with the window title stays exact.
 The bridge checks the data file against its SHA-256 when it reads it. With a
 changed file `serve` does not start and reports `internal_error`;
 `serve --read-only` still starts.
@@ -1496,7 +1498,7 @@ helper again.
 | `refused_recipient_unnamed` | The chat has no display name, or its kind is unknown | `ask_user` |
 | `refused_recipient_ambiguous` | Another contact or chat has a look-alike of the name as its display name, remark or nickname (step 3) | `ask_user` |
 | `refused_recipient_name_unsafe` | `recipient_name` or the display name holds a control, format (Cf), bidi control, surrogate, private-use, unassigned, line separator, Hangul filler or Braille blank character. The zero-width joiner is allowed between two emoji | `ask_user` |
-| `refused_recipient_mismatch` | `recipient_name`, or the name typed for `send-message`, differs from the display name in any code point, or the typed name is not UTF-8 or longer than 1024 bytes. Take the ID and the name from one result; if more than one chat fits, ask the user | `fix_request` |
+| `refused_recipient_mismatch` | `recipient_name`, or the name typed for `send-message`, differs in any code point from the display name and from each remark, nickname or interface label that only this chat holds, or the typed name is not UTF-8 or longer than 1024 bytes. Take the ID and the name from one result; if more than one chat fits, ask the user | `fix_request` |
 | `refused_context_mismatch` | `context_message_id` names a message of another conversation. Take the ID and the name from the result that holds the message. Do not drop `context_message_id` to get past the check; if unsure, ask the user | `fix_request` |
 | `refused_conversation_blocked` | An earlier send to this chat is unconfirmed | `ask_user` |
 | `throttled`, `duplicate_send` | A limit in step 5 | `stop_and_report` |

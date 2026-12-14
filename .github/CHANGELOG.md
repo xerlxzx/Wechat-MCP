@@ -110,7 +110,8 @@ that write the text and press Send did not.
   opened under that name, when no other contact or conversation holds it or
   a look-alike of it. Before, such a send stopped with
   `refused_chat_not_in_list`. The proof text still decides which chat is
-  open.
+  open. `recipient_name` may also be one of these names; before, it had to
+  be the display name.
 - The helper notes on its error output that it starts the press. A run
   that ends with no reply before that note (a crash, or the time limit,
   for example during the scroll) is a refusal: the text is taken back out

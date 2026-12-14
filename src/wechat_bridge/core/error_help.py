@@ -66,7 +66,7 @@ CODE_MESSAGES = {
     "unsupported_build": "This WeChat build is not supported yet. Do not run setup; wait for a project update.",
     "setup_build_unvalidated": "Setup is not validated for this WeChat build yet. Do not run setup; wait for a project update.",
     "send_disabled": "Sending is off (read-only mode). Only the person can turn it on: run wechat-bridge enable-send in a terminal, start the server without --read-only, then restart the client.",
-    "refused_recipient_mismatch": "Nothing was sent: recipient_name is not this conversation's display name. Take the ID and the name from one result. If more than one chat fits, ask the user.",
+    "refused_recipient_mismatch": "Nothing was sent: recipient_name is not this conversation's display name, nor a remark or nickname only it holds. Take the ID and name from one result. If more than one chat fits, ask the user.",
     "refused_context_mismatch": "Nothing was sent: the context message is not in this conversation. Take the ID and name from the result that holds it. Do not drop context_message_id to pass. If unsure, ask the user.",
     "refused_recipient_unverifiable": "Nothing was sent: this chat has no recent text message that only it holds, so its window cannot be told from another chat. A new text message in the chat fixes this. Tell the user.",
     "refused_chat_unverified": "Nothing was sent: the chat that WeChat opened under this name does not show this conversation's recent messages. It may be another chat or scrolled up. Do not call again; tell the user.",

@@ -177,7 +177,7 @@ class Sender:
         self.check_enabled()
         self.check_allowlist(conversation_id)
         name, kind, proof, windows = self._resolved(conversation_id)
-        if recipient_name != name:
+        if recipient_name != name and recipient_name not in windows:   # any unique name of the chat
             raise BridgeError("refused_recipient_mismatch")
         if context_message_id is not None:
             if self.message_conversation is None or self.message_conversation(context_message_id) != conversation_id:

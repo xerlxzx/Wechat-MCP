@@ -338,13 +338,23 @@ def test_swapped_ids_and_names_of_two_real_chats_are_refused_with_no_window_step
 
     async def body(client, chats):
         pairs = [(chats[DANA], ERIN), (chats[ERIN], DANA), (chats[GROUP], DANA), (chats[DANA], GROUP),
-                 (chats[ERIN], 'erin-nick')]   # the nickname under a remark is not the display name
+                 (chats[DANA], 'erin-nick')]   # another chat's nickname names that chat, not this one
         return [await client.call_tool('send_message', send(chat, name)) for chat, name in pairs], chats
     replies, chats = run_tool(world, driver, body)
     assert [error_of(r) for r in replies] == ['refused_recipient_mismatch'] * 5
     assert driver.calls == []
     for reply in replies:
         assert_nothing_private(reply, DANA, ERIN, GROUP, 'erin-nick', *(c.conversation_id for c in chats.values()))
+
+
+def test_a_nickname_that_only_one_chat_holds_names_that_chat(world):
+    driver = direct_window()
+
+    async def body(client, chats):
+        return await client.call_tool('send_message', send(chats[ERIN], 'erin-nick')), chats
+    reply, _ = run_tool(world, driver, body)
+    assert not reply.is_error, reply.structured_content
+    assert reply.structured_content['state'] == 'sent'
 
 
 @pytest.mark.parametrize('given, expected', [

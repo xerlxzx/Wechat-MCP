@@ -127,3 +127,14 @@ def test_a_chat_with_a_shared_display_name_gets_no_other_names():
 def test_an_unsafe_other_name_is_not_used():
     repo = Repo([conv(CONV, 'fictional-dana', 'Dana Quill')], [contact('fictional-dana', 'Dana Quill', nickname='Da' + chr(0x202E) + 'na')])
     assert _resolve(repo, CONV, True).window_names == ()
+
+
+def test_the_caller_may_name_the_chat_by_any_of_its_unique_names(tmp_path):
+    driver = Listed({'File Transfer'})
+    assert sender_for(tmp_path, driver, (STORED, 'File Transfer')).send(CONV, 'File Transfer', 'hello')['state'] == 'sent'
+
+
+def test_a_name_that_is_not_one_of_the_chat_names_is_refused(tmp_path):
+    driver = Listed({'File Transfer'})
+    assert code(lambda: sender_for(tmp_path, driver, (STORED, 'File Transfer')).send(CONV, 'Files', 'hi')) == 'refused_recipient_mismatch'
+    assert driver.calls == []
