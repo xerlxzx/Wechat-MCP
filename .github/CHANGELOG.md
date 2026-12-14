@@ -103,7 +103,13 @@ that write the text and press Send did not.
   estimate; no send was timed). A row of another chat that the bridge
   cannot read (over 1 MiB, an unknown compression, markup that the XML
   parser refuses) stops every proof text while it is recent, so no send
-  goes out.
+  goes out; the call returns that row's code (for example `malformed_xml`)
+  with `stop_and_report`.
+- The helper notes on its error output that it starts the press. A run
+  that ends with no reply before that note (a crash, or the time limit,
+  for example during the scroll) is a refusal: the text is taken back out
+  and the chat is not blocked. After the note, such a run is still
+  `unconfirmed` and blocks the chat.
   The rule
   and its limits are in
   [docs/mcp.md](../docs/mcp.md#order-of-the-checks).
